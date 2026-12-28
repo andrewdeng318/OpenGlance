@@ -1,0 +1,34 @@
+# Build and dependency artifacts
+target/
+src-tauri/target/
+node_modules/
+dist/
+build/
+*.dmg
+*.app
+*.app.tar.gz
+*.exe
+*.msi
+*.sig
+
+# Local environment and secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Local models and meeting records
+models/
+*.bin
+*.gguf
+*.safetensors
+*.wav
+history/
+
+# OS and editor files
+.DS_Store
+.vscode/
+.idea/
+*.swp
+*.log
