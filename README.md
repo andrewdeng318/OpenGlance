@@ -1,4 +1,4 @@
-# Open Meeting Copilot
+# OpenGlance
 
 A lightweight, local-first desktop AI meeting assistant built with **Tauri 2 + Rust** and a web frontend.
 
