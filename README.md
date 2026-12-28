@@ -28,4 +28,4 @@ Initial repository setup. See [docs/architecture.md](docs/architecture.md) for t
 
 ## License
 
-TBD
+MIT — see [LICENSE](LICENSE).
