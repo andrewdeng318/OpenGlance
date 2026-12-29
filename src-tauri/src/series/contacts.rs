@@ -53,6 +53,16 @@ fn check(link: &Link, saved: &[Link]) -> Result<(), String> {
     Ok(())
 }
 
+fn contains_alias(text: &str, alias: &str) -> bool {
+    let text = text.to_lowercase();
+    let alias = alias.to_lowercase();
+    let word = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    text.match_indices(&alias).any(|(i, _)| {
+        !(alias.starts_with(word) && text[..i].ends_with(word)
+            || alias.ends_with(word) && text[i + alias.len()..].starts_with(word))
+    })
+}
+
 fn directory(dir: &Path, id: Uuid, enabled: bool, edit: Option<Edit>) -> Result<Directory, String> {
     let mut lib = load(dir)?;
     if !lib.series.contains_key(&id) {
@@ -87,6 +97,12 @@ fn directory(dir: &Path, id: Uuid, enabled: bool, edit: Option<Edit>) -> Result<
                 return Err("disabled".into());
             }
             check(&link, &links)?;
+            if !items
+                .iter()
+                .any(|item| !item.sources.is_empty() && contains_alias(&item.text, &link.alias))
+            {
+                return Err("noMention".into());
+            }
             let stamp = digest(&(id, revision, &link, &items));
             if let Some(expected) = expected {
                 if expected != stamp {
@@ -169,6 +185,18 @@ mod tests {
                 proof,
             })
         };
+        assert!(!contains_alias("Raw data", "AW"));
+        assert!(contains_alias("请周工复核", "周工"));
+        assert!(matches!(directory(&dir, a, true, request(None)), Err(e) if e == "noMention"));
+        for (id, title) in [(a, "North"), (b, "East")] {
+            let sid = crate::series::tests::add(&dir, 1, "## Decisions\n- Ask A.N. about delivery");
+            crate::series::link_saved(&dir, id, &sid.to_string(), title).unwrap();
+            let view = evidence(&dir, id).unwrap();
+            let approval = serde_json::from_value(serde_json::json!({
+                "seriesId": id, "revision":view.revision, "labels":{(view.items[0].key.clone()):"current"}
+            })).unwrap();
+            crate::series::edition::confirm(&dir, approval, crate::state::Language::En).unwrap();
+        }
         let review = directory(&dir, a, true, request(None)).unwrap();
         assert!(review.links.is_empty());
         assert!(directory(&dir, b, true, request(review.proof.clone())).is_err());

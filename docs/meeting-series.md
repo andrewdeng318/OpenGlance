@@ -79,6 +79,8 @@ If no model is available or its response cannot be validated, check the matching
 
 ## Project contacts
 
+The alias must occur in at least one approved reference for this project.
+
 In **Meeting series → Contacts**, enter a name and one alias, mark an organization if appropriate and choose **Preview match**. Check the excerpts and open the source meetings before choosing **Confirm match**. A preview alone saves nothing. **Dismiss** rejects the proposal.
 
 Expand a saved link to find literal mentions of either spelling in the current approved brief. These are possible references, never proof of identity or task ownership. Only the name, alias and contact type are stored in this project. Another project requires its own confirmation. **Unlink** removes the match without changing meeting records.

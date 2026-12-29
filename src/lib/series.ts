@@ -430,6 +430,9 @@ export async function openSeries(options: Options) {
         const input=(key:string)=>pop.querySelector<HTMLInputElement>('#contact-'+key)!;
         const link={name:input('name').value.trim(),alias:input('alias').value.trim(),organization:input('org').checked};
         directory=await contacts(id,{kind:'match',link,proof:null});
+        if (!directory.proof || !mentions(directory.items,{...link,name:link.alias}).some(item=>item.sources.length)) {
+          throw new Error('noMention');
+        }
         proposal=link;
         showContacts();return;
       }
@@ -645,6 +648,7 @@ export async function openSeries(options: Options) {
         linked:tr('此来源已添加。请用“检查更新”。','Already linked. Use Check for updates.'),
         stale:tr('资料已变化，请重新打开系列再试。','Records changed. Reopen this series.'),
         duplicate:tr('系列名称已存在。','Series name already exists.'),
+        noMention:tr('已确认的项目简报中没有该别名。请核对写法或先确认相关引用。','No approved reference contains this alias. Check the spelling or approve the source first.'),
         contact:tr('请填写两个不同的名称，每项 2–80 字，避免敏感信息或重复别名。每个项目最多 100 条。','Use two distinct names, 2–80 characters each. Avoid sensitive text and conflicting aliases. Limit 100 per project.'),
         name:tr('请输入系列名称。','Enter a series name.'),
         terms:tr('请核对写法，避免重复或敏感内容。每条最多 10 个误写，每种写法最多 80 个字符。','Check for duplicate or sensitive terms. Use up to 10 variants and 80 characters per spelling.'),
