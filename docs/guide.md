@@ -84,7 +84,7 @@ Use **Test & load models** to refresh the configured service's catalog. Discover
 
 The local field uses a loopback service. Cloud and hybrid language model requests use the selected hosted provider. Switching providers restores the ID you typed for that provider while the app is open. For a new provider, select or enter an ID. Choosing a provider never starts inference.
 
-Project search and material answers use a local model only. If **Save answers** is off or no valid local model is configured, you can still inspect excerpts. OpenGlance explains the reason without sending a cloud request.
+Project questions use a local model only. Without a valid local model you can search excerpts instead. Turning off **Save answers** disables briefs and meeting note search. You can still search the original text of linked materials. Neither case sends a cloud request.
 
 ## Import a recording
 

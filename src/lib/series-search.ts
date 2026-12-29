@@ -7,7 +7,7 @@ import type { LlmDestination } from './types';
 interface Options {
   id: string;
   data: Evidence;
-  local?: LlmDestination;
+  local: LlmDestination;
   tr: (zh: string, en: string) => string;
   names: Record<Label, string>;
   heading: (id: string) => string;
@@ -35,7 +35,7 @@ export function mountSearch(root: HTMLElement, { id, data, local, tr, names, hea
     <div class="es-row"><input class="text-input" id="es-question" maxlength="1500"
       placeholder="${tr('这个决定后来有什么变化？','What changed since the original decision?')}">
     <button type="submit" class="btn btn-primary"></button></div>
-    <small>${reason || !local ? reason : esc(local.model)+' · '+esc(local.endpoint)+' · '+tr('仅发送问题和勾选的摘录','Question and selected excerpts only')}</small>
+    <small>${reason || esc(local.model)+' · '+esc(local.endpoint)+' · '+tr('仅发送问题和勾选的摘录','Question and selected excerpts only')}</small>
     <div role="status"></div></form>`;
   const query = root.querySelector<HTMLInputElement>('[type=search]')!;
   const question = root.querySelector<HTMLInputElement>('#es-question')!;
@@ -140,7 +140,7 @@ export function mountSearch(root: HTMLElement, { id, data, local, tr, names, hea
   }
   root.querySelector('form')!.onsubmit = async e => {
     e.preventDefault();
-    if (submit.disabled || !local || reason) return;
+    if (submit.disabled || reason) return;
     if (pending) return cancel();
     const prompt = question.value.trim();
     const request = pending = crypto.randomUUID();

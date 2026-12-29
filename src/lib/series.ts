@@ -215,7 +215,7 @@ export async function openSeries(options: Options) {
     const focus=focusId && available().some(s=>s.sessionId===focusId);
     const status=data?.approved?tr(`简报已确认 · 已覆盖 ${data.approved.sourceIds.length}/${total} 场`,`Approved · ${data.approved.sourceIds.length}/${total} meetings`):
       tr('未确认简报','No approved brief')+' · '+count(total);
-    const hint = !data ? tr('保存回答已关闭，暂不可整理简报。','Enable saved answers to prepare briefs.') :
+    const hint = !data ? tr('“保存回答”已关闭，简报和纪要搜索不可用。仍可在系列资料中查原文。','Save answers is off. Briefs and note search are unavailable. You can still search linked materials.') :
       ready<total?tr(`${total-ready} 场缺少有效纪要，暂未纳入。`,`${total-ready} without current notes excluded.`):'';
     const startBlocked=!['idle','ended'].includes(snap.sessionPhase)||(!snap.settings.saveAnswers&&!snap.settings.saveTranscripts);
     board.innerHTML = navigation()+`<main class="workspace"><header class="ws-header">
@@ -239,9 +239,7 @@ export async function openSeries(options: Options) {
           tr('打开已有会议生成纪要，再返回这里更新简报。','Prepare notes for a saved meeting, then return to update this brief.'),'records',tr('查看会议记录','View meetings'))}
       </div></main>`;
     if (page === 'search' && data) {
-      disposePanel = mountSearch(board.querySelector<HTMLElement>('.ws-body')!, {
-        id, data, local: snap.settings.saveAnswers ? local : undefined, tr, names, heading,
-      });
+      disposePanel = mountSearch(board.querySelector<HTMLElement>('.ws-body')!, { id, data, local, tr, names, heading });
     }
     if (page === 'agenda' && data?.approved && tasks) {
       agenda = mountAgenda(board.querySelector<HTMLElement>('.ws-body')!, id, data, tasks, book.series[id], startBlocked, tr);
