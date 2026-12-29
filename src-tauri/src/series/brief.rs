@@ -332,6 +332,7 @@ mod tests {
         let text = "測".repeat(SECTION_CHARS * 2);
         let mut data = Evidence {
             revision: String::new(),
+            closed_sources: Default::default(),
             approved: None,
             previous: None,
             sources: vec![],

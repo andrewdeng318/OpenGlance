@@ -43,6 +43,12 @@ The change preview counts each item once, including a repeated commitment with n
 
 For example, a first call proposed one pilot team and left a delivery date open. A later review approved two teams and raised a separate budget question. After confirming the updated classifications, follow up on the first call to revisit the delivery date while retaining the two-team decision. The unrelated budget question stays in the full brief.
 
+## Track commitments
+
+In **Actions → From notes**, select the mentions of one commitment across meetings. Save one action with its owner, due date and any blocker. Leave unknown details blank. **Draft follow-up** prepares a local draft with numbered references. Review it before copying it elsewhere. OpenGlance does not send the draft.
+
+Classify the source notes as open work and approve the brief to carry them forward. Open and blocked mentions stay in the next meeting. Marking an action **Done** removes its linked mentions from the brief, agenda and follow-up picker. Reopen the action to restore them. Existing notes and decisions stay intact. If a new meeting repeats the same request, it can appear again once you approve that meeting's notes. Repair missing links before relying on an action to close related work.
+
 ## Recurring materials
 
 Open **Meeting series → Materials → Link from library**. Review a context pack and link it to this series. When preparing a meeting, the approved brief and current linked packs are selected together. Uncheck individual packs for this meeting, or choose **Link only** to skip the brief, recurring packs and glossary. Additional packs selected under **Meeting materials** apply only to this meeting.

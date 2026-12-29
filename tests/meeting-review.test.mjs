@@ -50,6 +50,7 @@ test('review a repeated source separately from another action in the same meetin
   assert.deepEqual(Array.from(approvedItems(items,approved), i=>i.sources.join()), ['first','second']);
   assert.equal(briefUpdates({items,approved},labels,{}).length,1);
   assert.equal(briefUpdates({items,approved:{...approved,deferred:{}}},labels,{}).length,0);
+  assert.equal(briefUpdates({...data, closedSources:{b:['second']}},labels,{}).length,1);
 });
 
 test('the series draft groups changed values without changing source order or approval', () => {

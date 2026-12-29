@@ -24,11 +24,13 @@ export interface Book {
 export interface Edition {
   deferred?: Record<string, string[]>;
   version: string; text: string; labels: Record<string, Label>;
+  openSources: Record<string, string[]>;
   comparisons?: Comparisons;
   estimatedTokens: number; sourceIds: string[];
 }
 export interface Evidence {
   revision: string;
+  closedSources: Record<string, string[]>;
   sources: {sessionId: string; startedAt: string | null; status: 'ready' | 'pending' | 'stale' | 'unavailable'}[];
   items: {key: string; heading: string; text: string; sources: string[]}[];
   approved: Edition | null; previous: Edition | null;
@@ -100,10 +102,29 @@ export function approvedItems(items: Evidence['items'], edition: Pick<Edition,'d
     ids.has(id) && !edition.deferred?.[item.key]?.includes(id))})), edition.comparisons);
 }
 
+// A draft may include newly linked mentions outside the last approved edition.
+export function approvalItems(items: Evidence['items'], labels: Edition['labels'],
+  comparisons: Comparisons, closed: Evidence['closedSources']) {
+  return briefItems(items, comparisons).flatMap(item => {
+    if (labels[item.key] !== 'open' || !closed[item.key]) return [item];
+    const sources = item.sources.filter(id => !closed[item.key].includes(id));
+    return sources.length ? [{...item, sources}] : [];
+  });
+}
+
+// Keep the preview, agenda and follow-up picker on the same approved mentions.
+export function carryItems(items: Evidence['items'], edition: Edition) {
+  return approvedItems(items, edition).flatMap(item => {
+    if (edition.labels[item.key] !== 'open') return [item];
+    const sources = edition.openSources?.[item.key];
+    return sources?.length ? [{...item, sources}] : [];
+  });
+}
+
 export function followUpIds(data?: Evidence | null): string[] {
   const approved = data?.approved;
   if (!approved || !data) return [];
-  const open = new Set(approvedItems(data.items, approved).flatMap(item => {
+  const open = new Set(carryItems(data.items, approved).flatMap(item => {
     const label = approved.labels[item.key];
     return label === 'open' || label === 'conflicting' ? item.sources : [];
   }));

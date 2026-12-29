@@ -18,7 +18,10 @@ export function briefUpdates(data: Evidence, labels: Labels, comparisons: Compar
     for (const member of group) related.set(member, group);
   }
   const groups = new Map<string, Evidence['items']>();
-  for (const item of data.items) {
+  for (const source of data.items) {
+    const closed = labels[source.key] === 'open' && data.closedSources?.[source.key];
+    const item = closed ? {...source, sources:source.sources.filter(id => !closed.includes(id))} : source;
+    if (closed && !item.sources.length) continue;
     const id = related.get(item.key)?.values().next().value ?? item.key;
     if (!groups.has(id)) groups.set(id, []);
     groups.get(id)!.push(item);

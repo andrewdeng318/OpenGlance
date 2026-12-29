@@ -1,7 +1,7 @@
 /// <reference types="vite/client" />
 import styles from '../styles/series.css?inline';
 import { api } from './api';
-import { approvedItems, briefItems, seriesApi, followUpIds, type Comparisons, type Evidence, type Label } from './series-api';
+import { carryItems, briefItems, seriesApi, followUpIds, type Comparisons, type Evidence, type Label } from './series-api';
 import { addedCitations, briefUpdates, reviewedUpdate } from './brief-updates';
 import { decisionPairs, reviewDraft } from './series-comparison';
 import { mountSearch } from './series-search';
@@ -112,7 +112,7 @@ export async function openSeries(options: Options) {
   function brief(e:Evidence) {
     const nums = new Map(e.sources.map((s,i)=>[s.sessionId,i+1]));
     const projected = briefItems(draftItems, comparisons);
-    const confirmed = new Map(e.approved ? approvedItems(e.items,e.approved).map(item=>[item.key,item.sources]) : []);
+    const confirmed = new Map(e.approved ? carryItems(e.items,e.approved).map(item=>[item.key,item.sources]) : []);
     const citations = (item:Evidence['items'][number], merged=false) => {
       const accepted = merged ? confirmed.get(item.key) : item.sources.filter(s =>
         e.approved?.sourceIds.includes(s) && !e.approved.deferred?.[item.key]?.includes(s));
@@ -261,7 +261,16 @@ export async function openSeries(options: Options) {
     if (page === 'tasks' && data && tasks) {
       mountActions(board.querySelector<HTMLElement>('.ws-body')!, tasks, {
         id, data, tr, zh, heading, title:book.series[id], pop, sheet,
-        updated: next => { if (next) { tasks = next; book.revision = next.revision; } },
+        updated: next => {
+          tasks = next;
+          book.revision = next.revision;
+          if (data) {
+            data.approved = next.approved;
+            data.revision = next.evidenceRevision;
+            data.closedSources = next.closedSources;
+          }
+          board.querySelector<HTMLButtonElement>('[data-do="agenda"]')!.disabled = !next.approved?.text;
+        },
       });
     }
   }
@@ -411,6 +420,7 @@ export async function openSeries(options: Options) {
       case 'agenda':case 'tasks':
         if (!data) return;
         tasks = await seriesActions(id, data.revision);
+        data.approved = tasks.approved;
         page=action;
         break;
       case 'create':case 'manage':{
