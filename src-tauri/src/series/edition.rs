@@ -266,7 +266,7 @@ pub struct Approval {
     labels: BTreeMap<String, Label>,
 }
 
-fn confirm(dir: &Path, request: Approval, language: Language) -> Result<String, String> {
+pub(super) fn confirm(dir: &Path, request: Approval, language: Language) -> Result<String, String> {
     let data = evidence(dir, request.series_id)?;
     if data.revision != request.revision {
         return Err("stale".into());

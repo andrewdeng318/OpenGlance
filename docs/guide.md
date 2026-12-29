@@ -14,6 +14,8 @@ The system meter waits for actual playback before showing an active signal. Six 
 
 To verify audio-only capture, use a test Mac on 14.2 or later with screen access off. Start a system-only meeting and play a fictional phrase from a second process. Check that the system meter reacts and the system transcript contains the phrase. Pause, resume and repeat. Confirm that the microphone is inactive and that screen access remains off. Record the OS, outcome and any gaps on [issue #31](https://github.com/andrewdeng318/OpenGlance/issues/31). Do not attach recordings or device identifiers.
 
+See [Bilingual call verification](audio-validation.md) for generated audio and the hardware results template. File recognition alone cannot verify either input.
+
 ## Call reminders
 
 On macOS 14.2 or later, open **Models & Audio → Call reminders**, enable the switch, select desktop apps and save settings. Reminders are off by default. The available apps are Zoom, Microsoft Teams and FaceTime. Browser tabs and unrecognized helper processes are outside the allowlist.
@@ -99,6 +101,12 @@ Enter `/agenda` or `/agenda rollout blockers` in **Ask about this meeting** to d
 Choose **Draft context from notes** to inspect and edit the draft. Save it, then use **Mount to Session** when you want to use it in another meeting.
 
 In new JSON reviews, a transcript reference such as [T3] links to the corresponding saved utterance when the model includes it. Check the quote before relying on a claim. The link is a navigation aid, not a verification of the model's reasoning. Links are disabled if the archive has changed. Legacy notes, Markdown and notes-only follow-ups do not acquire new links.
+
+## Export reviewed notes to Notion
+
+Add a top-level plain paragraph with only the word `OpenGlance` to a Notion page. Copy the paragraph link from its block menu. Use a separate integration with read and update access to that page. In saved meeting notes, select **Export to Notion**, paste the block link and a one-time token, and review the exact outgoing text. Close and edit the notes first if anything should stay private. Automatic masking is incomplete.
+
+Confirm one write. The first line identifies the meeting. Keep it intact and reserve the whole paragraph for OpenGlance. Updates overwrite that paragraph, including manual edits. The app never creates pages or appends blocks. If the response is lost, check the page, reenter the token and confirm a retry. Matching content skips the write. Closing the dialog discards the token. Local deletion does not delete exported notes.
 
 ## Select a model
 

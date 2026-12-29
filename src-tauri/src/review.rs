@@ -1,4 +1,5 @@
 //! Meeting review is transactional and never reads the live session, mounted packs, or images.
+pub(crate) mod notion;
 use crate::archive::{self, SavedDetail};
 use crate::context::{atomic_write_private, current_llm_destination, redact_secrets};
 use crate::state::{

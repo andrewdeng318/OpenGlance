@@ -747,6 +747,10 @@ async fn save_settings(
 ) -> Result<AppSnapshot, String> {
     require_main_window(&window)?;
     settings.overlay_opacity = settings.overlay_opacity.clamp(78, 100);
+    // A confirmed external write must finish before disabling note storage.
+    let _export = if !settings.save_answers {
+        Some(review::notion::WRITER.lock().await)
+    } else { None };
     let (shortcut_cfg, show_menu_bar_icon, exclude_from_capture) = {
         let mut guard = state.inner.lock().await;
         let session_open = matches!(
@@ -1631,12 +1635,14 @@ pub fn run() {
             imports::preview_turn,
             imports::save_audio_transcript,
             review::update_review,
+            review::notion::notion_export,
             review::cancel_review,
             series::meeting_series,
             series::access::agent_access,
             series::actions::series_actions,
             series::series_evidence,
             series::vocabulary::series_vocabulary,
+            series::contacts::series_contacts,
             series::series_materials,
             context::linked::preview_note,
             context::linked::notion::preview_page,

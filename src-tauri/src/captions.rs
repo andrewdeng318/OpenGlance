@@ -207,6 +207,44 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn unavailable_translator_leaves_the_next_turn_and_capture_time_intact() {
+        let unavailable = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let settings = Settings {
+            model_mode: ModelMode::Local,
+            local_llm_url: format!("http://{}/v1", unavailable.local_addr().unwrap()),
+            local_llm_model: "offline".into(),
+            ..Default::default()
+        };
+        let state = AppState::new(settings.clone());
+        let (stream, mut queue) = Stream::new();
+        let reset = std::thread::spawn(move || {
+            if let Ok((client, _)) = unavailable.accept() {
+                drop(client);
+            }
+        });
+        for (index, (channel, text)) in [
+            ("system_audio", "The train leaves at nine."),
+            ("microphone", "我们九点见面。"),
+        ].into_iter().enumerate() {
+            stream.offer(&TranscriptSegment {
+                segment_id: index.to_string(),
+                channel: channel.into(),
+                text: text.into(),
+                timestamp: stream.since + chrono::Duration::seconds(index as i64 * 7),
+            });
+        }
+        let first = queue.try_recv().unwrap();
+        let to = target(Mode::Auto, &first.text).unwrap();
+        assert!(translate(&state, &settings, to, first.text.clone()).await.is_none());
+        reset.join().unwrap();
+        let next = queue.try_recv().unwrap();
+        assert_eq!(next.channel, "microphone");
+        assert_eq!(next.text, "我们九点见面。");
+        assert_eq!(next.timestamp - first.timestamp, chrono::Duration::seconds(7));
+        assert_eq!(target(Mode::Auto, &next.text), Some("English"));
+    }
+
+    #[tokio::test]
     async fn cloud_meeting_sends_only_one_utterance_to_explicit_loopback() {
         use std::io::{BufRead, BufReader, Read, Write};
         let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();

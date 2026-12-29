@@ -10,6 +10,8 @@ Try a call with synthetic audio on a Mac. Can you record both sides without shar
 
 ## Verification in progress
 
+- **[Bilingual recovery #42](docs/audio-validation.md)** Two generated call tracks isolate local and remote speech. The device report remains open until a physical headset switch and a post-update check are recorded.
+
 - **[Native system audio #31](https://github.com/andrewdeng318/OpenGlance/issues/31)** The [audio guide](docs/guide.md#system-audio-on-macos) explains the macOS 14.2+ tap, legacy capture and how to verify them. Synthetic tests cover permission failure and playback recovery. The screen-access-off test call still needs hardware evidence.
 
 ## Call reminders
@@ -46,6 +48,10 @@ Try a call with synthetic audio on a Mac. Can you record both sides without shar
 
 [#39](https://github.com/andrewdeng318/OpenGlance/issues/39) · [Link a Markdown note](docs/project-sources.md#obsidian-and-markdown), review new versions and remove the project copy without editing the original.
 
+## Reviewed exports
+
+[#47](https://github.com/andrewdeng318/OpenGlance/issues/47) · [Export reviewed notes to Notion](docs/guide.md#export-reviewed-notes-to-notion) with a separate single-use write confirmation and one dedicated destination paragraph.
+
 ## Planned outcomes
 
 Each link opens a public issue with a user scenario, acceptance criteria and data boundaries. GitHub Issues holds the current status. Milestones group proposed work and may change. Check Releases for what has shipped.
@@ -74,6 +80,10 @@ For v1.0, the aim is a stable installation and upgrade path, dependable capture 
 ## Project questions
 
 - **[Cross-source answers #35](https://github.com/andrewdeng318/OpenGlance/issues/35)** [Compare meeting notes and files](docs/meeting-series.md#compare-meeting-notes-and-files) using selected excerpts, dated meetings and approved file revisions. [Material overviews #30](https://github.com/andrewdeng318/OpenGlance/pull/30) also support general questions about files.
+
+## Contacts
+
+[#45](https://github.com/andrewdeng318/OpenGlance/issues/45) · [Review project aliases](docs/meeting-series.md#project-contacts) against approved references. Links stay local to one project and can be removed without modifying meeting records.
 
 ## How to read progress
 
