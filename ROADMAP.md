@@ -93,6 +93,8 @@ Follow the [board](https://github.com/users/andrewdeng318/projects/5/views/1) fr
 
 ### During a conversation
 
+[#80](https://github.com/andrewdeng318/OpenGlance/issues/80) · [Dictate a question](docs/guide.md#dictate-a-question) in the overlay or project Q&A. Review the local transcript before sending. Cancel preserves the existing draft.
+
 [#54](https://github.com/andrewdeng318/OpenGlance/issues/54) · [Interrupted questions and overlay recovery](docs/guide.md#automatic-answers). A short hesitation keeps the question open. A delayed caption cannot repeat the same manual question during the echo window.
 
 ## Local agent access

@@ -1,3 +1,4 @@
+import { questionVoice } from './dictation';
 import { api } from './api';
 import { esc } from './dom';
 import { ICON, logoSvg } from './icons';
@@ -59,6 +60,8 @@ export function mountMaterials(board: HTMLElement, { id, series, packs, local, t
   const input = get<HTMLInputElement>('#source-input');
   const submit = get<HTMLButtonElement>('form button');
   const submitText = submit.textContent;
+  const voice = questionVoice();
+  voice.bind(input, tr);
   const response = get('#response');
   const mode = get('#source-mode');
   const excerpt = get('#excerpt');
@@ -87,6 +90,7 @@ export function mountMaterials(board: HTMLElement, { id, series, packs, local, t
     const next = select.value;
     select.value = id;
     if (next!==id) {
+      voice.reset();
       cancel();
       input.value = '';
       response.textContent = '';
@@ -136,5 +140,5 @@ export function mountMaterials(board: HTMLElement, { id, series, packs, local, t
       }
     }
   };
-  return cancel;
+  return () => { voice.reset(); cancel(); };
 }

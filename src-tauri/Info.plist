@@ -7,7 +7,7 @@
   <key>NSCalendarsFullAccessUsageDescription</key>
   <string>OpenGlance needs read access to show current and upcoming meetings when you open Calendar. It never edits your calendar or starts recording from an event.</string>
   <key>NSMicrophoneUsageDescription</key>
-  <string>OpenGlance captures microphone audio only when you explicitly start a session, to transcribe your speech locally or via your configured speech service.</string>
+  <string>OpenGlance uses the microphone when you start a meeting or dictate a question. Dictation uses local speech recognition. Meeting transcription uses your selected speech service.</string>
   <key>NSScreenCaptureUsageDescription</key>
   <string>OpenGlance uses screen access for snapshots you request and, only before macOS 14.2, for native system audio during a session.</string>
   <key>NSAudioCaptureUsageDescription</key>

@@ -6,6 +6,7 @@ mod calls;
 mod captions;
 mod context;
 mod credentials;
+mod dictation;
 mod imports;
 mod live_materials;
 mod platform;
@@ -306,6 +307,7 @@ async fn toggle_overlay_internal(app: &AppHandle, state: &Arc<AppState>) -> Resu
     if win.is_visible().unwrap_or(false) {
         set_click_through_internal(app, state, None).await?;
         win.hide().map_err(|e| e.to_string())?;
+        state.dictation.discard(Some("overlay"), None);
         state.inner.lock().await.overlay_visible = false;
         broadcast_snapshot(app, state);
     } else {
@@ -392,6 +394,7 @@ fn cloud_destination_changed(old: &Settings, next: &Settings) -> bool {
 async fn start_session_internal(app: &AppHandle, state: &Arc<AppState>, request: Option<meeting::Start>) -> Result<(), String> {
     let session_id = {
         let _archive = state.archive_lock.lock().await;
+        if state.dictation.active() { return Err("busy".into()); }
         let mut guard = state.inner.lock().await;
         if matches!(guard.session_phase, SessionPhase::Active | SessionPhase::Starting) {
             return Err("busy".into());
@@ -475,6 +478,7 @@ async fn pause_readers(state: &AppState) {
             return;
         }
         guard.clear_automatic();
+        state.dictation.discard(None, None);
         audio::pause_capture(&mut guard);
         guard.recording_clock.pause();
         guard.captions = None;
@@ -491,6 +495,7 @@ async fn pause_readers(state: &AppState) {
 async fn resume_session_internal(app: &AppHandle, state: &Arc<AppState>) -> Result<(), String> {
     let _transition = state.archive_lock.lock().await;
     let session_id = {
+        if state.dictation.active() { return Err("busy".into()); }
         let mut guard = state.inner.lock().await;
         if guard.session_phase != SessionPhase::Paused {
             return Ok(());
@@ -524,6 +529,7 @@ async fn end_session_internal(
             return Ok(None);
         }
         guard.recording_clock.pause();
+        state.dictation.discard(None, None);
         guard.session_phase = SessionPhase::Stopping;
         guard.captions = None;
         let save = save && !guard.ephemeral();
@@ -911,6 +917,7 @@ async fn hide_overlay(app: AppHandle, state: State<'_, Arc<AppState>>) -> Result
     set_click_through_internal(&app, state.inner(), None).await?;
     if let Some(win) = app.get_webview_window("overlay") {
         win.hide().map_err(|e| e.to_string())?;
+        state.dictation.discard(Some("overlay"), None);
     }
     state.inner.lock().await.overlay_visible = false;
     broadcast_snapshot(&app, state.inner());
@@ -1579,6 +1586,7 @@ pub fn run() {
                     // Keep the webviews and their unsaved drafts available on Dock reopen.
                     api.prevent_close();
                     let _ = window.hide();
+                    window.state::<Arc<AppState>>().dictation.discard(Some(window.label()), None);
                     if window.label() == "overlay" {
                         resume_pointer(window.app_handle());
                         let app = window.app_handle().clone();
@@ -1598,6 +1606,10 @@ pub fn run() {
             check_permissions,
             request_screen_permission,
             request_mic_permission,
+            dictation::reserve_dictation,
+            dictation::start_dictation,
+            dictation::stop_dictation,
+            dictation::cancel_dictation,
             open_system_settings,
             list_audio_devices,
             get_credential_status,
