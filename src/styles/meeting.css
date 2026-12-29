@@ -69,6 +69,12 @@ dialog:has(> #meeting-brief) { width:min(580px,94vw); padding:19px 22px }
 .prep-scroll li { margin-top:6px }
 .prep-tag, .prep-links button { font-size:11px; padding:2px 5px; border-radius:5px; background:var(--tint); color:var(--accent) }
 .prep-tag { margin-right:6px }
+#match { margin-bottom:12px }
+#match:not(:empty) { margin-top:10px; padding:12px; border-radius:10px; background:var(--tint); overflow-wrap:anywhere }
+#match .actions { margin-top:8px }
+#match p { font-size:12px; margin:4px 0; color:var(--sub) }
+.prep-question { margin-top:10px; padding:10px; border-radius:8px; background:var(--tint); overflow-wrap:anywhere }
+.prep-links { display:inline-flex; flex-wrap:wrap; gap:3px; vertical-align:middle }
 .prep-links button { margin-left:3px; font-variant-numeric:tabular-nums }
 .prep-scroll summary { color:var(--accent); font-size:12px; cursor:pointer; padding-top:10px }
 .prep-scroll pre { max-height:none }

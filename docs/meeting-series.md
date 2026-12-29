@@ -30,6 +30,12 @@ Suggestions use shared wording or matching quantity patterns. If you choose **Or
 
 ## Choose what the next meeting needs
 
+In **New meeting → Choose series**, enter an optional meeting title. A unique project name in the title produces a local suggestion. For example, “North weekly review” can suggest “North”. Ambiguous matches leave the choice to you. **Dismiss** keeps your current selection. No model receives the title for matching.
+
+**Use project** opens a preview. Review the dated decisions, outstanding items, changes and a suggested question. Click a date to verify the source or expand **Earlier evidence** for older mentions. OpenGlance checks local notes to validate the approved version. It returns the requested source notes for inspection only when you open that citation. They do not enlarge the context sent with questions.
+
+Choose **Apply** to attach the selected brief and materials. Cancel to keep the prior selection. Cloud confirmation remains separate.
+
 | Choice | What the assistant receives from the series |
 | --- | --- |
 | Entire series | Current decisions, open work and unresolved disagreements from the approved brief. |

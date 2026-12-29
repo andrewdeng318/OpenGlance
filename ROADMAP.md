@@ -20,6 +20,8 @@ Try a call with synthetic audio on a Mac. Can you record both sides without shar
 
 ## Meeting preparation and record ownership
 
+[#37](https://github.com/andrewdeng318/OpenGlance/issues/37) · [Prepare from a meeting title](docs/meeting-series.md#choose-what-the-next-meeting-needs). Confirm a suggested project, inspect dated changes and open a citation when needed.
+
 [#36](https://github.com/andrewdeng318/OpenGlance/issues/36) · [Review a saved recap](docs/meeting-series.md#review-a-saved-recap) before applying changes to a project brief. Disputed updates require explicit selection.
 
 [#34](https://github.com/andrewdeng318/OpenGlance/issues/34) · [Prepare the next meeting](docs/meeting-series.md#organize-existing-meetings-once) with the approved brief and selected materials. Open a flagged record to prepare missing notes.

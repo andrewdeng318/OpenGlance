@@ -21,6 +21,18 @@ function load(name, imports = {}) {
 const dom = load('dom');
 const i18n = load('i18n');
 
+test('meeting titles suggest one literal project without guessing between customers', () => {
+  const { projectMatch } = load('project-match');
+  const projects = {a:'North', b:'北辰', c:'AC+'};
+  assert.equal(projectMatch('ＮＯＲＴＨ review',projects)?.id, 'a');
+  assert.equal(projectMatch('北辰第二次项目跟进',projects)?.id, 'b');
+  assert.equal(projectMatch('AC+ follow-up',projects)?.id, 'c');
+  assert.equal(projectMatch('Northeast',projects), undefined);
+  assert.equal(projectMatch('North 和北辰',projects), undefined);
+  assert.equal(projectMatch('North', {...projects,d:'north'}), undefined);
+  assert.equal(projectMatch('',projects), undefined);
+});
+
 test('brief review keeps the last decision when a conflict is declined and excludes unchanged claims', () => {
   const { briefUpdates, reviewedUpdate } = load('brief-updates');
   const data = { items:['original','conflict','task','unchanged','uncertain'].map(key=>({key,sources:[]})),
