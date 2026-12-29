@@ -999,6 +999,19 @@ async fn end_session(
 }
 
 #[tauri::command]
+async fn live_cues(
+    window: WebviewWindow,
+    state: State<'_, Arc<AppState>>,
+    scope: ai::QuestionScope,
+    include_transcript: bool,
+    tasks: bool,
+) -> Result<Vec<ai::live_cues::Cue>, String> {
+    require_overlay_window(&window)?;
+    let guard = state.inner.lock().await;
+    ai::live_cues::cues(&guard, &scope, include_transcript, tasks, chrono::Utc::now())
+}
+
+#[tauri::command]
 async fn ask_question(
     app: AppHandle,
     window: WebviewWindow,
@@ -1468,6 +1481,7 @@ pub fn run() {
             }
 
             app.manage(state.clone());
+            app.manage(context::linked::Pending::default());
             #[cfg(target_os = "macos")]
             calls::watch(handle.clone(), state.clone());
             #[cfg(target_os = "macos")]
@@ -1585,6 +1599,7 @@ pub fn run() {
             end_session,
             captions::set_live_captions,
             ask_question,
+            live_cues,
             capture_snapshot,
             get_pending_snapshot,
             discard_pending_snapshot,
@@ -1607,6 +1622,8 @@ pub fn run() {
             series::series_evidence,
             series::vocabulary::series_vocabulary,
             series::series_materials,
+            context::linked::preview_note,
+            context::linked::update_note,
             series::brief::draft_series_brief,
             series::brief::ask::ask_series,
             series::brief::materials::ask_materials,

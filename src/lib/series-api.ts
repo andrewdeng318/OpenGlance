@@ -2,6 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import type { ContextPack } from './types';
 
 export interface Reference { current: ContextPack; approved: ContextPack | null }
+export interface NotePreview { token: string; note: ContextPack }
 export interface MaterialAnswer {
   model: string | null;
   points: {text: string; source: {document: number; quote: string}}[];
@@ -72,6 +73,10 @@ type Change = {kind: 'create'; name: string} | {kind: 'rename'; id: string; name
   | {kind: 'delete'; id: string} | {kind: 'assign'; from: string | null; to: string | null; sessions: string[]};
 
 export const seriesApi = {
+  previewNote: (seriesId: string, id?: string) =>
+    invoke<NotePreview | null>('preview_note', {seriesId, id:id ?? null}),
+  updateNote: (seriesId: string, token: string | null, remove: string | null = null) =>
+    invoke<Reference[]>('update_note', {seriesId, token, remove}),
   askMaterials: (seriesId: string, packs: ContextPack[], requestId: string, destinationKey: string, question: string) =>
     invoke<MaterialAnswer>('ask_materials', {request: {
       target: {seriesId, revision: JSON.stringify(packs.map(p => [p.id,p.updatedAt])), requestId, destinationKey}, question,
@@ -86,6 +91,9 @@ export const seriesApi = {
     invoke<Book>('meeting_series', {revision, change}),
   evidence: (seriesId: string, focusId?: string, agendaKeys?: string[]) =>
     invoke<Evidence>('series_evidence', {seriesId, focusId: focusId ?? null, agendaKeys: agendaKeys ?? null}),
+  preparation: (seriesId:string, focusId?:string, agendaKeys?:string[], inspect?:string) =>
+    invoke<Evidence>('series_evidence', {seriesId, focusId:focusId ?? null, agendaKeys:agendaKeys ?? null,
+      preparation:true, inspect:inspect ?? null}),
   ask: (seriesId: string, data: Evidence, requestId: string, destinationKey: string, keys: string[], question: string, files: FileExcerpt[] = []) =>
     invoke<SeriesAnswer>('ask_series', {request: {
       target: {seriesId, revision: data.revision, requestId, destinationKey},

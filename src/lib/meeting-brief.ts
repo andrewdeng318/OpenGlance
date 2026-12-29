@@ -21,7 +21,7 @@ type Translate = (zh: string, en: string) => string;
 
 export async function prepareBrief(
   popup: HTMLDialogElement, book: Book, data: Evidence | null, id: string,
-  current: SeriesChoice | undefined, initialFocus: string | Agenda | undefined, tr: Translate
+  current: SeriesChoice | undefined, initialFocus: string | Agenda | undefined, tr: Translate, draftTitle = ''
 ) {
   const root = popup.querySelector<HTMLElement>('#meeting-brief')!;
   const apply = popup.querySelector<HTMLButtonElement>('[data-do="use-series"]')!;
@@ -48,7 +48,7 @@ export async function prepareBrief(
   let selected: SeriesChoice | undefined;
   let generation = 0;
   root.innerHTML=`<label class="field">${tr('本场标题（可选）','Meeting title (optional)')}
-    <input id="series-title" type="text" maxlength="120" value="${same?esc(current.title):''}"></label>
+    <input id="series-title" type="text" maxlength="120" value="${esc(draftTitle)}"></label>
     <div class="prep-controls">
       <div class="group" role="group" aria-label="${tr('上下文承接方式','Context scope')}">
         <button id="whole" type="button">${tr('接续整个系列','Entire series')}</button>
@@ -99,6 +99,12 @@ export async function prepareBrief(
 
   function draw(brief:Edition, focusId?:string, subset?:Agenda) {
     const numbers = new Map(brief.sourceIds.map((key,i)=>[key,i+1]));
+    const citation = (key:string) => {
+      const time=dates.get(key);
+      const date=time?new Date(time).toLocaleDateString(tr('zh-CN','en'),{dateStyle:'medium'}):tr('日期未知','Date unknown');
+      return `<button type="button" data-source="${esc(key)}" title="${source(key)}"
+        aria-label="${tr('查看依据','View evidence')} M${numbers.get(key)} · ${source(key)}">M${numbers.get(key)} · ${esc(date)}</button>`;
+    };
     const previous = data?.previous;
     const changes = previous ? briefChanges(data!.items, brief, previous, tr) : null;
     const latest = brief.sourceIds.at(-1);
@@ -109,21 +115,31 @@ export async function prepareBrief(
     };
     const order:Label[]=focusId?['open','conflicting','current']:['current','open','conflicting'];
     const rowsForBrief=carryItems(data!.items, brief);
+    let question='', rank=0;
     const sections=order.map(label=>{
       const items=rowsForBrief.filter(i=>brief.labels[i.key]===label && (!subset||subset.keys.includes(i.key)) && (!focusId||label==='current'||i.sources.includes(focusId)));
       if(!items.length)return '';
       if(changes)items.sort((a,b)=>Number(changes.has(b.key))-Number(changes.has(a.key)));
       const rows=items.map(item=>{
-        const refs=item.sources.filter(key=>numbers.has(key));
+        const refs=item.sources.filter(key=>numbers.has(key)).sort((a,b)=>numbers.get(b)!-numbers.get(a)!);
+        const first=refs[0];
+        const score=(label==='current'?0:brief.sourceIds.length)+numbers.get(first)!;
+        if(first && score>rank) {
+          rank=score;
+          const next=label==='open'?tr('进展如何，下一步由谁跟进？','What changed and who takes the next step?'):
+            label==='conflicting'?tr('本次以哪个方案为准？','Which option should we adopt?'):
+              tr('这项决定现在仍然有效吗？','Does this decision still stand?');
+          question=`<div class="prep-question"><strong>${tr('建议追问','Suggested question')}</strong>
+            <p>${esc(item.text)} · ${next}</p><span class="prep-links">${citation(first)}</span></div>`;
+        }
         const change=changes ? changes.get(item.key) :
           latest&&refs.length===1&&refs[0]===latest?tr('最近纳入的会议新增','New in latest included meeting'):'';
         return `<li>${change?`<span class="prep-tag">${change}</span>`:''}${esc(item.text)}
-          <span class="prep-links">${refs.map(key=>`<button type="button" data-source="${esc(key)}" title="${source(key)}"
-            aria-label="${tr('查看来源','Source')} M${numbers.get(key)} · ${source(key)}">M${numbers.get(key)}</button>`).join('')}</span></li>`;
+          <span class="prep-links">${refs.slice(0,1).map(citation).join('')}</span>
+          ${refs.length>1?`<details><summary>${tr('更早依据','Earlier evidence')} · ${refs.length-1}</summary>
+            <span class="prep-links">${refs.slice(1).map(citation).join('')}</span></details>`:''}</li>`;
       }).join('');
-      const prompt=label==='open'?tr('进展如何，下一步由谁跟进？','What changed and who takes the next step?'):
-        label==='conflicting'?tr('本次以哪个方案为准？','Which option should we adopt?'):'';
-      return `<h3>${names[label]} · ${items.length}${prompt?' · '+prompt:''}</h3><ul>${rows}</ul>`;
+      return `<h3>${names[label]} · ${items.length}</h3><ul>${rows}</ul>`;
     }).join('');
     const closed=previous&&!focusId&&!subset?data!.items.filter(i=>brief.labels[i.key]==='retired'&&
       ['current','open','conflicting'].includes(previous.labels[i.key])):[];
@@ -131,23 +147,33 @@ export async function prepareBrief(
     panel.innerHTML=`<p class="sub">${focusId?tr('只跟进这场未决事项，保留系列最新决定。','Only unresolved work from this meeting, with current decisions.'):
       subset?tr('只带入已勾选的议程','Selected agenda only'):tr('已确认的整合简报','Approved brief')} · ${brief.estimatedTokens} tokens
       ${missing?' · '+tr(`${missing} 场未纳入`,`${missing} meetings excluded`):''}</p>
-      <section class="prep-card">${sections}</section>
+      <section class="prep-card">${sections}</section>${question}
       ${closed.length?`<details><summary>${tr('较上版已完成或替代，不带入','Closed since previous approval, excluded')} · ${closed.length}</summary>
         <ul>${closed.map(i=>`<li>${esc(i.text)}</li>`).join('')}</ul></details>`:''}
       <details><summary>${tr('查看将带入的完整原文','Inspect exact context')}</summary><pre>${esc(brief.text)}</pre></details>`;
     panel.querySelectorAll<HTMLButtonElement>('[data-source]').forEach(button=>{
-      button.onclick=()=>{
+      button.onclick=async()=>{
         const key=button.dataset.source!;
-        const excerpt=data!.items.filter(i=>i.sources.includes(key));
+        const step=generation;
         const detail=document.createElement('dialog');
         detail.setAttribute('aria-label',tr('来源纪要','Source notes'));
         detail.innerHTML=`<h2>${source(key)}</h2><p>${tr('原纪要 · 仅供核对，不会额外带入','Source notes for review only. No additional context.')}</p>
-          <ul>${excerpt.map(i=>`<li>${i.heading?esc(i.heading)+' · ':''}${esc(i.text)}</li>`).join('')}</ul>
+          <div role="status">${tr('正在核对…','Checking…')}</div>
           <div class="actions"><button class="outline" type="button">${tr('返回简报','Back to brief')}</button></div>`;
         popup.append(detail);
         detail.addEventListener('close',()=>detail.remove(),{once:true});
         detail.querySelector('button')!.onclick=()=>detail.close();
         detail.showModal();
+        const result=detail.querySelector<HTMLElement>('[role=status]')!;
+        try {
+          const checked=await seriesApi.preparation(id,focusId,subset?.keys,key);
+          if (!detail.open || step!==generation) return;
+          const excerpt=checked.items.filter(i=>i.sources.includes(key));
+          if(checked.revision!==data!.revision || checked.approved?.version!==brief.version || !excerpt.length) throw new Error('stale');
+          result.innerHTML=`<ul>${excerpt.map(i=>`<li>${i.heading?esc(i.heading)+' · ':''}${esc(i.text)}</li>`).join('')}</ul>`;
+        } catch {
+          result.textContent=tr('无法核对当前版本，请重新选择。','Cannot verify this version. Select it again.');
+        }
       };
     });
   }
@@ -179,7 +205,7 @@ export async function prepareBrief(
     let brief=linked?null:full;
     if(focusId || subset) {
       try {
-        const scoped=await seriesApi.evidence(id,focusId,subset?.keys);
+        const scoped=await seriesApi.preparation(id,focusId,subset?.keys);
         if(step!==generation||!root.isConnected)return;
         if(!scoped.approved||scoped.revision!==data?.revision)throw new Error('stale');
         brief=scoped.approved;

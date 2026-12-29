@@ -10,6 +10,8 @@ use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Manager};
 use uuid::Uuid;
 
+pub(crate) mod linked;
+
 pub const CONTEXT_TOKEN_BUDGET: usize = 4_000;
 const MAX_RAW_BYTES: usize = 200_000;
 const MAX_TITLE_CHARS: usize = 120;
@@ -523,6 +525,8 @@ pub fn build_mounted_meta(
 // The library owns the redacted revisions. Series references never copy text into an archive.
 #[derive(Debug, Serialize, serde::Deserialize)]
 struct StoredPack {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    source: Option<linked::Source>,
     #[serde(flatten)]
     pack: ContextPack,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
@@ -567,7 +571,7 @@ pub fn meeting_packs(path: &Path, series: Option<Uuid>, recurring: &[String]) ->
             return Err("stale".into());
         }
     }
-    Ok(library.into_iter().map(|p| p.pack).collect())
+    Ok(library.into_iter().filter(|p| p.visible_in(series)).map(|p| p.pack).collect())
 }
 
 #[derive(Serialize)]
@@ -586,6 +590,10 @@ pub struct Pin {
 }
 
 impl StoredPack {
+    fn visible_in(&self, series: Option<Uuid>) -> bool {
+        self.source.is_none() || series.is_some_and(|id| self.pins.get(&id) == Some(&self.pack.updated_at))
+    }
+
     fn unlink(&mut self, series: Uuid) -> bool {
         if self.pins.remove(&series).is_none() { return false; }
         self.retained.retain(|v| self.pins.values().any(|version| version == &v.updated_at));
@@ -613,6 +621,7 @@ pub fn recover_unlink(path: &Path, exists: impl FnOnce(Uuid) -> Result<bool, Str
         let mut library = load_packs_from_path(path)?;
         let mut changed = false;
         for p in &mut library { changed |= p.unlink(series); }
+        library.retain(|p| p.source.is_none() || !p.pins.is_empty());
         if changed { save_packs_to_path(path, &library)?; }
     }
     sync_directory(path.parent().ok_or("storage")?)?;
@@ -634,7 +643,7 @@ pub fn unlink_series(path: &Path, series: Uuid, commit: impl FnOnce() -> Result<
 pub fn references(path: &Path, series: Uuid, edit: Option<Pin>) -> Result<Vec<Reference>, String> {
     let mut library = load_packs_from_path(path)?;
     if let Some(edit) = edit {
-        let p = library.iter_mut().find(|p| p.pack.id == edit.id).ok_or("stale")?;
+        let p = library.iter_mut().find(|p| p.source.is_none() && p.pack.id == edit.id).ok_or("stale")?;
         if p.pins.get(&series) != edit.expected.as_ref() || p.pack.updated_at != edit.updated_at {
             return Err("stale".into());
         }
@@ -643,7 +652,7 @@ pub fn references(path: &Path, series: Uuid, edit: Option<Pin>) -> Result<Vec<Re
         if !edit.remove { p.pins.insert(series, edit.updated_at); }
         save_packs_to_path(path, &library)?;
     }
-    library.into_iter().map(|p| {
+    library.into_iter().filter(|p| p.visible_in(Some(series))).map(|p| {
         let approved = match p.pins.get(&series) {
             None => None,
             Some(v) if v == &p.pack.updated_at => Some(p.pack.clone()),
@@ -718,15 +727,16 @@ pub fn save_pack_to_path(
     let pack = build_pack(input)?;
     let mut packs = load_packs_from_path(path)?;
     if let Some(slot) = packs.iter_mut().find(|p| p.pack.id == pack.id) {
+        if slot.source.is_some() { return Err("stale".into()); }
         if slot.pins.values().any(|v| v == &slot.pack.updated_at) {
             slot.retained.push(slot.pack.clone());
         }
         slot.pack = pack.clone();
     } else {
-        packs.insert(0, StoredPack { pack: pack.clone(), pins: Default::default(), retained: Vec::new() });
+        packs.insert(0, StoredPack { source: None, pack: pack.clone(), pins: Default::default(), retained: Vec::new() });
     }
     save_packs_to_path(path, &packs)?;
-    Ok(SaveContextPackResult { packs: packs.into_iter().map(|p| p.pack).collect(), pack })
+    Ok(SaveContextPackResult { packs: packs.into_iter().filter(|p| p.source.is_none()).map(|p| p.pack).collect(), pack })
 }
 
 pub fn save_pack(app: &AppHandle, input: SaveContextPackInput) -> Result<SaveContextPackResult, String> {
@@ -737,12 +747,12 @@ pub fn save_pack(app: &AppHandle, input: SaveContextPackInput) -> Result<SaveCon
 pub fn delete_pack_from_path(path: &Path, id: &str) -> Result<Vec<ContextPack>, String> {
     let mut packs = load_packs_from_path(path)?;
     let before = packs.len();
-    packs.retain(|p| p.pack.id != id);
+    packs.retain(|p| p.source.is_some() || p.pack.id != id);
     if packs.len() == before {
         return Err("Context pack not found.".into());
     }
     save_packs_to_path(path, &packs)?;
-    Ok(packs.into_iter().map(|p| p.pack).collect())
+    Ok(packs.into_iter().filter(|p| p.source.is_none()).map(|p| p.pack).collect())
 }
 
 pub fn delete_pack(app: &AppHandle, id: &str) -> Result<Vec<ContextPack>, String> {

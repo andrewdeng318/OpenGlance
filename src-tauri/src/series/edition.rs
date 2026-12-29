@@ -62,6 +62,47 @@ pub(super) struct View {
 }
 
 impl Edition {
+    // Only expose the carried items during preparation. A citation can request
+    // its own source notes separately after the approved version is validated.
+    pub(super) fn preparation(data: &mut Evidence, inspect: Option<Uuid>) -> Result<(), String> {
+        let approved = data.approved.as_ref();
+        if let Some(id) = inspect {
+            if !approved.is_some_and(|v| v.source_ids.contains(&id)) {
+                return Err("stale".into());
+            }
+            data.items.retain(|item| item.sources.contains(&id));
+            for item in &mut data.items {
+                item.sources = vec![id];
+            }
+            data.previous = None;
+            return Ok(());
+        }
+        if let Some(previous) = data.previous.as_mut() {
+            previous.text.clear();
+        }
+        let Some(view) = approved else {
+            data.items.clear();
+            return Ok(());
+        };
+        let approved_ids: BTreeSet<_> = view.source_ids.iter().copied().collect();
+        data.items.retain_mut(|item| {
+            if view.labels.get(&item.key) == Some(&Label::Open) {
+                let Some(ids) = view.open_sources.get(&item.key) else { return false };
+                item.sources.clone_from(ids);
+                return true;
+            }
+            let deferred = view.deferred.get(&item.key);
+            item.sources.retain(|id| approved_ids.contains(id) && !deferred.is_some_and(|ids| ids.contains(id)));
+            let closed = view.labels.get(&item.key) == Some(&Label::Retired)
+                && matches!(data.previous.as_ref().and_then(|v| v.labels.get(&item.key)),
+                    Some(Label::Current | Label::Open | Label::Conflicting));
+            !item.sources.is_empty() && (closed || matches!(
+                view.labels.get(&item.key), Some(Label::Current | Label::Conflicting)
+            ))
+        });
+        Ok(())
+    }
+
     fn mentions<'a>(&'a self, item: &'a super::Item) -> impl Iterator<Item = &'a Uuid> {
         let deferred = self.deferred.get(&item.key);
         item.sources.iter().filter(move |id| {
@@ -411,6 +452,10 @@ mod tests {
         };
         let confirm_once = || confirm(&root, approval(), Language::En).unwrap();
         assert_eq!(confirm_once(), confirm_once());
+        let mut prep = evidence(&root, id).unwrap();
+        Edition::preparation(&mut prep, None).unwrap();
+        assert_eq!(prep.items[0].sources, vec![first]);
+        assert_eq!(prep.items[1].sources, vec![second]);
         let view = evidence(&root, id).unwrap().approved.unwrap();
         assert!(view.text.lines().any(|line| line == "- Blue [M1]"));
         assert!(view.text.lines().any(|line| line == "- Demo [M2]"));
@@ -482,6 +527,34 @@ mod tests {
         assert_eq!(view().open_sources[&key], [later]);
         assert_eq!(view().text, "## Open work and questions\n- Prepare demo [M4]");
         assert!(scoped_evidence(&root, id, Some(first), None).is_err());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn preparation_loads_only_approved_items_until_a_specific_citation_is_opened() {
+        let root = std::env::temp_dir().join(format!("prep-{}", Uuid::new_v4()));
+        std::fs::create_dir(&root).unwrap();
+        let lib = update(&root, None, Some(Change::Create { name: "Pilot".into() })).unwrap();
+        let id = *lib.series.keys().next().unwrap();
+        let first = add(&root, 2, "## Decisions\n- Blue\n- Unverified");
+        link_saved(&root, id, &first.to_string(), "Pilot").unwrap();
+        let data = evidence(&root, id).unwrap();
+        let approval = serde_json::from_value(json!({
+            "seriesId":id, "revision":data.revision,
+            "labels":{(data.items[0].key.clone()):"current",(data.items[1].key.clone()):"check"}
+        })).unwrap();
+        confirm(&root, approval, Language::En).unwrap();
+        let second = add(&root, 1, "## Decisions\n- Blue\n- New");
+        link_saved(&root, id, &second.to_string(), "Pilot").unwrap();
+        let mut prep = evidence(&root, id).unwrap();
+        Edition::preparation(&mut prep, None).unwrap();
+        assert_eq!(prep.items.len(), 1);
+        assert_eq!(prep.items[0].sources, vec![first]);
+        let mut source = evidence(&root, id).unwrap();
+        assert!(Edition::preparation(&mut source, Some(second)).is_err());
+        Edition::preparation(&mut source, Some(first)).unwrap();
+        assert_eq!(source.items.len(), 2);
+        assert!(source.items.iter().all(|i| i.sources == [first]));
         std::fs::remove_dir_all(root).unwrap();
     }
 

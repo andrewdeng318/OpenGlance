@@ -409,6 +409,13 @@ pub(crate) fn link_saved(
     save(dir, &mut lib)
 }
 
+pub(crate) fn require_series(app: &AppHandle, id: Uuid) -> Result<(), String> {
+    if !load(&archive::sessions_dir(app)?)?.series.contains_key(&id) {
+        return Err("stale".into());
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn series_materials(
     app: AppHandle, window: WebviewWindow, state: State<'_, Arc<AppState>>,
@@ -418,9 +425,7 @@ pub async fn series_materials(
     let _edit = if edit.is_some() { Some(state.edit_materials().await) } else { None };
     let _io = state.context_lock.lock().await;
     let _archive = state.archive_lock.lock().await;
-    if !load(&archive::sessions_dir(&app)?)?.series.contains_key(&series_id) {
-        return Err("stale".into());
-    }
+    require_series(&app, series_id)?;
     context::references(&context::context_packs_path(&app)?, series_id, edit)
 }
 
@@ -487,6 +492,8 @@ pub async fn series_evidence(
     series_id: Uuid,
     focus_id: Option<Uuid>,
     agenda_keys: Option<BTreeSet<String>>,
+    preparation: Option<bool>,
+    inspect: Option<Uuid>,
 ) -> Result<Evidence, String> {
     crate::require_main_window(&window)?;
     let _lock = state.archive_lock.lock().await;
@@ -494,7 +501,11 @@ pub async fn series_evidence(
         return Err("disabled".into());
     }
     tauri::async_runtime::spawn_blocking(move || {
-        scoped_evidence(&archive::sessions_dir(&app)?, series_id, focus_id, agenda_keys.as_ref())
+        let mut data = scoped_evidence(&archive::sessions_dir(&app)?, series_id, focus_id, agenda_keys.as_ref())?;
+        if preparation == Some(true) || inspect.is_some() {
+            edition::Edition::preparation(&mut data, inspect)?;
+        }
+        Ok(data)
     })
     .await
     .map_err(|_| "storage")?
