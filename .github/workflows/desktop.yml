@@ -6,6 +6,11 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      apple_silicon:
+        description: Run on an Apple silicon Mac
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -17,7 +22,8 @@ concurrency:
 jobs:
   macos:
     name: macOS build and tests
-    runs-on: macos-15
+    # Keep PRs off the congested arm64 pool. Run the same steps on both architectures before release.
+    runs-on: ${{ inputs.apple_silicon == true && 'macos-15' || 'macos-15-intel' }}
     timeout-minutes: 35
     env:
       CARGO_PROFILE_DEV_DEBUG: '0'
