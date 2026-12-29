@@ -1,6 +1,7 @@
 mod ai;
 mod archive;
 mod audio;
+mod captions;
 mod context;
 mod credentials;
 mod platform;
@@ -449,6 +450,7 @@ async fn pause_session_internal(app: &AppHandle, state: &Arc<AppState>) -> Resul
         audio::pause_capture(&mut guard);
         guard.recording_clock.pause();
         guard.session_phase = SessionPhase::Paused;
+        guard.captions = None;
     }
     broadcast_snapshot(app, state);
     Ok(())
@@ -490,6 +492,7 @@ async fn end_session_internal(
         }
         guard.recording_clock.pause();
         guard.session_phase = SessionPhase::Stopping;
+        guard.captions = None;
         let save = save && !guard.ephemeral();
         let tasks = audio::finish_capture(&mut guard, save);
         if let Some(cancel) = guard.active_cancel.take() {
@@ -1484,6 +1487,7 @@ pub fn run() {
             pause_session,
             resume_session,
             end_session,
+            captions::set_live_captions,
             ask_question,
             capture_snapshot,
             get_pending_snapshot,

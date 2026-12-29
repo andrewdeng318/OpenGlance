@@ -27,7 +27,19 @@ import type {
   TranscriptSegment,
 } from './types';
 
+export type CaptionMode = 'auto' | 'chinese' | 'english';
+export interface LiveCaption {
+  sessionId: string;
+  streamId: string;
+  segmentId: string;
+  translation: string | null;
+}
+
 export const api = {
+  setLiveCaptions: (sessionId: string, mode: CaptionMode | null, destinationKey: string) =>
+    invoke<string | null>('set_live_captions', {sessionId, mode, destinationKey}),
+  onLiveCaption: (cb: (caption: LiveCaption) => void) =>
+    listen<LiveCaption>('live-caption', event => cb(event.payload)),
   getSnapshot: () => invoke<AppSnapshot>('get_snapshot'),
   saveSettings: (settings: Settings) => invoke<AppSnapshot>('save_settings', { settings }),
   checkPermissions: () => invoke<PermissionReport>('check_permissions'),

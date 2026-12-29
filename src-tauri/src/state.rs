@@ -708,6 +708,7 @@ pub struct PendingCapture {
 }
 
 pub struct RuntimeInner {
+    pub captions: Option<crate::captions::Stream>,
     pub series_link: Option<(uuid::Uuid, String)>,
     pub meeting_settings: Option<Settings>,
     pub settings: Settings,
@@ -790,6 +791,7 @@ impl AppState {
 
         Self {
             inner: Mutex::new(RuntimeInner {
+                captions: None,
                 series_link: None,
                 meeting_settings: None,
                 settings,
