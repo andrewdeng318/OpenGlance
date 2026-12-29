@@ -20,6 +20,14 @@ pub(crate) mod notion;
 pub(super) enum Source {
     Markdown(PathBuf),
     Notion(Uuid),
+    Synced(Provider, PathBuf),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub(crate) enum Provider {
+    GoogleDrive,
+    OneDrive,
+    SharePoint,
 }
 
 #[derive(Clone, Serialize)]
@@ -39,15 +47,17 @@ pub(crate) struct Pending(Mutex<Option<Preview>>);
 
 impl Source {
     fn preview(self, project: Uuid, previous: Option<&ContextPack>) -> Result<Preview, String> {
-        let Self::Markdown(path) = &self else {
-            return Err("stale".into());
+        let path = match &self {
+            Self::Markdown(path) | Self::Synced(_, path) => path,
+            Self::Notion(_) => return Err("stale".into()),
         };
         let extension = path
             .extension()
             .and_then(|x| x.to_str())
             .unwrap_or_default()
             .to_ascii_lowercase();
-        if !path.is_absolute() || !matches!(extension.as_str(), "md" | "markdown") {
+        let text_file = extension == "txt" && matches!(self, Self::Synced(..));
+        if !path.is_absolute() || (!text_file && !matches!(extension.as_str(), "md" | "markdown")) {
             return Err("note".into());
         }
         let title = path.file_name().and_then(|s| s.to_str()).ok_or("note")?;
@@ -65,6 +75,15 @@ impl Source {
     ) -> Result<Preview, String> {
         let (kind, label) = match &self {
             Self::Markdown(_) => ("obsidian", "Obsidian / Markdown".into()),
+            Self::Synced(provider, _) => (
+                "synced",
+                match provider {
+                    Provider::GoogleDrive => "Google Drive",
+                    Provider::OneDrive => "OneDrive",
+                    Provider::SharePoint => "SharePoint",
+                }
+                .to_owned(),
+            ),
             Self::Notion(id) => ("notion", format!("Notion · {id}")),
         };
         let mut note = build_pack(SaveContextPackInput {
@@ -99,6 +118,12 @@ fn linked<'a>(library: &'a [StoredPack], series: Uuid, id: &str) -> Result<&'a S
 fn approve(path: &Path, series: Uuid, draft: Preview) -> Result<String, String> {
     if draft.project != series {
         return Err("stale".into());
+    }
+    if matches!(draft.source, Source::Synced(..)) {
+        let check = draft.source.clone().preview(series, None)?;
+        if check.note.content != draft.note.content || check.note.title != draft.note.title {
+            return Err("stale".into());
+        }
     }
     if draft.note.over_budget {
         return Err("large".into());
@@ -146,6 +171,7 @@ pub(crate) async fn preview_note(
     pending: State<'_, Pending>,
     series_id: Uuid,
     id: Option<String>,
+    provider: Option<Provider>,
 ) -> Result<Option<Preview>, String> {
     crate::require_main_window(&window)?;
     let mut slot = pending.0.try_lock().map_err(|_| "busy")?;
@@ -154,7 +180,18 @@ pub(crate) async fn preview_note(
         let Some(file) = app
             .dialog()
             .file()
-            .add_filter("Markdown", &["md", "markdown"])
+            .add_filter(
+                if provider.is_some() {
+                    "Markdown / Text"
+                } else {
+                    "Markdown"
+                },
+                if provider.is_some() {
+                    &["md", "markdown", "txt"]
+                } else {
+                    &["md", "markdown"]
+                },
+            )
             .blocking_pick_file()
         else {
             return Ok(None);
@@ -173,7 +210,12 @@ pub(crate) async fn preview_note(
             .ok_or("stale")?
             .preview(series_id, Some(&item.pack))?
     } else {
-        Source::Markdown(picked.ok_or("note")?).preview(series_id, None)?
+        let file = picked.ok_or("note")?;
+        match provider {
+            Some(p) => Source::Synced(p, file),
+            None => Source::Markdown(file),
+        }
+        .preview(series_id, None)?
     };
     *slot = Some(draft);
     Ok(slot.clone())
@@ -219,6 +261,65 @@ mod tests {
     use super::*;
     use crate::context::{approved_materials, meeting_packs, unlink_series};
     use std::fs;
+
+    fn synced_file(provider: Provider, name: &str) {
+        let project = Uuid::new_v4();
+        let dir = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(project.to_string());
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("library.json");
+        let file = dir.join("Plan.txt");
+        let src = Source::Synced(provider, file.clone());
+        fs::write(&file, "First approved plan").unwrap();
+        let draft = src.clone().preview(project, None).unwrap();
+        assert_eq!(draft.note.source_label, name);
+        assert!(
+            !serde_json::to_string(&draft)
+                .unwrap()
+                .contains(dir.to_str().unwrap())
+        );
+        let id = approve(&path, project, draft.clone()).unwrap();
+        fs::write(&file, "Second proposal").unwrap();
+        let update = src.clone().preview(project, Some(&draft.note)).unwrap();
+        assert_eq!(
+            approved_materials(&path, project).unwrap()[0].content,
+            "First approved plan"
+        );
+        fs::write(&file, "Third proposal").unwrap();
+        assert!(approve(&path, project, update).is_err());
+        let update = src.clone().preview(project, Some(&draft.note)).unwrap();
+        approve(&path, project, update.clone()).unwrap();
+        assert_eq!(
+            approved_materials(&path, project).unwrap()[0].content,
+            "Third proposal"
+        );
+        let old = src.preview(project, Some(&update.note)).unwrap();
+        fs::remove_file(&file).unwrap();
+        assert!(approved_materials(&path, project).unwrap().is_empty());
+        assert!(meeting_packs(&path, Some(project), std::slice::from_ref(&id)).is_err());
+        assert!(references(&path, project, None).unwrap()[0].unavailable);
+        revoke(&path, project, &id).unwrap();
+        fs::write(&file, "Third proposal").unwrap();
+        assert!(approve(&path, project, old).is_err());
+        assert!(references(&path, project, None).unwrap().is_empty());
+        assert_eq!(fs::read_to_string(&file).unwrap(), "Third proposal");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn google_drive_selected_file() {
+        synced_file(Provider::GoogleDrive, "Google Drive");
+    }
+    #[test]
+    fn one_drive_selected_file() {
+        synced_file(Provider::OneDrive, "OneDrive");
+    }
+    #[test]
+    fn sharepoint_selected_file() {
+        synced_file(Provider::SharePoint, "SharePoint");
+    }
 
     #[test]
     fn approval_is_scoped_and_revocation_invalidates_old_previews() {

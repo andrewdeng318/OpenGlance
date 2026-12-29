@@ -567,15 +567,16 @@ pub fn meeting_packs(path: &Path, series: Option<Uuid>, recurring: &[String]) ->
     for id in recurring {
         let series = series.ok_or("stale")?;
         let p = library.iter().find(|p| &p.pack.id == id).ok_or("stale")?;
-        if p.pins.get(&series) != Some(&p.pack.updated_at) {
+        if p.pins.get(&series) != Some(&p.pack.updated_at) || !p.available() {
             return Err("stale".into());
         }
     }
-    Ok(library.into_iter().filter(|p| p.visible_in(series)).map(|p| p.pack).collect())
+    Ok(library.into_iter().filter(|p| p.visible_in(series) && p.available()).map(|p| p.pack).collect())
 }
 
 #[derive(Serialize)]
 pub struct Reference {
+    unavailable: bool,
     current: ContextPack,
     approved: Option<ContextPack>,
 }
@@ -590,6 +591,13 @@ pub struct Pin {
 }
 
 impl StoredPack {
+    fn available(&self) -> bool {
+        match &self.source {
+            Some(linked::Source::Synced(_, file)) => crate::platform::note_available(file, MAX_RAW_BYTES),
+            _ => true,
+        }
+    }
+
     fn visible_in(&self, series: Option<Uuid>) -> bool {
         self.source.is_none() || series.is_some_and(|id| self.pins.get(&id) == Some(&self.pack.updated_at))
     }
@@ -653,18 +661,19 @@ pub fn references(path: &Path, series: Uuid, edit: Option<Pin>) -> Result<Vec<Re
         save_packs_to_path(path, &library)?;
     }
     library.into_iter().filter(|p| p.visible_in(Some(series))).map(|p| {
+        let unavailable = !p.available();
         let approved = match p.pins.get(&series) {
             None => None,
             Some(v) if v == &p.pack.updated_at => Some(p.pack.clone()),
             Some(v) => Some(p.retained.into_iter().find(|r| &r.updated_at == v && r.id == p.pack.id).ok_or("stale")?),
         };
-        Ok(Reference { current: p.pack, approved })
+        Ok(Reference { current: p.pack, approved, unavailable })
     }).collect()
 }
 
 pub(crate) fn approved_materials(path: &Path, series: Uuid) -> Result<Vec<ContextPack>, String> {
     Ok(references(path, series, None)?.into_iter().filter_map(|r| {
-        r.approved.filter(|p| !p.over_budget && p.updated_at == r.current.updated_at)
+        r.approved.filter(|p| !r.unavailable && !p.over_budget && p.updated_at == r.current.updated_at)
     }).collect())
 }
 

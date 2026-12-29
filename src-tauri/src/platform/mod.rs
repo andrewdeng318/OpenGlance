@@ -10,8 +10,8 @@ mod import;
 pub(crate) use import::decode_audio;
 
 #[cfg(target_os = "macos")]
-pub(crate) fn read_note(path: &std::path::Path, limit: usize) -> Result<String, String> {
-    use std::{fs::OpenOptions, io::Read, os::unix::fs::OpenOptionsExt};
+fn open_note(path: &std::path::Path, limit: usize) -> Result<std::fs::File, String> {
+    use std::{fs::OpenOptions, os::unix::fs::OpenOptionsExt};
     // Darwin fcntl.h. Reject symlinks in every component, including on a later refresh.
     const O_NOFOLLOW_ANY: i32 = 0x20000000;
     const O_NONBLOCK: i32 = 0x00000004;
@@ -19,6 +19,21 @@ pub(crate) fn read_note(path: &std::path::Path, limit: usize) -> Result<String, 
         .open(path).map_err(|_| "note")?;
     let meta = file.metadata().map_err(|_| "note")?;
     if !meta.is_file() || meta.len() > limit as u64 { return Err("note".into()); }
+    Ok(file)
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn note_available(path: &std::path::Path, limit: usize) -> bool {
+    open_note(path, limit).is_ok()
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn note_available(_: &std::path::Path, _: usize) -> bool { false }
+
+#[cfg(target_os = "macos")]
+pub(crate) fn read_note(path: &std::path::Path, limit: usize) -> Result<String, String> {
+    use std::io::Read;
+    let file = open_note(path, limit)?;
     let mut text = String::new();
     file.take(limit as u64 + 1).read_to_string(&mut text).map_err(|_| "note")?;
     if text.len() > limit || text.contains('\0') { return Err("note".into()); }

@@ -40,6 +40,8 @@ Try a call with synthetic audio on a Mac. Can you record both sides without shar
 
 ## Project sources
 
+[Synced cloud files #50](docs/project-sources.md#synced-cloud-files) · Select a single locally synced file from Google Drive, OneDrive or SharePoint. Approve changes before reuse and revoke the project copy independently.
+
 [#40](https://github.com/andrewdeng318/OpenGlance/issues/40) · [Preview one Notion page](docs/project-sources.md#notion) with read-only access. Recheck and approve changes on demand.
 
 [#39](https://github.com/andrewdeng318/OpenGlance/issues/39) · [Link a Markdown note](docs/project-sources.md#obsidian-and-markdown), review new versions and remove the project copy without editing the original.
