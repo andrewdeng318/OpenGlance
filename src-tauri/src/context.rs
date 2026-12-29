@@ -642,6 +642,12 @@ pub fn references(path: &Path, series: Uuid, edit: Option<Pin>) -> Result<Vec<Re
     }).collect()
 }
 
+pub(crate) fn approved_materials(path: &Path, series: Uuid) -> Result<Vec<ContextPack>, String> {
+    Ok(references(path, series, None)?.into_iter().filter_map(|r| {
+        r.approved.filter(|p| !p.over_budget && p.updated_at == r.current.updated_at)
+    }).collect())
+}
+
 fn build_pack(input: SaveContextPackInput) -> Result<ContextPack, String> {
     let title = input.title.trim();
     if title.is_empty() {
@@ -752,8 +758,11 @@ mod tests {
             id: p.id.clone(), updated_at: p.updated_at.clone(), expected, remove: false,
         }));
         pin(a, &v1, None).unwrap();
+        assert!(approved_materials(&path, b).unwrap().is_empty());
+        assert_eq!(approved_materials(&path, a).unwrap()[0].content, v1.content);
         pin(b, &v1, None).unwrap();
         let v2 = store(Some(v1.id.clone()), "Revised scope");
+        assert!(approved_materials(&path, a).unwrap().is_empty());
         assert!(pin(a, &v1, Some(v1.updated_at.clone())).is_err());
         let old = references(&path, a, None).unwrap();
         assert_eq!(old[0].approved.as_ref().unwrap().content, v1.content);

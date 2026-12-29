@@ -1,5 +1,6 @@
 //! An explicit local draft uses saved notes only. No pack, session or consent is created.
 pub(crate) mod ask;
+pub(crate) mod materials;
 
 use super::{Evidence, evidence};
 use crate::{

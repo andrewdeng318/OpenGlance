@@ -405,6 +405,7 @@ pub async fn series_materials(
     series_id: Uuid, edit: Option<context::Pin>,
 ) -> Result<Vec<context::Reference>, String> {
     crate::require_main_window(&window)?;
+    let _edit = if edit.is_some() { Some(state.edit_materials().await) } else { None };
     let _io = state.context_lock.lock().await;
     let _archive = state.archive_lock.lock().await;
     if !load(&archive::sessions_dir(&app)?)?.series.contains_key(&series_id) {
@@ -422,6 +423,11 @@ pub async fn meeting_series(
     change: Option<Change>,
 ) -> Result<Library, String> {
     crate::require_main_window(&window)?;
+    let _edit = if matches!(&change, Some(Change::Delete { .. })) {
+        Some(state.edit_materials().await)
+    } else {
+        None
+    };
     let _io = state.context_lock.lock().await;
     let _lock = state.archive_lock.lock().await;
     if let Some(Change::Delete { id }) = &change {

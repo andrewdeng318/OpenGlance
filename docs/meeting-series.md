@@ -41,6 +41,14 @@ Open **Meeting series → Materials → Link from library**. Review a context pa
 
 Editing a linked pack excludes it from automatic selection until you compare the revisions in **Materials** and approve the new one for this series. The local library retains the redacted text of an older revision only while a series references it. Unlinking keeps the original pack. Deleting the pack removes its links and retained revisions.
 
+### Ask your materials
+
+Open **Meeting series → Materials → Ask materials**. The left column lists the current approved revisions in this series. Select a title to read its full text. A numbered citation opens the matching excerpt and its revision date. Hover over the date for the exact revision timestamp.
+
+**Search** finds matching English words and adjacent Chinese characters on this device. **Ask model** appears when a local loopback model is configured and saving answers is enabled. Submitting then sends the question and up to eight matching passages to that local endpoint. No cloud model is used. Questions and results stay out of the OpenGlance archive. Switching series clears the panel.
+
+If no model is available or its response cannot be validated, check the matching passages directly. The app validates each reference against the selected revision. It cannot guarantee that the model interpreted the excerpt correctly. Keywords may miss synonyms or another language. Review the source before relying on a claim.
+
 ## After the meeting
 
 Use **Save & End**, then **Update series brief** in the saved record. Wait for current notes, review the suggested changes and approve the next brief. Until approval, newly linked notes stay out of the earlier brief. If a source is edited, removed or moved, the affected brief may need fresh approval.

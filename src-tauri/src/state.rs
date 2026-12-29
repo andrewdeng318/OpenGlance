@@ -799,6 +799,10 @@ pub struct AppState {
     pub audio_import: Mutex<Option<crate::imports::Recording>>,
     pub inner: Mutex<RuntimeInner>,
     pub context_lock: Mutex<()>,
+    // Only material mutations and material questions share this lease. Recording,
+    // archive operations and library reads must remain available during inference.
+    pub material_access: tokio::sync::RwLock<()>,
+    pub material_change: tokio::sync::Notify,
     pub pointer_lock: Mutex<()>,
     pub auto_worker: Mutex<()>,
     pub archive_lock: Mutex<()>,
@@ -807,6 +811,11 @@ pub struct AppState {
 }
 
 impl AppState {
+    pub async fn edit_materials(&self) -> tokio::sync::RwLockWriteGuard<'_, ()> {
+        self.material_change.notify_waiters();
+        self.material_access.write().await
+    }
+
     pub fn new(settings: Settings) -> Self {
         let protection = ProtectionStatus {
             requested: settings.request_screen_share_exclusion,
@@ -853,6 +862,8 @@ impl AppState {
                 snapshot_blobs: HashMap::new(),
             }),
             context_lock: Mutex::new(()),
+            material_access: Default::default(),
+            material_change: Default::default(),
             pointer_lock: Mutex::new(()),
             auto_worker: Mutex::new(()),
             archive_lock: Mutex::new(()),
