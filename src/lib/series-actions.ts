@@ -13,6 +13,7 @@ export interface ActionFields {
 export interface TrackedAction extends ActionFields {
   keys: string[];
   sessions: string[];
+  needsRelink: boolean;
 }
 
 export interface ActionBoard {
@@ -64,7 +65,7 @@ export function actionDraft(series: string, rows: SeriesAction[], scope: DraftSc
   const sections: string[] = [];
   for (const status of ['blocked','open'] as const) {
     if (!scope[status]) continue;
-    const tasks = rows.filter(row => row.status === status && (!scope.overdueOnly || row.overdue));
+    const tasks = rows.filter(row => !row.needsRelink && row.status === status && (!scope.overdueOnly || row.overdue));
     if (!tasks.length) continue;
     const label = status === 'blocked' ? (zh ? '受阻' : 'Blocked') : (zh ? '待跟进' : 'Open');
     const lines = tasks.map(task => {

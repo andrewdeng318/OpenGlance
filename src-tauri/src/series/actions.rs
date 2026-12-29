@@ -64,6 +64,8 @@ struct Row {
     fields: Fields,
     keys: Vec<String>,
     sessions: BTreeSet<Uuid>,
+    #[serde(rename = "needsRelink")]
+    needs_relink: bool,
 }
 
 #[derive(Serialize)]
@@ -108,13 +110,17 @@ fn board(dir: &Path, req: Request) -> Result<Board, String> {
         .collect();
     let tasks = lib.actions.entry(req.series_id).or_default();
     // An unrelated meeting repeating an old line cannot revive an orphaned task.
-    // Temporarily unavailable notes hide a row without destroying it on another edit.
-    let visible = |task: &Stored| {
-        task.sources.iter().all(|(key, sources)| {
-            current
-                .get(key)
-                .is_some_and(|ids| !ids.is_disjoint(sources))
-        })
+    // Keep partial rows available for repair, but never use them in a draft.
+    let active_keys = |task: &Stored| {
+        task.sources
+            .iter()
+            .filter(|(key, sources)| {
+                current
+                    .get(*key)
+                    .is_some_and(|ids| !ids.is_disjoint(sources))
+            })
+            .map(|(key, _)| key.clone())
+            .collect::<Vec<_>>()
     };
     let writing = req.change.is_some();
     match req.change {
@@ -125,8 +131,14 @@ fn board(dir: &Path, req: Request) -> Result<Board, String> {
             refresh_sources,
         }) => {
             let original = id.and_then(|id| tasks.get(&id));
-            if keys.is_empty() || id.is_some() && !original.is_some_and(visible) {
+            if keys.is_empty() || id.is_some() && original.is_none() {
                 return Err("invalid".into());
+            }
+            if let Some(task) = original {
+                let active = active_keys(task);
+                if active.is_empty() || active.len() != task.sources.len() && !refresh_sources {
+                    return Err("stale".into());
+                }
             }
             let mut sources = BTreeMap::new();
             for key in keys {
@@ -162,20 +174,23 @@ fn board(dir: &Path, req: Request) -> Result<Board, String> {
     }
     let actions = tasks
         .iter()
-        .filter(|(_, task)| visible(task))
-        .map(|(id, task)| {
-            (
+        .filter_map(|(id, task)| {
+            let keys = active_keys(task);
+            if keys.is_empty() {
+                return None;
+            }
+            Some((
                 *id,
                 Row {
-                    keys: task.sources.keys().cloned().collect(),
-                    sessions: task
-                        .sources
+                    needs_relink: keys.len() != task.sources.len(),
+                    sessions: keys
                         .iter()
-                        .flat_map(|(key, ids)| ids.intersection(&current[key]).copied())
+                        .flat_map(|key| task.sources[key].intersection(&current[key]).copied())
                         .collect(),
+                    keys,
                     fields: task.fields.clone(),
                 },
-            )
+            ))
         })
         .collect();
     if writing {
@@ -278,10 +293,46 @@ mod tests {
         let list = query(first, None).unwrap();
         assert!(list.actions[&id].fields.status == Status::Open);
         assert!(list.actions[&id].fields.owner.is_none());
-        let later = add(&dir, 1, "- Prepare demo");
+        let extra = add(&dir, 3, "- Prepare walkthrough");
         update(
             &dir,
             list.revision,
+            Some(Membership::Assign {
+                from: None,
+                to: Some(first),
+                sessions: BTreeSet::from([extra]),
+            }),
+        )
+        .unwrap();
+        let mut link = put(Some(id), Status::Open);
+        if let Change::Put { keys, .. } = &mut link {
+            keys.extend(
+                evidence(&dir, first)
+                    .unwrap()
+                    .items
+                    .into_iter()
+                    .map(|item| item.key),
+            );
+        }
+        query(first, Some(link)).unwrap();
+        fs::rename(dir.join(format!("{extra}.review")), dir.join("missing")).unwrap();
+        let partial = query(first, None).unwrap();
+        assert!(partial.actions[&id].needs_relink);
+        assert_eq!(partial.actions[&id].sessions, BTreeSet::from([b]));
+        assert!(query(first, Some(put(Some(id), Status::Open))).is_err());
+        let mut repair = put(Some(id), Status::Open);
+        if let Change::Put {
+            refresh_sources, ..
+        } = &mut repair
+        {
+            *refresh_sources = true;
+        }
+        let repaired = query(first, Some(repair)).unwrap();
+        assert!(!repaired.actions[&id].needs_relink);
+        let later = add(&dir, 1, "- Prepare demo");
+        update(
+            &dir,
+            repaired.revision,
             Some(Membership::Assign {
                 from: None,
                 to: Some(first),
