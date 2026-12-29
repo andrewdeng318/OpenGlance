@@ -222,6 +222,7 @@ pub struct Selection {
     pub version: Option<String>,
     pub focus_id: Option<Uuid>,
     pub agenda_keys: Option<BTreeSet<String>>,
+    pub vocabulary_version: Option<String>,
     #[serde(default)]
     pub cloud_confirmed: bool,
 }
@@ -238,6 +239,10 @@ impl Selection {
             return Err("invalid".into());
         }
         let title = lib.series.get(&self.id).ok_or("stale")?.clone();
+        // Corrected words may be included in questions even without a mounted brief.
+        if cloud && !self.cloud_confirmed && (self.vocabulary_version.is_some() || self.version.is_some()) {
+            return Err("consent".into());
+        }
         let Some(version) = &self.version else {
             if self.focus_id.is_some() || self.agenda_keys.is_some() {
                 return Err("invalid".into());
@@ -246,9 +251,6 @@ impl Selection {
         };
         if !enabled {
             return Err("disabled".into());
-        }
-        if cloud && !self.cloud_confirmed {
-            return Err("consent".into());
         }
         let view = super::scoped_evidence(dir, self.id, self.focus_id, self.agenda_keys.as_ref())?
             .approved
@@ -342,6 +344,7 @@ mod tests {
             id,
             focus_id: Some(earlier),
             agenda_keys: None,
+            vocabulary_version: None,
             title: String::new(),
             version: Some(preview.version),
             cloud_confirmed: false,
@@ -364,6 +367,7 @@ mod tests {
             id,
             focus_id: None,
             agenda_keys: Some(selected),
+            vocabulary_version: None,
             title: String::new(),
             version: Some(agenda.version),
             cloud_confirmed: false,

@@ -709,6 +709,7 @@ pub struct PendingCapture {
 
 pub struct RuntimeInner {
     pub series_link: Option<(uuid::Uuid, String)>,
+    pub vocabulary: crate::series::vocabulary::Rules,
     pub meeting_settings: Option<Settings>,
     pub settings: Settings,
     pub recording_clock: RecordingClock,
@@ -791,6 +792,7 @@ impl AppState {
         Self {
             inner: Mutex::new(RuntimeInner {
                 series_link: None,
+                vocabulary: Default::default(),
                 meeting_settings: None,
                 settings,
                 recording_clock: RecordingClock::default(),

@@ -44,6 +44,7 @@ pub struct Start {
 }
 
 pub struct Plan {
+    pub vocabulary: crate::series::vocabulary::Rules,
     pub settings: Settings,
     pub template: Template,
     pub mounted: Option<MountedContext>,
@@ -120,8 +121,12 @@ impl Template {
 impl Start {
     pub fn with_series(mut self, dir: &std::path::Path, defaults: &Settings, mut packs: Vec<ContextPack>) -> Result<Plan, String> {
         let mut sources = Vec::new();
+        let mut vocabulary = Default::default();
         if let Some(series) = &self.series {
             if self.template.ephemeral { return Err("private".into()); }
+            if let Some(version) = &series.vocabulary_version {
+                vocabulary = crate::series::vocabulary::for_meeting(dir, series.id, version)?;
+            }
             if let Some((pack, ids)) = series.resolve(dir, self.template.cloud, defaults.save_answers)? {
                 sources = ids;
                 self.packs.push(Attachment {id: pack.id.clone(), updated_at: pack.updated_at.clone()});
@@ -129,6 +134,7 @@ impl Start {
             }
         }
         let mut plan = self.prepare(defaults, &packs)?;
+        plan.vocabulary = vocabulary;
         if let Some(mounted) = &mut plan.mounted {
             mounted.source_ids.extend(sources.iter().map(|id| format!("review:{id}")));
         }
@@ -275,6 +281,7 @@ impl Start {
             })
         };
         Ok(Plan {
+            vocabulary: Default::default(),
             settings: s,
             template: t,
             mounted,

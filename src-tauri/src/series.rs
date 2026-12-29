@@ -1,6 +1,7 @@
-//! Private, explicit series membership. The index never stores meeting content or consent.
+//! Private series membership, approved briefs and spelling rules. Consent is never persisted here.
 pub(crate) mod brief;
 pub(crate) mod edition;
+pub(crate) mod vocabulary;
 use crate::{archive, context, review, state::AppState};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -20,6 +21,8 @@ const FILE: &str = ".meeting-series";
 pub struct Library {
     revision: Option<Uuid>,
     series: BTreeMap<Uuid, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    vocabulary: BTreeMap<Uuid, Vec<vocabulary::Term>>,
     members: BTreeMap<Uuid, Uuid>,
     #[serde(default)]
     titles: BTreeMap<Uuid, String>,
@@ -145,6 +148,7 @@ fn update(dir: &Path, expected: Option<Uuid>, change: Option<Change>) -> Result<
         Change::Delete { id } => {
             lib.series.remove(&id).ok_or("invalid")?;
             lib.members.retain(|_, parent| *parent != id);
+            lib.vocabulary.remove(&id);
             lib.briefs.remove(&id);
             lib.titles.retain(|id, _| lib.members.contains_key(id));
         }
@@ -383,19 +387,32 @@ pub async fn meeting_series(
 ) -> Result<Library, String> {
     crate::require_main_window(&window)?;
     let _lock = state.archive_lock.lock().await;
+    if let Some(Change::Delete { id }) = &change {
+        ensure_inactive(&state, *id).await?;
+    }
     let changed = match &change {
         Some(Change::Delete { id } | Change::Rename { id, .. }) => Some(*id),
         Some(Change::Assign { from, .. }) => *from,
         _ => None,
     };
     let dir = archive::sessions_dir(&app)?;
-    let result = tauri::async_runtime::spawn_blocking(move || update(&dir, revision, change))
+    let mut result = tauri::async_runtime::spawn_blocking(move || update(&dir, revision, change))
         .await
         .map_err(|_| "storage")??;
+    // Only the scoped vocabulary command returns the terms for one series.
+    result.vocabulary.clear();
     if let Some(id) = changed {
         edition::invalidate(&app, &state, &format!("series:{id}")).await;
     }
     Ok(result)
+}
+
+// The archive lock serializes this check with session start and end.
+async fn ensure_inactive(state: &AppState, id: Uuid) -> Result<(), String> {
+    if state.inner.lock().await.series_link.as_ref().is_some_and(|(active, _)| *active == id) {
+        return Err("busy".into());
+    }
+    Ok(())
 }
 
 #[tauri::command]

@@ -411,7 +411,9 @@ async fn start_session_internal(app: &AppHandle, state: &Arc<AppState>, request:
             ai::validate_local_endpoint(&settings.stt_url)?;
         }
         let mut rec = SessionRecord::new(mode);
+        guard.vocabulary = Default::default();
         if let Some(plan) = plan {
+            guard.vocabulary = plan.vocabulary;
             rec.template = Some(plan.template);
             guard.mounted_context = plan.mounted;
             guard.meeting_settings = Some(plan.settings);
@@ -549,6 +551,7 @@ async fn end_session_internal(
                 guard.pending_snapshot = None;
                 guard.snapshot_blobs.clear();
                 guard.meeting_settings = None;
+                guard.vocabulary = Default::default();
                 guard.session_phase = SessionPhase::Ended;
                 navigate_after_save = true;
                 let _ = updates;
@@ -561,6 +564,7 @@ async fn end_session_internal(
             guard.snapshot_blobs.clear();
             guard.archive_outcome = None;
             guard.meeting_settings = None;
+            guard.vocabulary = Default::default();
             guard.session_phase = SessionPhase::Idle;
             None
         }
@@ -573,6 +577,7 @@ async fn end_session_internal(
         guard.pending_snapshot = None;
         guard.snapshot_blobs.clear();
         guard.meeting_settings = None;
+        guard.vocabulary = Default::default();
         guard.session_phase = SessionPhase::Idle;
         None
     };
@@ -1499,6 +1504,7 @@ pub fn run() {
             review::cancel_review,
             series::meeting_series,
             series::series_evidence,
+            series::vocabulary::series_vocabulary,
             series::brief::draft_series_brief,
             series::edition::approve_series_brief,
             delete_saved_session,

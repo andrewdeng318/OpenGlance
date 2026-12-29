@@ -737,7 +737,7 @@ async fn maybe_transcribe_chunk(
     let seg = TranscriptSegment {
         segment_id: Uuid::new_v4().to_string(),
         channel: channel.into(),
-        text,
+        text: guard.vocabulary.correct(text),
         timestamp,
     };
     if let Some(session) = guard.current_session.as_mut() {

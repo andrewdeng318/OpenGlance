@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 
 export type Label = 'current' | 'open' | 'conflicting' | 'retired' | 'check';
+export interface SeriesTerm { name: string; aliases: string[] }
 export interface Book {
   revision: string | null;
   series: Record<string, string>;
@@ -21,6 +22,8 @@ type Change = {kind: 'create'; name: string} | {kind: 'rename'; id: string; name
   | {kind: 'delete'; id: string} | {kind: 'assign'; from: string | null; to: string | null; sessions: string[]};
 
 export const seriesApi = {
+  vocabulary: (seriesId: string, expected: string | null = null, terms: SeriesTerm[] | null = null) =>
+    invoke<{version: string; terms: SeriesTerm[]}>('series_vocabulary', {seriesId, expected, terms}),
   book: (revision: string | null = null, change: Change | null = null) =>
     invoke<Book>('meeting_series', {revision, change}),
   evidence: (seriesId: string, focusId?: string, agendaKeys?: string[]) =>
