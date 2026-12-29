@@ -201,38 +201,50 @@ pub fn start_session_capture(app: AppHandle, state: Arc<AppState>, expected_sess
                 let _device = reader;
                 let channel = "system_audio";
                 #[cfg(target_os = "macos")]
-                let error = {
+                let result = follow_stream(&sys_stop, "tap_unavailable", |_| {
                     use crate::platform::system_audio::Stream;
-                    let mut changes = 0;
-                    loop {
-                        let since = Instant::now();
-                        match Stream::open(exclude_process, &sys_stop) {
-                            Ok(mut stream) => {
-                                let drops = Arc::new(AtomicU64::new(0));
-                                let count = drops.clone();
-                                if !process_pcm(app.clone(), state_clone.clone(), rt.clone(), channel,
-                                    expected_session_id.clone(), sys_stop.clone(), stream.rate, drops,
-                                    move || stream.next(&count)) {
-                                    return;
-                                }
-                            }
-                            Err("tap_changed") => {}
-                            Err(code) => break code,
-                        }
-                        if sys_stop.load(Ordering::Acquire) { return; }
-                        // Rebuild on a new input rate, but never spin on an unstable device.
-                        if since.elapsed() > Duration::from_secs(5) { changes = 0; }
-                        changes += 1;
-                        if changes > 3 { break "tap_unavailable"; }
-                        std::thread::sleep(Duration::from_millis(100));
-                    }
-                };
+                    let mut stream = Stream::open(exclude_process, &sys_stop)?;
+                    let drops = Arc::new(AtomicU64::new(0));
+                    let count = drops.clone();
+                    Ok(process_pcm(app.clone(), state_clone.clone(), rt.clone(), channel,
+                        expected_session_id.clone(), sys_stop.clone(), stream.rate, drops,
+                        move || stream.next(&count)))
+                });
                 #[cfg(not(target_os = "macos"))]
-                let error = { let _ = exclude_process; "sck_failed" };
-                input_failure(&app, &state_clone, channel, &expected_session_id, &sys_stop, error);
+                let result: Result<(), _> = { let _ = exclude_process; Err("sck_failed") };
+                if let Err(error) = result {
+                    input_failure(&app, &state_clone, channel, &expected_session_id, &sys_stop, error);
+                }
             });
         }
     });
+}
+
+// Each attempt owns its stream and releases it before the next open.
+fn follow_stream(
+    stop: &AtomicBool,
+    unstable: &'static str,
+    mut read: impl FnMut(bool) -> Result<bool, &'static str>,
+) -> Result<(), &'static str> {
+    let mut changes = 0;
+    while !stop.load(Ordering::Acquire) {
+        let since = Instant::now();
+        match read(changes > 0) {
+            Ok(false) => break,
+            Ok(true) => {
+                if since.elapsed() > Duration::from_secs(5) { changes = 0; }
+            }
+            Err("tap_changed") => {}
+            // HAL can announce a new default before its input is ready to open.
+            Err("device_disconnected" | "input_failed") if changes > 0 => {}
+            Err(code) => return Err(code),
+        }
+        if stop.load(Ordering::Acquire) { break; }
+        changes += 1;
+        if changes > 3 { return Err(unstable); }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    Ok(())
 }
 
 fn find_device(preferred: &Option<String>) -> Option<cpal::Device> {
@@ -339,16 +351,35 @@ fn run_cpal_worker(
     preferred_device: Option<String>,
     stop_flag: Arc<AtomicBool>,
 ) {
-    if stop_flag.load(Ordering::Acquire) {
-        return;
+    let result = follow_stream(&stop_flag, "device_disconnected", |reopening| {
+        // Only the default microphone can request a CPAL reopen. Never prompt on retry.
+        if reopening && !crate::platform::microphone_authorized() {
+            return Err("mic_permission");
+        }
+        read_cpal_input(
+            app.clone(), state.clone(), rt.clone(), channel, expected_session_id.clone(),
+            &preferred_device, stop_flag.clone(),
+        )
+    });
+    if let Err(error) = result {
+        input_failure(&app, &state, channel, &expected_session_id, &stop_flag, error);
     }
-    let fail = |code| input_failure(&app, &state, channel, &expected_session_id, &stop_flag, code);
-    let Some(device) = find_device(&preferred_device) else {
-        return fail("device_disconnected");
-    };
-    let Ok(supported) = device.default_input_config() else {
-        return fail("input_failed");
-    };
+}
+
+fn mic_route_changed(
+    channel: &str, preferred: Option<&str>, elapsed: Duration, failed: bool,
+    changed: impl FnOnce() -> bool,
+) -> bool {
+    channel == "microphone" && preferred.is_none()
+        && (failed || (elapsed >= Duration::from_millis(250) && changed()))
+}
+
+fn read_cpal_input(
+    app: AppHandle, state: Arc<AppState>, rt: tokio::runtime::Handle, channel: &'static str,
+    expected_session_id: String, preferred_device: &Option<String>, stop_flag: Arc<AtomicBool>,
+) -> Result<bool, &'static str> {
+    let device = find_device(preferred_device).ok_or("device_disconnected")?;
+    let supported = device.default_input_config().map_err(|_| "input_failed")?;
 
     let sample_format = supported.sample_format();
     let config: StreamConfig = supported.into();
@@ -362,6 +393,7 @@ fn run_cpal_worker(
     let err_fn = move |_| err_flag_cb.store(true, Ordering::Release);
 
     let drops_cb = drops.clone();
+    if stop_flag.load(Ordering::Acquire) { return Ok(false); }
     let stream_res = match sample_format {
         SampleFormat::F32 => {
             let tx_cb = tx.clone();
@@ -420,21 +452,28 @@ fn run_cpal_worker(
                 None,
             )
         }
-        _ => return fail("input_format"),
+        _ => return Err("input_format"),
     };
 
-    let Ok(stream) = stream_res else {
-        return fail("input_failed");
-    };
+    let stream = stream_res.map_err(|_| "input_failed")?;
     if stop_flag.load(Ordering::Acquire) {
-        return;
+        return Ok(false);
     }
-    if stream.play().is_err() {
-        return fail("input_failed");
-    }
+    stream.play().map_err(|_| "input_failed")?;
 
-    process_pcm(app, state, rt, channel, expected_session_id, stop_flag, input_rate, drops, move || {
-        if stream_err_flag.load(Ordering::Acquire) {
+    let mut last_check = Instant::now();
+    Ok(process_pcm(app, state, rt, channel, expected_session_id, stop_flag, input_rate, drops, move || {
+        // Own the stream until process_pcm drops the reader, before the final flush.
+        let _keep_alive = &stream;
+        let failed = stream_err_flag.load(Ordering::Acquire);
+        // Check on the worker even when the old device has stopped producing buffers.
+        if mic_route_changed(channel, preferred_device.as_deref(), last_check.elapsed(), failed, || {
+            last_check = Instant::now();
+            crate::platform::default_input_changed(&device)
+        }) {
+            return Err("input_changed");
+        }
+        if failed {
             return rx.try_recv().map(Some).map_err(|_| "device_disconnected");
         }
         match rx.recv_timeout(Duration::from_millis(80)) {
@@ -442,8 +481,7 @@ fn run_cpal_worker(
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Ok(None),
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => Err("device_disconnected"),
         }
-    });
-    drop(stream);
+    }))
 }
 
 fn should_flush_speech(chunk_ms: u64, silence_ms: u64, local_auto: bool) -> bool {
@@ -505,12 +543,13 @@ fn process_pcm(
             }
         });
     };
-    // A successful device start alone does not mean the tap can hear playback.
-    let mut heard_audio = channel != "system_audio";
+    // A new stream must report its own signal, including after a route change.
+    let mut heard_audio = false;
     let mut reported = signal_status(Duration::ZERO, heard_audio);
     if !set_input_status(&mut state.inner.blocking_lock(), channel, &expected_session_id, &stop_flag, reported.clone()) {
         return false;
     }
+    emit_channel_state(&app, channel, 0.0, reported.clone(), 0, None);
     let mut last_emit = Instant::now();
     let mut peak_rms = 0.0_f32;
     let mut last_signal_at = Instant::now();
@@ -546,7 +585,7 @@ fn process_pcm(
                 }
             }
             Ok(None) => {}
-            Err("tap_changed") => {
+            Err("tap_changed" | "input_changed") => {
                 reopen = true;
                 break;
             }
@@ -592,6 +631,10 @@ fn process_pcm(
 
     // Release the input before encoding the final sentence on pause or save.
     drop(next);
+    if reopen && set_input_status(&mut state.inner.blocking_lock(), channel, &expected_session_id,
+        &stop_flag, ChannelStatus::Starting) {
+        emit_channel_state(&app, channel, 0.0, ChannelStatus::Starting, 0, None);
+    }
     if speech_active {
         submit(&speech_buf, timestamp);
     }
@@ -850,6 +893,68 @@ mod tests {
             assert!(should_flush_speech(1_000, 900, auto));
             assert!(should_flush_speech(MAX_CHUNK_MS, 0, auto));
         }
+    }
+
+    #[test]
+    fn only_default_mic_follows_switches_and_pause_stops_reopening() {
+        let poll = Duration::from_millis(250);
+        assert!(!mic_route_changed("microphone", Some("Chosen input"), poll, true, || true));
+        assert!(!mic_route_changed("system_audio", None, poll, false, || true));
+        assert!(!mic_route_changed("microphone", None, poll, false, || false));
+        assert!(!mic_route_changed("microphone", None, Duration::ZERO, false, || panic!("early poll")));
+        assert!(mic_route_changed("microphone", None, Duration::ZERO, true, || false));
+        let stop = AtomicBool::new(false);
+        let mut current = "headset";
+        let mut opened = Vec::new();
+        let result = follow_stream(&stop, "device_disconnected", |_| {
+            let device = current;
+            opened.push(device);
+            current = if device == "headset" { "built-in" } else { "headset" };
+            if opened.len() == 3 { stop.store(true, Ordering::Release); }
+            Ok(mic_route_changed("microphone", None, poll, false, || device != current))
+        });
+        assert_eq!(opened, ["headset", "built-in", "headset"]);
+        assert_eq!(result, Ok(()));
+        follow_stream(&stop, "device_disconnected", |_| panic!("reopened after pause")).unwrap();
+    }
+
+    #[test]
+    fn only_retry_transient_open_failures_during_a_switch() {
+        let stop = AtomicBool::new(false);
+        let run = |steps: &mut std::vec::IntoIter<_>| {
+            follow_stream(&stop, "device_disconnected", |reopening| {
+                let (expected, result) = steps.next().expect("unexpected retry");
+                assert_eq!(reopening, expected);
+                result
+            })
+        };
+        let mut switch = vec![
+            (false, Ok(true)), (true, Err("device_disconnected")),
+            (true, Err("input_failed")), (true, Ok(false)),
+        ].into_iter();
+        assert_eq!(run(&mut switch), Ok(()));
+        assert_eq!(switch.len(), 0);
+        assert_eq!(run(&mut vec![(false, Err("input_failed"))].into_iter()), Err("input_failed"));
+        let mut revoked = vec![(false, Ok(true)), (true, Err("mic_permission"))].into_iter();
+        assert_eq!(run(&mut revoked), Err("mic_permission"));
+    }
+
+    #[test]
+    fn unstable_routes_stop_and_permission_errors_are_not_retried() {
+        let stop = AtomicBool::new(false);
+        let mut opened = 0;
+        let result = follow_stream(&stop, "tap_unavailable", |_| {
+            opened += 1;
+            Err("tap_changed")
+        });
+        assert_eq!(opened, 4);
+        assert_eq!(result, Err("tap_unavailable"));
+        let result = follow_stream(&stop, "tap_unavailable", |_| {
+            opened += 1;
+            Err("sck_permission")
+        });
+        assert_eq!(opened, 5);
+        assert_eq!(result, Err("sck_permission"));
     }
 
     #[test]
