@@ -8,7 +8,7 @@ import { mountMaterials } from './material-qa';
 import { seriesActions, type ActionBoard } from './series-actions';
 import { mountActions } from './series-tasks';
 import { mountAgenda } from './series-agenda';
-import { upToDate, type Agenda, type Reference } from './series-api';
+import { projectEvidence, upToDate, type Agenda, type Reference } from './series-api';
 import type { ContextPack } from './types';
 import { esc } from './dom';
 import { ICON, logoSvg } from './icons';
@@ -245,7 +245,9 @@ export async function openSeries(options: Options) {
           tr('打开已有会议生成纪要，再返回这里更新简报。','Prepare notes for a saved meeting, then return to update this brief.'),'records',tr('查看会议记录','View meetings'))}
       </div></main>`;
     if (page === 'search' && data) {
-      disposePanel = mountSearch(board.querySelector<HTMLElement>('.ws-body')!, { id, data, local, tr, names, heading });
+      disposePanel = mountSearch(board.querySelector<HTMLElement>('.ws-body')!, {
+        id, data: projectEvidence(data, references), local, tr, names, heading, date,
+      });
     }
     if (page === 'agenda' && data?.approved && tasks) {
       agenda = mountAgenda(board.querySelector<HTMLElement>('.ws-body')!, id, data, tasks, book.series[id], startBlocked, tr);
@@ -374,7 +376,11 @@ export async function openSeries(options: Options) {
       case 'follow':close();options.continue(id,key);return;
       case 'open':close();options.open(key);return;
       case 'series':if(id===key)return;await load(key);break;
-      case 'brief':case 'records':case 'search':page=action;break;
+      case 'search':
+        references = await seriesApi.materials(id);
+        page = action;
+        break;
+      case 'brief':case 'records':page=action;break;
       case 'merged':case 'separate':case 'disputed':{
         const [a,b]=pairs[Number(key)];
         if(action==='merged' && (labels[a.key]!=='current'||labels[b.key]!=='current'))return;

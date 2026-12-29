@@ -186,6 +186,10 @@ dialog [role=alert]:not(:empty) { color: var(--warn-text); padding: 8px 16px; }
 .es-filters { border-bottom: 1px solid var(--border); }
 .es-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .es-row input { flex: 1; min-width: 0; }
+.es-scope { flex-wrap: wrap; justify-content: flex-start; }
+.es-scope label { display: inline-flex; align-items: center; gap: 4px; }
+.es-scope .es-tags { margin-left: auto; }
+.es-source { overflow-wrap: anywhere; }
 .es-row label, .es-row .btn { flex-shrink: 0; }
 .es-filters .es-row, .es-tools, .es-ask small, .es-source { font-size: 11px; color: var(--text-muted); }
 .es-tags, .es-selection { display: flex; min-width: 0; overflow: auto; gap: 4px; }

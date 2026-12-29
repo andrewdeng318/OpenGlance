@@ -528,6 +528,11 @@ async fn run(
     req: &Request,
     job: &CancelHandle,
 ) -> Result<Review, String> {
+    let _edit = if matches!(req.action, Action::Edit { .. }) {
+        Some(state.edit_materials().await)
+    } else {
+        None
+    };
     let lock = state.archive_lock.lock().await;
     let (detail, mut review) = checked(dir, req)?;
     let settings = review_settings(state, req, &detail).await?;
@@ -606,6 +611,11 @@ async fn run(
         biased;
         _ = job.cancelled() => return Err("cancelled".into()),
         output = generate => output?,
+    };
+    let _update = if matches!(req.action, Action::Summarize { .. }) {
+        Some(state.edit_materials().await)
+    } else {
+        None
     };
     let _lock = state.archive_lock.lock().await;
     if job.is_cancelled() {

@@ -10,9 +10,10 @@ interface Options {
   tr: (zh: string, en: string) => string;
   names: Record<Label, string>;
   heading: (id: string) => string;
+  date: (value: string) => string;
 }
 
-export function mountSearch(root: HTMLElement, { id, data, local, tr, names, heading }: Options) {
+export function mountSearch(root: HTMLElement, { id, data, local, tr, names, heading, date }: Options) {
   const chosen = new Set<number>();
   const ready = data.sources.filter(s => s.status === 'ready').length;
   const available = local.configured && !local.isCloud;
@@ -24,7 +25,9 @@ export function mountSearch(root: HTMLElement, { id, data, local, tr, names, hea
   root.innerHTML = `<div class="es-filters">
     <input class="text-input" type="search" maxlength="120" aria-label="${tr('搜索本系列','Search this series')}"
       placeholder="${tr('搜索决策、日期、待办…','Search decisions, dates, actions…')}">
-    <div class="es-row"><span>${tr('只检索本系列的已保存纪要','Saved notes in this series')} · ${ready}/${data.sources.length}
+    <div class="es-row es-scope"><label><input type="checkbox" data-notes checked> ${tr('会议纪要','Meeting notes')} · ${ready}/${data.sources.length}</label>
+    <label><input type="checkbox" data-files checked> ${tr('已批准资料','Approved files')} · ${new Set(data.items.flatMap(i=>i.file?[i.file.id]:[])).size}</label>
+    <span>${available ? tr('本机模型','Local model') : tr('仅显示原文','Excerpts only')}
     ${ready < data.sources.length ? `<button data-do="records" class="es-link">${tr('查看缺失','Review gaps')}</button>` : ''}</span>
     <span class="es-tags">${tags.map(tag => `<button class="es-tag" data-tag="${esc(tag)}">${esc(tag)}</button>`).join('')}</span></div>
     </div><div class="es-tools es-row"></div><section class="es-results"></section>
@@ -45,22 +48,33 @@ export function mountSearch(root: HTMLElement, { id, data, local, tr, names, hea
   const submit = root.querySelector<HTMLButtonElement>('[type=submit]')!;
   const selection = root.querySelector<HTMLElement>('.es-selection')!;
   const chip = (n: number) => `<button type="button" class="es-tag" data-ref="${n}">E${n}</button>`;
-  const sources = (n: number) => data.items[n - 1].sources.map(s =>
-    `<button type="button" class="es-link" data-do="cite:${esc(s)}">M${data.sources.findIndex(i => i.sessionId === s) + 1} · ${heading(s)}</button>`).join(' ');
+  const notes = root.querySelector<HTMLInputElement>('[data-notes]')!;
+  const files = root.querySelector<HTMLInputElement>('[data-files]')!;
+  const sources = (n: number) => {
+    const { file, heading: title, sources } = data.items[n - 1];
+    if (file) return `<span title="${esc(file.updatedAt)}">${esc(title)} · ${esc(date(file.updatedAt))}</span>`;
+    return sources.map(s => {
+      const i = data.sources.findIndex(item => item.sessionId === s);
+      const start = data.sources[i]?.startedAt;
+      const when = start ? date(start) : '';
+      const name = heading(s);
+      return `<button type="button" class="es-link" data-do="cite:${esc(s)}">M${i+1} · ${name}${when && name !== esc(when) ? ' · '+esc(when) : ''}</button>`;
+    }).join(' ');
+  };
 
   function controls() {
     root.querySelector('.es-count')!.textContent = `${chosen.size} / 8`;
     selection.innerHTML = [...chosen].map(chip).join('');
     submit.textContent = stopping ? tr('正在停止…','Stopping…') : pending ? tr('停止','Stop') : tr('询问本地模型','Ask locally');
     submit.disabled = stopping || (!pending && (!available || !chosen.size || !question.value.trim()));
-    query.disabled = question.disabled = !!pending;
+    notes.disabled = files.disabled = query.disabled = question.disabled = !!pending;
     tools.inert = selection.inert = results.inert = !!pending;
     root.querySelector<HTMLElement>('.es-tags')!.inert = !!pending;
   }
 
   function list() {
     answer = undefined;
-    const matches = searchNotes(data, query.value);
+    const matches = searchNotes(data, query.value).filter(item => item.file ? files.checked : notes.checked);
     const visible = new Set(matches.map(m => m.number));
     for (const n of chosen) if (!visible.has(n)) chosen.delete(n);
     const terms = query.value.trim().split(/\s+/).filter(Boolean).map(s => s.replace(/[.*+?^\x24{}()|[\]\\]/g, '\\$&'));
@@ -72,7 +86,7 @@ export function mountSearch(root: HTMLElement, { id, data, local, tr, names, hea
     results.innerHTML = matches.map(item => `<article data-number="${item.number}">
       <label><input type="checkbox" value="${item.number}"><strong>E${item.number}</strong><span>${mark(item.text)}</span></label>
       <div class="es-source">${sources(item.number)} ${item.label ? `<span>${names[item.label]}</span>` : ''}</div>
-      </article>`).join('') || `<p class="quiet">${tr('没有匹配的纪要，请换个关键词。','No matching notes. Try different words.')}</p>`;
+      </article>`).join('') || `<p class="quiet">${tr('没有匹配的内容，请核对范围或换个关键词。','Check the selected sources or try other keywords.')}</p>`;
     tools.querySelector('[data-clear]')!.addEventListener('click', () => { chosen.clear(); update(); });
     tools.querySelector('[data-all]')!.addEventListener('click', () => {
       chosen.clear();
@@ -114,7 +128,7 @@ export function mountSearch(root: HTMLElement, { id, data, local, tr, names, hea
       box?.focus();
     }
   });
-  query.oninput = list;
+  notes.onchange = files.onchange = query.oninput = list;
   question.oninput = () => { if (answer) list(); else controls(); };
   results.onchange = e => {
     const box = e.target as HTMLInputElement;
@@ -147,7 +161,10 @@ export function mountSearch(root: HTMLElement, { id, data, local, tr, names, hea
     controls();
     status.textContent = tr('正在核对已选摘录…','Checking the selected excerpts…');
     try {
-      const result = await seriesApi.ask(id, data, request, local.key, [...chosen].map(n => data.items[n-1].key), prompt);
+      const selected = [...chosen].map(n => data.items[n-1]);
+      const result = await seriesApi.ask(id, data, request, local.key,
+        selected.flatMap(item => item.file ? [] : [item.key]), prompt,
+        selected.flatMap(item => item.file ? [item.file] : []));
       if (pending !== request || stopping) return;
       showAnswer(result, prompt);
       status.textContent = tr('回答已生成，点击编号核对原文。','Answer ready. Select a citation to check its source.');
@@ -156,7 +173,7 @@ export function mountSearch(root: HTMLElement, { id, data, local, tr, names, hea
       const errors: Record<string,string> = {
         citation:tr('回答缺少有效引用，请重试。','No valid citations. Try again.'),
         large:tr('所选内容过长，请减少摘录。','Choose fewer excerpts.'),
-        stale:tr('纪要有更新，请重新打开系列。','Notes changed. Reopen this series.'),
+        stale:tr('纪要或资料版本有变化，请重新打开系列。','Notes or files changed. Reopen this series.'),
         destination:tr('模型已变更，请重新打开系列。','Model changed. Reopen this series.'),
       };
       status.textContent = errors[String(err)] ?? tr('未能回答，请检查本地模型。','Check your local model and try again.');
