@@ -1,0 +1,312 @@
+/// <reference types="vite/client" />
+import styles from '../styles/series.css?inline';
+import { api } from './api';
+import { seriesApi, type Evidence, type Label } from './series-api';
+import { esc } from './dom';
+import { ICON, logoSvg } from './icons';
+
+interface Options {
+  sessionId?: string;
+  open: (id: string) => void;
+  continue: (id: string) => void;
+}
+
+const button = (action: string, text: string, css = '', disabled = false) =>
+  `<button class="btn ${css}" data-do="${action}" ${disabled?'disabled':''}>${text}</button>`;
+
+export async function openSeries(options: Options) {
+  const [snap, sessions, library] = await Promise.all([api.getSnapshot(), api.listSavedSessions(), seriesApi.book()]);
+  if (document.querySelector('.meeting-picker')) return;
+  const zh = snap.settings.language === 'zh';
+  const tr = (cn: string, en: string) => zh ? cn : en;
+  const names = {
+    current: tr('当前结论','Decisions'), open: tr('待跟进','Follow-ups'),
+    conflicting: tr('存在分歧','Disputed'), check: tr('需核对','To verify'), retired: tr('已完成或替代','Closed or superseded')
+  };
+  const categories = Object.keys(names) as Label[];
+  const statuses = {ready:tr('已有纪要','Notes ready'), pending:tr('缺少纪要','Needs notes'),
+    stale:tr('纪要待更新','Refresh notes'), unavailable:tr('无法读取','Unavailable')};
+  const count = (n:number) => tr(`${n} 场`, `${n} meeting${n===1?'':'s'}`);
+  const date = (s?:string|null) => s ? new Date(s).toLocaleString(zh?'zh-CN':'en',{dateStyle:'medium',timeStyle:'short'}) : statuses.unavailable;
+  const local = snap.localDestination;
+  const complete = sessions.filter(s=>s.endedAt).sort((a,b)=>Date.parse(b.startedAt)-Date.parse(a.startedAt));
+  const focusId = options.sessionId;
+  let book = library;
+  const seriesIds = () => [...new Set([...complete.map(s=>book.members[s.sessionId]).filter(Boolean),...Object.keys(book.series)])];
+  let id = (focusId && book.members[focusId]) || seriesIds()[0] || '';
+  const members = (key:string) => Object.keys(book.members).filter(s=>book.members[s]===key);
+  const available = () => complete.filter(s=>!book.members[s.sessionId]);
+  const heading = (sid:string) => esc(book.titles[sid] || date(complete.find(s=>s.sessionId===sid)?.startedAt));
+  let data: Evidence | undefined;
+  let labels: Record<string,Label> = {};
+  let records = false, busy = false, message = '', requestId = '';
+  const dialog = document.createElement('dialog');
+  dialog.className='meeting-picker series-picker';
+  dialog.setAttribute('aria-label',tr('会议系列工作台','Meeting series'));
+  const host = dialog.appendChild(document.createElement('div'));
+  host.classList.toggle('dark',document.documentElement.dataset.theme==='dark');
+  const root = host.attachShadow({mode:'open'});
+  root.innerHTML = `<style>${styles}</style><div id="board"></div><dialog id="popup" aria-labelledby="dialog-title"></dialog>`;
+  const board = root.querySelector<HTMLElement>('#board')!;
+  const pop = root.querySelector<HTMLDialogElement>('#popup')!;
+  const close = () => { pop.close(); dialog.close(); dialog.remove(); };
+  const cancel = () => { if(requestId) void api.cancelReview('series:'+id,requestId).catch(()=>{}); };
+  dialog.addEventListener('close',()=>{ cancel(); dialog.remove(); },{once:true});
+  pop.addEventListener('cancel',e=>{if(busy){e.preventDefault();cancel();}});
+  dialog.addEventListener('cancel',e=>{if(busy)e.preventDefault();});
+  function sheet(title:string,body:string,action='',ok='',drawer=false) {
+    pop.classList.toggle('drawer',drawer);
+    pop.innerHTML=`<div class="modal-head"><h2 id="dialog-title" class="modal-title">${esc(title)}</h2></div>
+      <div class="modal-body">${body}</div><div role="alert"></div><div class="modal-foot">
+      ${button('dismiss',action?tr('取消','Cancel'):tr('关闭','Close'))}${action?button(action,ok,'btn-primary'):''}</div>`;
+    if(!pop.open)pop.showModal();
+  }
+  async function load(key:string) {
+    const loaded = key && snap.settings.saveAnswers ? await seriesApi.evidence(key) : undefined;
+    id=key;
+    data=loaded;
+    labels={};
+    for(const item of data?.items??[]) {
+      const guess = /决策|决定|结论|decisions?/i.test(item.heading)?'current':
+        /下一步|待办|行动|actions?|next steps?/i.test(item.heading)?'open':'check';
+      labels[item.key]=data?.approved?.labels[item.key]??guess;
+    }
+    records=false;
+  }
+  function navigation() {
+    return `<aside class="sidebar"><div class="brand">
+      <button class="brand-name" data-do="exit">‹ ${logoSvg(18)} OpenGlance</button>
+      <div class="brand-sub">${tr('会议系列工作台','Series workspace')}</div></div>
+      <nav class="nav-group"><div class="nav-label">${tr('会议系列','MEETING SERIES')}</div>
+      ${seriesIds().map(key=>{
+        const latest=complete.find(s=>book.members[s.sessionId]===key);
+        return `<button class="series-btn" aria-selected="${id===key}" data-do="series:${esc(key)}">
+          <span class="series-row-top"><span class="series-title">${esc(book.series[key])}</span>
+          <span class="series-count">${count(members(key).length)}</span></span>
+          <span class="series-meta">${latest?date(latest.startedAt):tr('暂无会议','No meetings')}</span></button>`;
+      }).join('')}</nav><div class="sidebar-footer">${button('create','＋ '+tr('新建系列','New series'))}
+      ${button('exit',tr('返回设置','Back to settings'))}</div></aside>`;
+  }
+  function classify(key:string,label:Label) {
+    return `<select data-item="${esc(key)}" aria-label="${tr('调整分类','Change category')}">
+      ${categories.map(k=>`<option value="${k}" ${k===label?'selected':''}>${names[k]}</option>`).join('')}</select>`;
+  }
+  function brief(e:Evidence) {
+    const nums = new Map(e.sources.map((s,i)=>[s.sessionId,i+1]));
+    const groups=categories.map(label=>{
+      const items=e.items.filter(item=>labels[item.key]===label);
+      if(!items.length)return '';
+      const icon=label==='current'?ICON.check:label==='conflicting'?ICON.alert:ICON.info;
+      return `<section class="brief-section"><div class="section-head">
+        <h2 class="section-title">${icon(15)} ${names[label]}</h2><span class="section-count">${items.length}</span>
+        ${['check','retired'].includes(label)?`<span class="quiet">${tr('不会带入下次会议','Excluded from next meeting')}</span>`:''}</div>
+        <ul class="brief-list">${items.map(item=>`<li class="brief-item"><div class="item-row"><div class="item-main">
+          <div class="item-title">${esc(item.text)}</div><div class="item-meta">
+          ${item.heading?`<span class="badge">${esc(item.heading)}</span>`:''}${tr('来源','Sources')}
+          ${item.sources.map(s=>`<button class="cite-btn" data-do="cite:${esc(s)}" title="${heading(s)}">#${String(nums.get(s)).padStart(2,'0')}</button>`).join('')}
+          </div></div>${classify(item.key,label)}</div></li>`).join('')}</ul></section>`;
+    }).join('');
+    return `<div class="actions">${button('suggest',ICON.sparkles(13)+tr('本地 AI 整理','Organize locally'),'',!local.configured||local.isCloud)}
+      ${e.previous?button('previous',tr('上一版','Previous')):''}
+      <span class="quiet">${local.configured?esc(local.model):tr('未配置本地模型，可手动调整','Manual mode. No local model.')}</span>
+      ${button('preview',tr('预览更新','Review changes'),'btn-primary')}</div>
+      <p class="quiet">${tr('按原纪要合并相同要点。核对分类并确认后，才能在下次会议带入。','Identical notes are combined. Review and approve before using the brief in a meeting.')}</p>${groups}`;
+  }
+  function list() {
+    const rows = data?.sources ?? members(id).map(sessionId=>({sessionId,status:null,startedAt:complete.find(s=>s.sessionId===sessionId)?.startedAt}));
+    return [...rows].reverse().map(({sessionId:s,status,startedAt},i)=>`<div class="entry">
+      <span class="badge">#${String(rows.length-i).padStart(2,'0')}</span>
+      <button class="record" data-do="open:${esc(s)}" ${startedAt?'':'disabled'}>${heading(s)}
+      ${book.titles[s]?`<div class="quiet">${date(startedAt)}</div>`:''}</button>
+      ${status?`<span class="badge ${status==='ready'?'badge-ok':'badge-warn'}">${statuses[status]}</span>`:''}
+      ${button('move:'+esc(s),tr('调整归属','Move'),'compact')}</div>`).join('');
+  }
+  function empty(title:string,copy:string,action:string,label:string) {
+    return `<div class="empty">${ICON.folder(26)}<h2>${title}</h2><p>${copy}</p>${button(action,label,'btn-primary')}</div>`;
+  }
+  function render() {
+    if(!id) {
+      board.innerHTML=navigation()+`<main class="workspace">${empty(tr('把相关会议整理到一起','Bring related meetings together'),
+        tr('为一个项目、客户或主题建立系列。加入已有会议后，下次只需选择一个系列。','Group a project, customer or topic, then choose one series for your next meeting.'),
+        'create',tr('新建系列','New series'))}</main>`;
+      return;
+    }
+    const total=members(id).length;
+    const ready=data?.sources.filter(s=>s.status==='ready').length??0;
+    const newCount=data?.sources.filter(s=>s.status==='ready'&&!data?.approved?.sourceIds.includes(s.sessionId)).length??0;
+    const focus=focusId && available().some(s=>s.sessionId===focusId);
+    const status=data?.approved?tr(`简报已确认 · 已覆盖 ${data.approved.sourceIds.length}/${total} 场`,`Approved · ${data.approved.sourceIds.length}/${total} meetings`):
+      tr('未确认简报','No approved brief')+' · '+count(total);
+    const hint = !data ? tr('保存回答已关闭，暂不可整理简报。','Enable saved answers to prepare briefs.') :
+      ready<total?tr(`${total-ready} 场缺少有效纪要，暂未纳入。`,`${total-ready} without current notes excluded.`):'';
+    const startBlocked=!['idle','ended'].includes(snap.sessionPhase)||(!snap.settings.saveAnswers&&!snap.settings.saveTranscripts);
+    board.innerHTML = navigation()+`<main class="workspace"><header class="ws-header">
+      <div class="header-top"><div class="title-block"><h1 class="ws-title">${esc(book.series[id])}</h1>
+      <div class="ws-status">${status} ${newCount?`<span class="scope-pill">${tr(`${newCount} 场待整理`,`${newCount} new`)}</span>`:''}</div></div>
+      <div class="header-actions">${button('add','＋ '+tr('归入历史会议','Add meetings')+`<span class="btn-count">${available().length}</span>`)}
+      ${button('continue',ICON.play(13)+tr('接续系列','Continue series'),'btn-primary',startBlocked)}</div></div>
+      <div class="tabs"><button class="tab-btn" aria-selected="${!records}" data-do="brief">${tr('系列简报','Brief')}</button>
+      <button class="tab-btn" aria-selected="${records}" data-do="records">${tr('会议记录','Meetings')} (${total})</button>
+      <button class="tab-btn" data-do="manage">${tr('管理系列','Manage')}</button></div></header>
+      <div class="ws-body"><div role="status">${message?`<p class="notice-bar">${esc(message)}</p>`:''}</div>
+      ${focus?`<div class="notice-bar">${heading(focusId)}${button('add',tr('将这场会议归入本系列','Add this meeting'),'compact')}</div>`:''}
+      ${hint?`<p class="quiet warn">${hint} ${!records&&total?button('records',tr('查看记录','View meetings'),'compact'):''}</p>`:''}
+      ${!total?empty(tr('先加入相关会议','Add related meetings'),tr('可一次选择多场。原始记录保留在归档中。','Select several at once. Original records stay in your archive.'),'add',tr('归入历史会议','Add meetings')):
+        records?list():data?.items.length?brief(data):empty(tr('还没有可整理的纪要','No notes to consolidate'),
+          tr('打开已有会议生成纪要，再返回这里更新简报。','Prepare notes for a saved meeting, then return to update this brief.'),'records',tr('查看会议记录','View meetings'))}
+      </div></main>`;
+  }
+  async function change(update:NonNullable<Parameters<typeof seriesApi.book>[1]>) {
+    const next=await seriesApi.book(book.revision,update);
+    const created=Object.keys(next.series).find(k=>!book.series[k]);
+    book=next;
+    await load(created??(book.series[id]?id:seriesIds()[0]??''));
+    pop.close();
+    message=update.kind==='assign'?tr('已更新归属，原始记录保留。','Membership updated. Original records kept.'):'';
+    render();
+  }
+  function add() {
+    const rows=available();
+    sheet(tr('归入历史会议','Add saved meetings'),`<p>${tr('仅列出已结束且未归组的会议。','Only completed, unassigned meetings are shown.')} → <strong>${esc(book.series[id])}</strong></p>
+      ${rows.length?`<label class="entry"><input id="all" type="checkbox">${tr('全选','Select all')} · ${count(rows.length)}</label>`:`<p>${tr('暂无可添加的会议。','No eligible meetings.')}</p>`}
+      ${rows.map(s=>`<label class="entry"><input type="checkbox" name="saved" value="${esc(s.sessionId)}" ${s.sessionId===focusId?'checked':''}>
+      <span>${heading(s.sessionId)}</span><span class="quiet">${s.segmentCount} ${tr('段转写','segments')} · ${s.answerCount} ${tr('条回答','answers')}</span></label>`).join('')}`,
+      rows.length?'assign':'',tr('确认归入','Add selected'));
+    const all=pop.querySelector<HTMLInputElement>('#all');
+    if(all)all.onchange=()=>{for(const el of pop.querySelectorAll<HTMLInputElement>('[name=saved]'))el.checked=all.checked;};
+  }
+  function preview() {
+    if(!data)return;
+    const changed=data.items.filter(i=>labels[i.key]!==data!.approved?.labels[i.key]).length;
+    const rows=categories.map(k=>{
+      const items=data!.items.filter(i=>labels[i.key]===k);
+      if(!items.length)return '';
+      return `<h3>${names[k]} ${k==='check'||k==='retired'?`<span class="badge">${tr('不带入','Excluded')}</span>`:''}</h3>
+      ${items.map(i=>`<p>${esc(i.text)} ${labels[i.key]!==data!.approved?.labels[i.key]?`<span class="badge badge-accent">${tr('更新','Changed')}</span>`:''}</p>`).join('')}`;
+    }).join('');
+    sheet(tr('预览系列简报','Review series brief'),`<p>${esc(book.series[id])} · ${tr(`${changed} 项新增或调整`,`${changed} new or changed`)}</p>
+      ${data.approved?`<details><summary>${tr('当前已确认版本','Current approved version')}</summary><div class="note">${esc(data.approved.text)}</div></details>`:''}
+      ${rows}<p class="quiet">${tr('确认后可在新会议中选择带入。本次操作不会发给模型。','Approval makes the brief available for future meetings. Nothing is sent to a model.')}</p>`,
+      'approve',tr('确认更新','Approve brief'));
+  }
+  async function run(action:string, key:string) {
+    message='';
+    switch(action) {
+      case 'exit':close();return;
+      case 'dismiss':pop.close();return;
+      case 'continue':close();options.continue(id);return;
+      case 'open':close();options.open(key);return;
+      case 'series':if(id===key)return;await load(key);break;
+      case 'brief':case 'records':records=action==='records';break;
+      case 'create':case 'manage':{
+        const edit=action==='manage';
+        sheet(edit?tr('管理系列','Manage series'):tr('新建系列','New series'),`<label class="field-label" for="name">${tr('系列名称','Series name')}</label>
+          <input class="text-input" id="name" autofocus maxlength="120" value="${edit?esc(book.series[id]):''}" placeholder="${tr('客户、项目或主题','Customer, project or topic')}">
+          ${edit?`<p></p>${button('delete',tr('删除系列','Delete series'),'warn')}`:''}`,
+          edit?'rename':'new',edit?tr('保存名称','Save name'):tr('创建','Create'));
+        return;
+      }
+      case 'new':case 'rename':{
+        const name=pop.querySelector<HTMLInputElement>('#name')!.value.trim();
+        if(!name)throw new Error('name');
+        return change(action==='new'?{kind:'create',name}:{kind:'rename',name,id});
+      }
+      case 'delete':
+        sheet(tr('删除系列？','Delete series?'),`<p>${esc(book.series[id])} · ${count(members(id).length)}</p>
+          <p>${tr('将移除系列简报、标题和关联，保留原始会议及纪要。','Removes the brief, titles and links. Original meetings and notes are kept.')}</p>`,'remove',tr('删除系列','Delete series'));
+        return;
+      case 'remove':return change({kind:'delete',id});
+      case 'add':add();return;
+      case 'assign':{
+        const selected=[...pop.querySelectorAll<HTMLInputElement>('[name=saved]:checked')].map(el=>el.value);
+        if(!selected.length)throw new Error('selection');
+        return change({kind:'assign',from:null,to:id,sessions:selected});
+      }
+      case 'move':
+        sheet(tr('调整会议归属','Move meeting'),`<p>${heading(key)} · ${esc(book.series[id])}</p>
+          <label>${tr('移至','Move to')} <select id="to"><option value="">${tr('移出此系列','No series')}</option>
+          ${seriesIds().filter(s=>s!==id).map(s=>`<option value="${esc(s)}">${esc(book.series[s])}</option>`).join('')}</select></label>
+          <p class="quiet">${tr('原系列的简报需重新确认，原会议信息仍在归档中。','The original brief will need approval again. The archive is preserved.')}</p>`,
+          'transfer:'+esc(key),tr('确认调整','Confirm move'));return;
+      case 'transfer':return change({kind:'assign',from:id,to:pop.querySelector<HTMLSelectElement>('#to')!.value||null,sessions:[key]});
+      case 'cite':{
+        const source=await api.readSavedSession(key);
+        const text=source.review?.summary;
+        if(!text||(source.review?.summaryFingerprint??source.review?.sourceFingerprint)!==source.fingerprint)throw new Error('stale');
+        sheet(tr('来源会议','Source meeting'),`<p>${heading(key)}</p><div class="note">${esc(text)}</div>`,
+          'open:'+esc(key),tr('打开完整记录','Open meeting'),true);return;
+      }
+      case 'suggest':
+        sheet(tr('用本地模型整理？','Organize with the local model?'),`<p>${esc(local.label)} · ${esc(local.endpoint)}</p>
+          <p>${tr('仅将本系列已保存的有效纪要要点发送到此端点。建议将替换当前草稿的分类，已确认的简报保持不变。','Send only current note items from this series to this endpoint. Suggestions replace draft labels, leaving your approved brief intact.')}</p>`,'draft',tr('开始整理','Organize'));return;
+      case 'draft':{
+        if(!data)return;
+        requestId=crypto.randomUUID();
+        sheet(tr('正在整理系列…','Organizing series…'),`<p>${esc(book.series[id])} · ${esc(local.model)}</p>`);
+        const stop=pop.querySelector<HTMLButtonElement>('button')!;
+        stop.textContent=tr('停止','Stop');stop.dataset.do='stop';
+        const result=await seriesApi.suggest(id,data.revision,requestId,local.key);
+        if(result.labels.length!==data.items.length)throw new Error('stale');
+        data.items.forEach((item,i)=>{labels[item.key]=result.labels[i];});
+        message=tr('已生成分类建议。请核对后预览更新。','Suggestions ready. Review them before approval.');
+        pop.close();break;
+      }
+      case 'previous':
+        sheet(tr('上一版简报','Previous brief'),`<div class="note">${esc(data!.previous!.text)}</div><p>${tr('恢复为草稿后可重新核对，新要点标为需核对。','Restore as a draft. New items will need verification.')}</p>`,'restore',tr('恢复为草稿','Restore draft'));return;
+      case 'restore':
+        for(const item of data!.items)labels[item.key]=data!.previous!.labels[item.key]??'check';
+        pop.close();break;
+      case 'preview':preview();return;
+      case 'approve':
+        await seriesApi.approve(id,data!,labels);
+        book=await seriesApi.book();
+        await load(id);
+        message=data?.approved?.text?tr('已确认。下次会议只需选择这个系列。','Approved. Choose this series at your next meeting.'):
+          tr('已保存分类，暂时没有可带入的要点。','Saved. No items selected for carry-over.');
+        pop.close();break;
+      default:return;
+    }
+    render();
+  }
+  root.addEventListener('change',event=>{
+    const el=event.target;
+    if(busy||!(el instanceof HTMLSelectElement)||!el.dataset.item)return;
+    const key=el.dataset.item;
+    labels[key]=el.value as Label;
+    message=tr('分类已调整，预览并确认后生效。','Draft changed. Review and approve to apply.');
+    render();
+    board.querySelector<HTMLSelectElement>(`[data-item="${CSS.escape(key)}"]`)?.focus();
+  });
+  root.addEventListener('click', async event=>{
+    const control=(event.target as HTMLElement).closest<HTMLButtonElement>('button[data-do]');
+    if(!control || control.disabled)return;
+    const [action,key]=control.dataset.do!.split(':');
+    if(action==='stop'){cancel();return;}
+    if(busy)return;
+    busy=true;
+    board.inert=true;
+    board.setAttribute('aria-busy','true');
+    try{ await run(action,key); }
+    catch(e) {
+      const errors:Record<string,string>={
+        stale:tr('资料已变化，请重新打开系列再试。','Records changed. Reopen this series.'),
+        duplicate:tr('系列名称已存在。','Series name already exists.'),
+        name:tr('请输入系列名称。','Enter a series name.'),
+        selection:tr('请至少选择一场会议。','Select at least one meeting.'),
+        large:tr('超出 4,000 个 token。请将无需带入的条目标为已完成或需核对。','Over 4,000 tokens. Mark less relevant items as closed or to verify.'),
+        cancelled:tr('整理已停止，原草稿保留。','Stopped. Your draft was kept.'),
+        destination:tr('请核对本地模型设置。','Check local model settings.'),
+        busy:tr('请等待当前任务结束。','Wait for the active task to finish.'),
+      };
+      const error=errors[e instanceof Error?e.message:String(e)]??tr('操作未完成，请检查资料与设置后重试。','Unable to finish. Check saved notes and settings.');
+      if(pop.open&&!requestId)pop.querySelector('[role=alert]')!.textContent=error;
+      else sheet(tr('会议系列','Meeting series'),`<p>${esc(error)}</p>`);
+    } finally { busy=false;requestId='';board.inert=false;board.removeAttribute('aria-busy'); }
+  });
+  try {
+    document.body.append(dialog);
+    await load(id);
+    render();
+    dialog.showModal();
+  } catch(e) { dialog.remove();throw e; }
+}

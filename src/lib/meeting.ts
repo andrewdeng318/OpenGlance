@@ -3,6 +3,7 @@ import styles from '../styles/meeting.css?inline';
 import { api } from './api';
 import { esc } from './dom';
 import { ICON } from './icons';
+import { seriesApi, type Edition } from './series-api';
 import type { MeetingTemplate, MeetingStart, ContextPack } from './types';
 
 type Rule = Pick<MeetingTemplate,'id'|'name'|'source'|'trigger'|'sections'> & { instruction: string };
@@ -20,7 +21,7 @@ function readRules(): Rule[] {
     && sources.includes(r.source) && triggers.includes(r.trigger) && Array.isArray(r.sections) && r.sections.every((s:unknown)=>typeof s==='string'));
 }
 
-export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: MeetingTemplate) {
+export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: MeetingTemplate, initialSeries?: string) {
   const snap = await api.getSnapshot();
   if (!['idle','ended'].includes(snap.sessionPhase) || document.querySelector('.meeting-picker')) return;
   const s = snap.settings;
@@ -61,6 +62,12 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
   if (reuse && !initial) throw new Error(tr('此自定义模板已移除，请从新建会议中选择其他模板。','This template was removed. Choose another from New meeting.'));
   let rule = initial ?? builtins[0];
   let docs: ContextPack[] = [];
+  type Choice = {id: string; name: string; title: string; brief: Edition | null};
+  let series: Choice | undefined;
+  let pending: Choice | undefined;
+  const linkOnly = tr('仅关联，不带入内容','Link only, no context');
+  const seriesLabel = tr('会议系列','Meeting series');
+  const tokens = () => series?.brief?.estimatedTokens ?? 0;
   let manual = false, cloud = false, enableSystem = false, ephemeral = !s.saveAnswers && !s.saveTranscripts;
   let busy = false;
   const dialog = document.createElement('dialog');
@@ -83,7 +90,7 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
   const automatic = () => !manual && rule.trigger !== 'manual';
   const name = (r:Rule) => ['interview','interviewer'].includes(r.id) ? tr('面试','Interview') : r.name;
   function choose(r:Rule) {
-    rule = r; manual = cloud = enableSystem = false; docs=[]; ephemeral = !s.saveAnswers && !s.saveTranscripts;
+    rule = r; manual = cloud = enableSystem = false; docs=[];
     render();
   }
   function group(label:string, items:[string,string][], selected:string) {
@@ -107,7 +114,7 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
       <div class="cap">${tr('会议模板','MEETING TEMPLATES')}</div>
       <div id="templates">${all().map((r,i)=>r.id==='interviewer'?'':`<button class="template" data-do="pick-${i}" aria-pressed="${r===rule || (r.id==='interview'&&interview)}">${(icons[i]??ICON.fileText)(17)}<span>${esc(name(r))}</span></button>`).join('')}</div>
       ${button('create','＋ '+tr('新建自定义模板','New template'),'create')}
-      ${button('legacy',legacy,'create')}
+      ${button('legacy',legacy,'create',!!series)}
     </aside><section class="pane">
       <div class="bar"><strong>${title}</strong><div class="actions">${rule.id==='custom'?button('remove',tr('删除','Delete'),'link'):''}
         ${button('copy',ICON.copy(14)+tr('另存为模板','Save as template'),'link') + button('exit',tr('返回','Back'),'outline')}</div></div>
@@ -130,6 +137,9 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
           <div class="row"><span>${tr('本次资料','Materials')}</span><div class="pick">${snap.mountedContext?`<span class="sub">${tr('仅使用本次勾选的资料。','Only checked materials apply.')}</span>`:''}
           ${docs.map(d=>`<span class="chip"><span>${esc(d.title)}</span></span>`).join('')||`<span class="sub">${tr('未选择，不沿用上一场资料','None selected. No carry-over.')}</span>`}</div>
           ${button('materials',tr('选择资料','Select materials'),'link')}</div>
+          <div class="row"><span>${seriesLabel}</span><span class="sub">${ephemeral?tr('仅会中模式不关联系列','Unavailable in live-only mode'):
+            series?esc(series.name)+' · '+(series.brief?tr('已确认的简报','Approved brief')+' · '+tokens()+' tokens':linkOnly):tr('独立会议','Standalone meeting')}</span>
+            ${button('series',series?tr('查看或更改','Review or change'):tr('选择系列','Choose series'),'link',ephemeral)}</div>
           <div class="row"><span>${storage}</span>${group(storage,[['private',tr('仅会中','Live only')],['notes',s.saveAnswers?tr('生成纪要','Notes'):tr('仅留档','Archive')]],ephemeral?'private':'notes')}
           <span class="sub">${ephemeral?tr('结束后清空，不写入本地归档','Cleared on end. No local archive.'):archiveNote}</span></div>
           ${!ephemeral && (!s.saveAnswers||!s.saveTranscripts)?`<div class="flag">${tr('按隐私设置保存，部分内容不会留档。','Some content is excluded by your privacy settings.') }${button('archive',tr('查看设置','Review'),'link')}</div>`:''}
@@ -143,6 +153,37 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
     pop.innerHTML=`<h2 id="popup-title">${title}</h2>${body}<div id="error" class="sub" role="alert"></div>
       <div class="actions">${button('close',action?tr('取消','Cancel'):tr('关闭','Close'),'outline')}${action?button(action,ok,'solid'):''}</div>`;
     if (!pop.open) pop.showModal();
+  }
+  async function pickSeries(id?: string) {
+    if(busy)return;
+    busy=true;
+    app.inert=pop.inert=true;
+    try { await showSeries(id); }
+    finally { app.inert=pop.inert=busy=false; }
+  }
+  async function showSeries(id?: string) {
+    const book = await seriesApi.book();
+    if (!dialog.open) return;
+    if (!id) {
+      sheet(seriesLabel, `<p>${tr('只关联一个系列。切换系列会清空已选资料。','Choose one series. Switching clears selected materials.')}</p>
+        ${button('standalone',tr('独立会议','Standalone meeting'),'outline')}
+        ${Object.entries(book.series).map(([key,name])=>`<div class="row">${button('link-'+key,esc(name),'link')}<span class="sub">${Object.values(book.members).filter(v=>v===key).length} ${tr('场','meetings')}</span></div>`).join('') ||
+          `<p>${tr('请先在侧栏「会议系列」中新建系列。','Create a series in the Meeting series sidebar first.')}</p>`}`);
+      return;
+    }
+    if (!book.series[id]) throw new Error('stale');
+    const data = s.saveAnswers ? await seriesApi.evidence(id) : null;
+    if (!dialog.open) return;
+    const brief = data?.approved?.text ? data.approved : null;
+    const title = series?.id === id ? series.title : '';
+    pending = {id, name:book.series[id], title, brief};
+    const carry = !!brief && (series?.id !== id || !!series.brief);
+    sheet(esc(pending.name), `<label class="field">${tr('本场标题（可选）','Meeting title (optional)')}<input id="series-title" type="text" maxlength="120" value="${esc(title)}"></label>
+      ${brief?`<label class="row"><input type="radio" name="mode" id="carry" ${carry?'checked':''}>${tr('带入已确认的整合简报','Use approved brief')} · ${brief.sourceIds.length}/${data!.sources.length} ${tr('场','meetings')} · ${brief.estimatedTokens} tokens</label>
+        <pre>${esc(brief.text)}</pre>`:`<p>${tr('尚无可带入的已确认简报。可先关联，稍后在系列中整理。','No approved brief available. Link now and prepare one later.')}</p>`}
+      <label class="row"><input type="radio" name="mode" ${carry?'':'checked'}>${linkOnly}</label>
+      <p>${tr('保存并结束后自动归入此系列。切换系列会清空已选资料。','Save and end to link this meeting. Switching clears selected materials.')}</p>`,
+      'use-series',tr('确认选择','Apply'));
   }
   function edit(copy:boolean) {
     const r=copy ? rule : builtins[0];
@@ -198,9 +239,10 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
       e.stopPropagation(); node.textContent=reply;
     };
   }
-  function request():MeetingStart {
+  function request(confirmed=false):MeetingStart {
     const {instruction,...fields}=rule;
     return {template:{...fields,manual,cloud,ephemeral},instruction:rule.id==='custom'?instruction:'',
+      series: series && !ephemeral ? {id:series.id,title:series.title,version:series.brief?.version??null,cloudConfirmed:cloud&&confirmed} : undefined,
       packs:docs.map(({id,updatedAt})=>({id,updatedAt})),destinationKey:destination().key,
       enableSystem,expectedSystemMode:enableSystem?'screen_capture_kit':s.systemAudioMode};
   }
@@ -231,11 +273,20 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
       }
       case 'local': case 'cloud': cloud=key==='cloud';break;
       case 'manual':case 'enable':case 'reset': manual=key==='manual';enableSystem=key==='enable';break;
-      case 'private':case 'notes':ephemeral=key==='private';break;
+      case 'private':case 'notes':ephemeral=key==='private';if(ephemeral)series=undefined;break;
+      case 'series':await pickSeries();return;
+      case 'standalone':if(series)docs=[];series=undefined;pop.close();break;
+      case 'use-series':{
+        if(!pending || ephemeral)return;
+        if(series?.id!==pending.id)docs=[];
+        series={...pending,title:pop.querySelector<HTMLInputElement>('#series-title')!.value.trim(),
+          brief:pop.querySelector<HTMLInputElement>('#carry')?.checked ? pending.brief : null};
+        pending=undefined;pop.close();break;
+      }
       case 'materials':await materials();return;
       case 'select':{
         const selection=[...pop.querySelectorAll<HTMLInputElement>('input:checked')].map(el=>packs[Number(el.dataset.doc)]);
-        if(selection.length>12 || selection.reduce((n,p)=>n+p.estimatedTokens,0)>4000) {
+        if(selection.length+(series?.brief?1:0)>12 || selection.reduce((n,p)=>n+p.estimatedTokens,tokens())>4000) {
           pop.querySelector('#error')!.textContent=tr('最多 12 份，合计不超过 4,000 个 token。','Limit 12 materials and 4,000 tokens.');return;
         }
         docs=selection;pop.close();break;
@@ -248,18 +299,20 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
       case 'quick':await begin(null);return;
       case 'start':
         if(sourceBlocked()||modelBlocked())return;
+        if(docs.length+(series?.brief?1:0)>12 || docs.reduce((n,p)=>n+p.estimatedTokens,tokens())>4000)throw new Error('materials');
         if(cloud) {
           sheet(tr('确认本次云端回答','Confirm cloud processing'),`<p>${esc(destination().label)}</p><p>${esc(destination().endpoint)}</p>
             <p>${automatic()?tr('自动发送匹配的发言，以及手动问题和所选上下文。','Send matching utterances automatically, manual questions and chosen context.'):tr('只在提问时发送问题和所选上下文。','Send questions and selected context on demand.')}</p>
             <p>${tr('本次资料','Materials')} · ${esc(docs.map(d=>d.title).join(' · ')||tr('无','None'))}</p>
+            ${series?.brief?`<p>${tr('以下系列简报将随问题发送','This brief will accompany questions')} · ${esc(series.name)} · ${tokens()} tokens</p><pre>${esc(series.brief.text)}</pre>`:''}
             ${rule.id==='custom'?`<p>${esc(rule.instruction)}</p>`:''}
             <p>${tr('手动提问默认不附带转写。勾选「附带转写」后，普通问题会附上最近 18 条转写。','Manual questions exclude transcripts by default. Enabling Transcript attaches up to 18 recent turns to ordinary questions.')}</p>
             <p>${tr('语音在本地转写。系统音频可能包含其他应用。会后云端总结另行确认。','Speech is transcribed locally. System audio may include other apps. Confirm cloud recaps separately.')}</p>`,
             'confirm',tr('同意并开始','Confirm and start'));return;
         }
         await begin(request());return;
-      case 'confirm':await begin(request());return;
-      default:return;
+      case 'confirm':await begin(request(true));return;
+      default:if(key.startsWith('link-'))await pickSeries(key.slice(5));return;
     }
     render();
   }
@@ -268,6 +321,7 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
     if(!el?.dataset.do || el.disabled)return;
     void run(el.dataset.do).catch(err=>{
       const messages:Record<string,string>={
+        stale:tr('系列已更新，请重新选择。','Series changed. Select it again.'),
         materials:tr('请重新核对资料及总长度。','Check the materials and total length.'),
         destination:tr('模型已变更，请重新打开本页。','Model changed. Reopen this page.'),
         busy:tr('请等待当前回答结束。','Wait for the current answer.'),
@@ -280,4 +334,8 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
   });
   render();
   dialog.showModal();
+  if(initialSeries) {
+    try { await pickSeries(initialSeries); }
+    catch(e) { dialog.close(); throw e; }
+  }
 }

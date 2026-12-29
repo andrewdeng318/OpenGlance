@@ -23,6 +23,8 @@ pub struct Review {
     summary: String,
     model: String,
     edited: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    summary_fingerprint: Option<String>,
     #[serde(default)]
     source_fingerprint: Option<String>,
     followups: Vec<Followup>,
@@ -111,15 +113,28 @@ fn read(dir: &Path, id: &str) -> Result<Review, String> {
     }
 }
 
+fn fingerprint(detail: &SavedDetail) -> Result<String, String> {
+    let bytes = serde_json::to_vec(detail).map_err(|_| "storage")?;
+    Ok(Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect())
+}
+
+pub(crate) fn series_notes(dir: &Path, id: &str, detail: &SavedDetail) -> Result<Option<String>, String> {
+    let review = read(dir, id)?;
+    if review.summary.trim().is_empty() {
+        return Ok(None);
+    }
+    let bound = review.summary_fingerprint.or(review.source_fingerprint);
+    if bound.as_deref() != Some(fingerprint(detail)?.as_str()) {
+        return Err("stale".into());
+    }
+    Ok(Some(clean(&review.summary)))
+}
+
 pub fn open(dir: &Path, id: &str) -> Result<SavedMeeting, String> {
     let detail = archive::read_session_in_dir(dir, id).map_err(|_| "stale")?;
-    let bytes = serde_json::to_vec(&detail).map_err(|_| "storage")?;
     Ok(SavedMeeting {
+        fingerprint: fingerprint(&detail)?,
         detail,
-        fingerprint: Sha256::digest(bytes)
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect(),
         review: read(dir, id).ok(),
     })
 }
@@ -418,7 +433,7 @@ fn extract(provider: &CloudProvider, value: &Value) -> Result<String, String> {
     Ok(text)
 }
 
-async fn complete(
+pub(crate) async fn complete(
     http: &reqwest::Client,
     settings: &Settings,
     prompt: String,
@@ -587,6 +602,7 @@ async fn run(
     check_settings().await?;
     match &req.action {
         Action::Summarize { .. } => {
+            review.summary_fingerprint = Some(req.fingerprint.clone());
             review.source_fingerprint = (settings.save_transcripts && matches!(detail, SavedDetail::Json(_)))
                 .then(|| req.fingerprint.clone());
             review.summary = output;
@@ -632,6 +648,9 @@ pub async fn update_review(
         );
     }
     let result = run(&dir, &state, &request, &job).await;
+    if result.is_ok() && !matches!(request.action, Action::Ask { .. }) {
+        crate::series::edition::invalidate(&app,&state,&format!("review:{}",request.session_id)).await;
+    }
     state.review_jobs.lock().await.remove(&request.session_id);
     result
 }

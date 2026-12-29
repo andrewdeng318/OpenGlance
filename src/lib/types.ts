@@ -22,6 +22,7 @@ export interface MeetingTemplate {
 }
 
 export interface MeetingStart {
+  series?: {id: string; title: string; version: string | null; cloudConfirmed: boolean};
   template: MeetingTemplate;
   instruction: string;
   packs: Pick<ContextPack, 'id' | 'updatedAt'>[];
@@ -267,6 +268,8 @@ export interface ConnectionTestResult {
 }
 
 export interface ArchiveOutcome {
+  seriesId?: string | null;
+  seriesLinkFailed?: boolean;
   status: ArchiveStatus;
   sessionId: string;
   localPath: string | null;
@@ -288,6 +291,7 @@ export type ReviewAction =
   | { kind: 'edit'; text: string };
 
 export interface MeetingReview {
+  summaryFingerprint?: string | null;
   sessionId: string;
   revision: string;
   summary: string;

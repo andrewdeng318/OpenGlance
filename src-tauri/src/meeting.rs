@@ -34,6 +34,7 @@ pub struct Attachment {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Start {
+    pub series: Option<crate::series::edition::Selection>,
     pub template: Template,
     pub instruction: String,
     pub packs: Vec<Attachment>,
@@ -117,6 +118,23 @@ impl Template {
 }
 
 impl Start {
+    pub fn with_series(mut self, dir: &std::path::Path, defaults: &Settings, mut packs: Vec<ContextPack>) -> Result<Plan, String> {
+        let mut sources = Vec::new();
+        if let Some(series) = &self.series {
+            if self.template.ephemeral { return Err("private".into()); }
+            if let Some((pack, ids)) = series.resolve(dir, self.template.cloud, defaults.save_answers)? {
+                sources = ids;
+                self.packs.push(Attachment {id: pack.id.clone(), updated_at: pack.updated_at.clone()});
+                packs.push(pack);
+            }
+        }
+        let mut plan = self.prepare(defaults, &packs)?;
+        if let Some(mounted) = &mut plan.mounted {
+            mounted.source_ids.extend(sources.iter().map(|id| format!("review:{id}")));
+        }
+        Ok(plan)
+    }
+
     pub fn prepare(self, defaults: &Settings, packs: &[ContextPack]) -> Result<Plan, String> {
         let t = self.template;
         let valid = |s: &str, limit| {

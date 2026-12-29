@@ -211,6 +211,7 @@ pub fn persist_session(
         Err(err) => {
             return (
                 ArchiveOutcome {
+                    series_id: None, series_link_failed: false,
                     transcription_issue: None,
                     status: ArchiveStatus::Failed,
                     session_id: session.session_id.clone(),
@@ -250,6 +251,7 @@ pub fn persist_session_in_dir(
         };
         return (
             ArchiveOutcome {
+                series_id: None, series_link_failed: false,
                 transcription_issue: None,
                 status: ArchiveStatus::Failed,
                 session_id: session.session_id.clone(),
@@ -379,6 +381,7 @@ pub fn persist_session_in_dir(
                 let msg = format!("Failed to serialize session JSON: {err}");
                 return (
                     ArchiveOutcome {
+                        series_id: None, series_link_failed: false,
                         transcription_issue: None,
                         status: ArchiveStatus::Failed,
                         session_id: session.session_id.clone(),
@@ -404,6 +407,7 @@ pub fn persist_session_in_dir(
             }
             return (
                 ArchiveOutcome {
+                    series_id: None, series_link_failed: false,
                     transcription_issue: None,
                     status: ArchiveStatus::Failed,
                     session_id: session.session_id.clone(),
@@ -436,6 +440,7 @@ pub fn persist_session_in_dir(
                 }
                 return (
                     ArchiveOutcome {
+                        series_id: None, series_link_failed: false,
                         transcription_issue: None,
                         status: ArchiveStatus::Failed,
                         session_id: session.session_id.clone(),
@@ -554,6 +559,7 @@ pub fn persist_session_in_dir(
 
     (
         ArchiveOutcome {
+            series_id: None, series_link_failed: false,
             transcription_issue: filtered.transcription_issue,
             status: if partial_failure {
                 ArchiveStatus::PartialFailure
@@ -656,7 +662,7 @@ pub enum SavedDetail {
 pub(crate) fn read_session_in_dir(dir: &Path, session_id: &str) -> Result<SavedDetail, String> {
     if !valid_id(session_id) { return Err("Invalid session ID.".into()); }
     let mut result = None;
-    visit_sessions(dir, Some(session_id), |summary, detail| {
+    visit_sessions(dir, |name| name.contains(&session_id[..8]), |summary, detail| {
         if summary.session_id == session_id {
             result = Some(detail);
         }
@@ -665,9 +671,9 @@ pub(crate) fn read_session_in_dir(dir: &Path, session_id: &str) -> Result<SavedD
 }
 
 // Only use files discovered in the local archive. A filename prefix is not an ID.
-fn visit_sessions(
+pub(crate) fn visit_sessions(
     dir: &Path,
-    filter: Option<&str>,
+    include: impl Fn(&str) -> bool,
     mut visit: impl FnMut(SessionSummary, SavedDetail),
 ) -> Result<(), String> {
     let mut pairs = HashMap::<PathBuf, [Option<std::time::SystemTime>; 2]>::new();
@@ -681,7 +687,7 @@ fn visit_sessions(
             Some("md") => 1,
             _ => continue,
         };
-        if filter.is_some_and(|id| !entry.file_name().to_string_lossy().contains(&id[..8])) {
+        if !include(&entry.file_name().to_string_lossy()) {
             continue;
         }
         let stamp = entry.metadata().and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH);
@@ -721,7 +727,7 @@ fn visit_sessions(
 
 fn list_sessions_in_dir(dir: &Path) -> Result<Vec<SessionSummary>, String> {
     let mut by_id = HashMap::new();
-    visit_sessions(dir, None, |summary, _| {
+    visit_sessions(dir, |_| true, |summary, _| {
         by_id.insert(summary.session_id.clone(), summary);
     })?;
     let mut items: Vec<SessionSummary> = by_id.into_values().collect();
@@ -774,6 +780,8 @@ pub(crate) fn delete_session_in_dir(dir: &Path, session_id: &str) -> Result<bool
     if matched_files.is_empty() {
         return Ok(false);
     }
+    // Resolve any index I/O errors before removing meeting content.
+    crate::series::forget(dir, session_id)?;
     // Keep the record available for retry if image removal fails.
     matched_dirs.sort();
     matched_dirs.dedup();
@@ -827,6 +835,26 @@ mod tests {
         assert!(read_session_in_dir(&dir, &a.session_id).is_err());
         assert!(read_session_in_dir(&dir, &b.session_id).is_ok());
         assert!(read_session_in_dir(&mirror, &a.session_id).is_ok());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn damaged_series_index_does_not_block_meeting_erasure() {
+        let dir = std::env::temp_dir().join(format!("og-index-{}", uuid::Uuid::new_v4()));
+        let rec = SessionRecord::new(ModelMode::Local);
+        let settings = Settings { export_json: true, ..Default::default() };
+        let (out, _) = persist_session_in_dir(&dir, &rec, &settings, &HashMap::new());
+        let file = PathBuf::from(out.local_path.unwrap());
+        let review = dir.join(format!("{}.review", rec.session_id));
+        let images = file.with_extension("").join("snapshots");
+        fs::create_dir_all(&images).unwrap();
+        fs::write(images.join("snap-001.png"), b"fixture").unwrap();
+        fs::write(&review, b"fixture").unwrap();
+        let index = dir.join(".meeting-series");
+        fs::write(&index, b"{broken").unwrap();
+        assert!(delete_session_in_dir(&dir, &rec.session_id).unwrap());
+        assert!(!file.exists() && !review.exists() && !images.join("snap-001.png").exists());
+        assert_eq!(fs::read(index).unwrap(), b"{broken");
         fs::remove_dir_all(dir).unwrap();
     }
 

@@ -22,6 +22,10 @@ OpenGlance helps people follow a conversation, ask a question, and revisit a sav
 
 Use a two-column chooser with a preset rail, explicit interview role, four behavior cards and a persistent action row. Present the input source, trigger, reply style and recap sections before capture. Keep the meeting-only system audio control separate from the saved device setting. Synthetic trials never activate the microphone or send a prompt. A new selection resets materials and cloud permission. The overlay preserves the active trigger and live-only indicator at narrow widths.
 
+## Meeting series
+
+Use the existing meeting dialog with a 188px series rail (164px at 800px and below), a 20px heading, and a scrollable brief or meeting list. Blue marks the active series, primary action and numbered source links. Always pair status colors with text. Open cited notes in a side drawer. Keep archived records, draft labels and the approved brief distinct. Preview exactly what the next meeting will receive and offer a link-only option.
+
 ## Acceptance
 
 Use synthetic sessions with distinct IDs and long labels. Exercise 340, 400 and 520px overlays, light and dark, plus the 760px minimum preferences window. Verify keyboard and pointer resizing, pending requests, archive navigation, empty states and failures. Browser results do not establish macOS capture permissions, microphone behavior or native signing.
