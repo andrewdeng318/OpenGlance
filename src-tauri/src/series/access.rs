@@ -20,6 +20,27 @@ struct Grant {
 #[derive(Default)]
 pub(crate) struct Grants(Mutex<HashMap<Uuid, Grant>>);
 
+impl Grants {
+    fn retain_current(&self, mut version: impl FnMut(Uuid) -> Option<String>) {
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|id, grant| version(*id).as_ref() == Some(&grant.version));
+    }
+
+    pub(crate) fn clear(&self) {
+        self.retain_current(|_| None);
+    }
+}
+
+// Revoke at the change, even if nobody reads until the same content is approved again.
+pub(super) fn revalidate(app: &AppHandle) {
+    use tauri::Manager;
+    let dir = archive::sessions_dir(app).ok();
+    app.state::<Grants>()
+        .retain_current(|id| approved(dir.as_ref()?, id).map(|p| p.0));
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Access {
@@ -58,7 +79,8 @@ pub(crate) async fn agent_access(
     }
     let _archive = state.archive_lock.lock().await;
     let dir = archive::sessions_dir(&app)?;
-    let allowed = state.inner.lock().await.settings.save_answers;
+    let settings_guard = state.inner.lock().await;
+    let allowed = settings_guard.settings.save_answers;
     let (version, text) = allowed.then(|| approved(&dir, series_id)).flatten().unzip();
     let mut active = grants.0.lock().map_err(|_| "busy")?;
     if active
@@ -165,6 +187,26 @@ pub(crate) fn stdio() {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    #[test]
+    fn restoring_a_replaced_revision_never_revives_the_key() {
+        let grants = Grants::default();
+        let (endpoint, key) = agent::serve(|| Some("allowed".into())).unwrap();
+        let id = Uuid::new_v4();
+        grants.0.lock().unwrap().insert(
+            id,
+            Grant {
+                label: "Test".into(),
+                version: "A".into(),
+                _endpoint: endpoint,
+            },
+        );
+        grants.retain_current(|_| Some("A".into()));
+        assert!(agent::read(&key).is_some());
+        grants.retain_current(|_| Some("B".into()));
+        grants.retain_current(|_| Some("A".into()));
+        assert!(agent::read(&key).is_none());
+    }
+
     #[test]
     fn open_stdio_rechecks_each_read_and_never_lists_an_archive() {
         let (endpoint, token) = agent::serve(|| {

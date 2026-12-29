@@ -325,6 +325,7 @@ fn confirm(dir: &Path, request: Approval, language: Language) -> Result<String, 
 }
 
 pub async fn invalidate(app: &AppHandle, state: &Arc<AppState>, key: &str) {
+    super::access::revalidate(app);
     if state.inner.lock().await.context_source_changed(key, None) {
         crate::broadcast_snapshot(app, state);
     }

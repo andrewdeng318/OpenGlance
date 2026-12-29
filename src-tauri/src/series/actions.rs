@@ -253,9 +253,12 @@ pub async fn series_actions(
         return Err("disabled".into());
     }
     let dir = archive::sessions_dir(&app)?;
-    tauri::async_runtime::spawn_blocking(move || board(&dir, request))
+    let changed = request.change.is_some();
+    let result = tauri::async_runtime::spawn_blocking(move || board(&dir, request))
         .await
-        .map_err(|_| "storage")?
+        .map_err(|_| "storage")??;
+    if changed { super::access::revalidate(&app); }
+    Ok(result)
 }
 
 #[cfg(test)]

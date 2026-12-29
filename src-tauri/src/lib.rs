@@ -772,6 +772,7 @@ async fn save_settings(
             guard.settings.manual_approval.clone()
         } else { None };
         archive::save_settings(&app, &settings)?;
+        if !settings.save_answers { app.state::<series::access::Grants>().clear(); }
         if destination_changed || (guard.settings.cloud_disclosure_accepted && !settings.cloud_disclosure_accepted) ||
             (guard.settings.remember_manual_mount && !settings.remember_manual_mount) {
             if let Some(mounted) = guard.mounted_context.as_mut() {
