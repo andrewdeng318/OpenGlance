@@ -102,9 +102,9 @@ export function briefChanges(
     if (choice.mode === 'merged') changes.set(choice.primary, tr('已合并来源', 'Sources merged'));
     else if (choice.mode === 'separate') changes.set(key, tr('保持独立', 'Kept separate'));
   }
-  for (const item of items) {
+  for (const item of briefItems(items, edition.comparisons)) {
     const label = edition.labels[item.key];
-    if (!label || changes.has(item.key) || edition.comparisons?.[item.key]?.mode === 'merged') continue;
+    if (!label || changes.has(item.key)) continue;
     const before = previous?.labels[item.key];
     if (before && before !== label) {
       const reopened = before === 'retired' && (label === 'open' || label === 'conflicting');

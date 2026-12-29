@@ -231,6 +231,7 @@ export async function openSeries(options: Options) {
   function preview() {
     if(!data)return;
     const sourceIds=data.sources.filter(s=>s.status==='ready').map(s=>s.sessionId);
+    const refs=(ids:string[])=>sourceIds.map((id,n)=>ids.includes(id)?`[M${n+1}]`:'').filter(Boolean).join(' ');
     const changes=briefChanges(data.items,{sourceIds,labels,comparisons},data.approved,tr);
     const projected=briefItems(draftItems,comparisons);
     const changed=changes.size;
@@ -238,7 +239,7 @@ export async function openSeries(options: Options) {
       const items=projected.filter(i=>labels[i.key]===k);
       if(!items.length)return '';
       return `<h3>${names[k]} ${k==='check'||k==='retired'?`<span class="badge">${tr('不带入','Excluded')}</span>`:''}</h3>
-      ${items.map(i=>`<p>${esc(i.text)} ${changes.has(i.key)?`<span class="badge badge-accent">${changes.get(i.key)}</span>`:''}</p>`).join('')}`;
+      ${items.map(i=>`<p>${esc(i.text)} <span class="quiet">${refs(i.sources)}</span> ${changes.has(i.key)?`<span class="badge badge-accent">${changes.get(i.key)}</span>`:''}</p>`).join('')}`;
     }).join('');
     sheet(tr('预览系列简报','Review series brief'),`<p>${esc(book.series[id])} · ${tr(`${changed} 项新增或调整`,`${changed} new or changed`)}</p>
       ${data.approved?`<details><summary>${tr('当前已确认版本','Current approved version')}</summary><div class="note">${esc(data.approved.text)}</div></details>`:''}

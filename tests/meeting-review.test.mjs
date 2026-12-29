@@ -98,6 +98,11 @@ test('only an explicit merge combines decisions and retains each original source
   const edition = {labels,sourceIds:['a','b','c']};
   const changes = briefChanges(items, {...edition, comparisons:choices}, edition, (_, en)=>en);
   assert.equal(changes.get('0'), 'Sources merged');
+  const merged = {...edition, comparisons:choices};
+  items[1].sources.push('d','pending');
+  const update = briefChanges(items, {...merged, sourceIds:[...edition.sourceIds,'d']}, merged, (_, en)=>en);
+  assert.deepEqual(Object.fromEntries(update), {0:'Mentioned again'});
+  assert.equal(briefChanges(items, merged, merged, (_, en)=>en).size, 0);
   assert.equal(briefItems(items, {1:{primary:'0',mode:'disputed'}}).length, items.length);
 });
 
