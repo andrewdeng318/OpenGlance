@@ -39,6 +39,7 @@ pub struct Detector {
     previous_mic: u32,
     tracked: u32,
     quiet: u8,
+    ignored_end: Option<String>,
     session: Option<String>,
     sequence: u32,
     prompt: Option<Prompt>,
@@ -67,9 +68,16 @@ impl Detector {
     fn reset(&mut self, allowed: u32) {
         *self = Self {
             sequence: self.sequence,
+            ignored_end: self.ignored_end.take(),
             allowed,
             ..Self::default()
         };
+    }
+
+    fn dismiss(&mut self) {
+        if let Some(prompt) = self.prompt.take() {
+            self.ignored_end = prompt.session;
+        }
     }
 
     fn observe(&mut self, allowed: u32, session: Option<&str>, sample: Option<(u32, u32)>) {
@@ -87,11 +95,17 @@ impl Detector {
             // A new recording must independently observe the microphone.
             if session.is_some() {
                 self.tracked = 0;
+                if self.ignored_end.as_deref() != session {
+                    self.ignored_end = None;
+                }
             }
         }
         let Some((mic, playback)) = sample else {
             self.previous_mic = 0;
             self.quiet = 0;
+            if session.is_some() {
+                self.prompt = None;
+            }
             return;
         };
         let stable = self.previous_mic & mic & allowed;
@@ -110,15 +124,22 @@ impl Detector {
         }
         if (mic | playback) & self.tracked != 0 {
             self.quiet = 0;
+            if session.is_some() {
+                self.prompt = None;
+            }
+            return;
+        }
+        if session.is_some() && (self.ignored_end.as_deref() == session || self.prompt.is_some()) {
             return;
         }
         self.quiet += 1;
         if self.quiet >= QUIET_POLLS {
             self.prompt = None;
             self.quiet = 0;
-            self.tracked = 0;
             if session.is_some() {
                 self.offer(session, 0);
+            } else {
+                self.tracked = 0;
             }
         }
     }
@@ -179,12 +200,44 @@ async fn respond(
     id: u32,
     accept: bool,
 ) -> Result<(), String> {
+    // Recheck at confirmation. A muted listener may have resumed playback
+    // between the last poll and a click, without any microphone activity.
+    #[cfg(target_os = "macos")]
+    if accept {
+        let mask = {
+            let inner = state.inner.lock().await;
+            let Some(prompt) = current(&inner).filter(|p| p.id == id) else {
+                return Ok(());
+            };
+            if prompt.session.is_some() {
+                inner.calls.tracked
+            } else {
+                0
+            }
+        };
+        if mask != 0 {
+            let sample = tokio::task::spawn_blocking(move || crate::platform::call_activity(mask))
+                .await
+                .ok()
+                .flatten();
+            let mut inner = state.inner.lock().await;
+            if current(&inner).is_some_and(|p| p.id == id && p.session.is_some())
+                && sample != Some((0, 0))
+            {
+                inner.calls.prompt = None;
+                inner.calls.quiet = 0;
+                drop(inner);
+                crate::broadcast_snapshot(app, state);
+                return Ok(());
+            }
+        }
+    }
     let (prompt, ephemeral) = {
         let mut inner = state.inner.lock().await;
         let Some(prompt) = current(&inner).filter(|p| p.id == id).cloned() else {
             return Ok(());
         };
-        inner.calls.prompt = None;
+        inner.calls.dismiss();
         (prompt, inner.ephemeral())
     };
     crate::broadcast_snapshot(app, state);
@@ -347,7 +400,16 @@ mod tests {
             tick(Some((0, 0))).unwrap().session.as_deref(),
             Some("meeting-a")
         );
-        calls.prompt = None;
+        // Playback alone invalidates the stale prompt and starts a new idle interval.
+        assert_eq!(tick(Some((0, 1))), None);
+        for _ in 0..QUIET_POLLS - 1 {
+            assert_eq!(tick(Some((0, 0))), None);
+        }
+        assert!(tick(Some((0, 0))).is_some());
+        calls.dismiss();
+        for _ in 0..3 {
+            calls.observe(1, Some("meeting-a"), Some((1, 1)));
+        }
         for _ in 0..30 {
             calls.observe(1, Some("meeting-a"), Some((0, 0)));
         }

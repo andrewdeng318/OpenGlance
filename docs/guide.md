@@ -15,7 +15,7 @@ On macOS 14.2 or later, open **Models & Audio → Call reminders**, enable the s
 OpenGlance checks local audio activity flags every two seconds while enabled. It does not read audio samples, window titles, attendees or calendar details for detection. It does not send activity to a model or keep a history of detected calls. An app testing its microphone can also trigger a reminder.
 
 - After two consecutive microphone checks, **Prepare meeting** opens the normal picker. Choose the template, sources and context before starting. **Ignore** suppresses another prompt until the tracked apps have been idle for about 25 seconds.
-- During an audio meeting, a sustained stop in both microphone and playback activity offers **Keep recording** or **Save and end**. A mute with continuing playback, a brief device switch or a failed activity check does not end a meeting. An app that keeps audio active can delay the reminder. The manual End button stays available.
+- During an audio meeting, a sustained stop in both microphone and playback activity offers **Keep recording** or **Save and end**. Continuing suppresses further end reminders for this recording. Resumed playback dismisses a stale reminder even if the microphone stays muted. A brief device switch or a failed activity check does not end a meeting. An app that keeps audio active can delay the reminder. The manual End button stays available.
 - A hidden, collapsed or click-through overlay uses a small non-activating panel without meeting text. A live-only meeting offers a return to the meeting instead of saving or discarding it. A failed archive write leaves the meeting paused. Use **Retry save** or **Return to meeting**. A successful save opens the existing review with its back action.
 
 ## Mouse interaction
