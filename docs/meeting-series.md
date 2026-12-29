@@ -45,7 +45,9 @@ Editing a linked pack excludes it from automatic selection until you compare the
 
 Open **Meeting series → Materials → Ask materials**. The left column lists the current approved revisions in this series. Select a title to read its full text. A numbered citation opens the matching excerpt and its revision date. Hover over the date for the exact revision timestamp.
 
-**Search** finds matching English words and adjacent Chinese characters on this device. **Ask model** appears when a local loopback model is configured and saving answers is enabled. Submitting then sends the question and up to eight matching passages to that local endpoint. No cloud model is used. Questions and results stay out of the OpenGlance archive. Switching series clears the panel.
+**Search** finds matching English words and adjacent Chinese characters on this device. For a general question such as “What did we discuss?”, OpenGlance samples the approved sources in order, taking one excerpt from each before returning to longer documents. Search shows up to four verbatim excerpts. A question about a specific topic still needs matching text.
+
+**Ask model** appears when a local loopback model is configured and saving answers is enabled. Submitting sends the question and up to eight excerpts of at most 420 characters each to that local endpoint. The answer may not cover every document or the end of a long note. No cloud model is used. Questions and results stay out of the OpenGlance archive. Switching series clears the panel.
 
 If no model is available or its response cannot be validated, check the matching passages directly. The app validates each reference against the selected revision. It cannot guarantee that the model interpreted the excerpt correctly. Keywords may miss synonyms or another language. Review the source before relying on a claim.
 
