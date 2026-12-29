@@ -444,6 +444,39 @@ pub fn current_llm_destination(settings: &Settings) -> LlmDestination {
     }
 }
 
+impl crate::state::RuntimeInner {
+    pub fn detach_context(&mut self) -> Option<MountedContext> {
+        self.clear_automatic();
+        let mounted = self.mounted_context.take()?;
+        if let Some(request) = mounted.in_flight.upgrade() {
+            request.cancel();
+        }
+        Some(mounted)
+    }
+
+    pub fn context_source_changed(&mut self, id: &str, updated: Option<&ContextPack>) -> bool {
+        let Some(mounted) = self.mounted_context.as_ref() else { return false };
+        if mounted.pack_id != id && !mounted.source_ids.iter().any(|source| source == id) {
+            return false;
+        }
+        // A meeting template approved the exact set of versions as one unit.
+        // Only a direct mount can follow a local edit, and cloud consent expires.
+        let Some(mut mounted) = self.detach_context() else { return false };
+        if let Some(pack) = updated.filter(|p| mounted.source_ids.is_empty() && !p.over_budget) {
+            mounted.pack_updated_at = pack.updated_at.clone();
+            mounted.title = pack.title.clone();
+            mounted.source_label = pack.source_label.clone();
+            mounted.content = pack.content.clone();
+            mounted.estimated_tokens = pack.estimated_tokens;
+            mounted.redacted_count = pack.redacted_count;
+            mounted.cloud_consent_destination = None;
+            mounted.in_flight = Default::default();
+            self.mounted_context = Some(mounted);
+        }
+        true
+    }
+}
+
 pub fn build_mounted_meta(
     mounted: Option<&MountedContext>,
     settings: &Settings,
@@ -712,6 +745,8 @@ mod tests {
         assert!(dest.configured);
 
         let mounted = MountedContext {
+            source_ids: Vec::new(),
+            in_flight: Default::default(),
             pack_id: "p1".into(),
             pack_updated_at: "2026-12-28T00:00:00Z".into(),
             title: "Brief".into(),

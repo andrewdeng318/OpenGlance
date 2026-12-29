@@ -220,11 +220,16 @@ impl Start {
         if self.packs.len() > 12 {
             return Err("materials".into());
         }
+        let mut source_ids = Vec::with_capacity(self.packs.len());
         for wanted in self.packs {
+            if source_ids.contains(&wanted.id) {
+                return Err("materials".into());
+            }
             let p = packs
                 .iter()
                 .find(|p| p.id == wanted.id && p.updated_at == wanted.updated_at && !p.over_budget)
                 .ok_or("materials")?;
+            source_ids.push(wanted.id);
             titles.push(p.title.clone());
             body.push(p.content.as_str());
             redacted_count += p.redacted_count;
@@ -238,6 +243,8 @@ impl Start {
                 return Err("materials".into());
             }
             Some(MountedContext {
+                source_ids,
+                in_flight: Default::default(),
                 pack_id: uuid::Uuid::new_v4().to_string(),
                 pack_updated_at: String::new(),
                 title: titles.join(" · "),

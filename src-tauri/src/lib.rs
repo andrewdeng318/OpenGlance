@@ -1150,31 +1150,10 @@ async fn save_context_pack(
 ) -> Result<context::SaveContextPackResult, String> {
     require_main_window(&window)?;
     let _io = state.context_lock.lock().await;
+    let mut guard = state.inner.lock().await;
     let result = context::save_pack(&app, input)?;
-    let mut changed_mounted = false;
-    {
-        let mut guard = state.inner.lock().await;
-        if guard
-            .mounted_context
-            .as_ref()
-            .is_some_and(|m| m.pack_id == result.pack.id)
-        {
-            if result.pack.over_budget {
-                guard.clear_automatic();
-                guard.mounted_context = None;
-            } else if let Some(mounted) = guard.mounted_context.as_mut() {
-                mounted.pack_updated_at = result.pack.updated_at.clone();
-                mounted.title = result.pack.title.clone();
-                mounted.source_label = result.pack.source_label.clone();
-                mounted.content = result.pack.content.clone();
-                mounted.estimated_tokens = result.pack.estimated_tokens;
-                mounted.redacted_count = result.pack.redacted_count;
-                // Require fresh cloud confirmation after content edits.
-                mounted.cloud_consent_destination = None;
-            }
-            changed_mounted = true;
-        }
-    }
+    let changed_mounted = guard.context_source_changed(&result.pack.id, Some(&result.pack));
+    drop(guard);
     if changed_mounted {
         broadcast_snapshot(&app, state.inner());
     }
@@ -1190,20 +1169,10 @@ async fn delete_context_pack(
 ) -> Result<Vec<ContextPack>, String> {
     require_main_window(&window)?;
     let _io = state.context_lock.lock().await;
+    let mut guard = state.inner.lock().await;
     let packs = context::delete_pack(&app, &id)?;
-    let mut unmounted = false;
-    {
-        let mut guard = state.inner.lock().await;
-        if guard
-            .mounted_context
-            .as_ref()
-            .is_some_and(|m| m.pack_id == id)
-        {
-            guard.clear_automatic();
-            guard.mounted_context = None;
-            unmounted = true;
-        }
-    }
+    let unmounted = guard.context_source_changed(&id, None);
+    drop(guard);
     if unmounted {
         broadcast_snapshot(&app, state.inner());
     }
@@ -1254,6 +1223,8 @@ async fn mount_context_pack(
             }
         }
         let mounted = MountedContext {
+            source_ids: Vec::new(),
+            in_flight: Default::default(),
             pack_id: pack.id,
             pack_updated_at: pack.updated_at,
             title: pack.title,
@@ -1266,7 +1237,7 @@ async fn mount_context_pack(
         };
         let meta = context::build_mounted_meta(Some(&mounted), &guard.settings)
             .expect("mounted context metadata missing");
-        guard.clear_automatic();
+        guard.detach_context();
         guard.mounted_context = Some(mounted);
         meta
     };
@@ -1278,8 +1249,7 @@ async fn mount_context_pack(
 async fn detach_context_pack(app: AppHandle, state: State<'_, Arc<AppState>>) -> Result<(), String> {
     let had_mounted = {
         let mut guard = state.inner.lock().await;
-        guard.clear_automatic();
-        guard.mounted_context.take().is_some()
+        guard.detach_context().is_some()
     };
     if had_mounted {
         broadcast_snapshot(&app, state.inner());
