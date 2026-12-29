@@ -93,7 +93,7 @@ export const api = {
   readSavedSession: (sessionId: string) => invoke<SavedDetail>('read_saved_session', { sessionId }),
   notionExport: (request: {
     sessionId:string; revision:string; fingerprint:string;
-    write:{page:string;token:string;confirmed:boolean;text:string}|null;
+    write:{page:string;block:string;token:string;confirmed:boolean;text:string}|null;
   }) => invoke<string>('notion_export',{request}),
   updateReview: (request: {
     sessionId: string; requestId: string; fingerprint: string; revision: string;

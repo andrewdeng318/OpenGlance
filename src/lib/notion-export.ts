@@ -1,5 +1,15 @@
 import { api } from './api';
 
+function destination(value:string) {
+  try {
+    const url=new URL(value.trim());
+    if (url.protocol!=='https:' || !['www.notion.so','notion.so'].includes(url.hostname)) return;
+    const page=url.pathname.match(/([a-f0-9]{32})\/?$/i)?.[1];
+    const block=url.hash.slice(1);
+    if(page && /^[a-f0-9]{32}$/i.test(block)) return {page,block};
+  } catch { return; }
+}
+
 export async function exportRecap(sessionId:string, fingerprint:string, revision:string, zh:boolean) {
   if (document.querySelector('.notion-export')) return;
   const tr = (cn:string,en:string) => zh ? cn : en;
@@ -9,7 +19,7 @@ export async function exportRecap(sessionId:string, fingerprint:string, revision
   modal.setAttribute('aria-labelledby','notion-title');
   modal.innerHTML=`<h2 id="notion-title">${tr('导出纪要到 Notion','Export notes to Notion')}</h2>
     <p>${tr('在目标页放一个仅含 OpenGlance 的普通段落。首次写入后，此段落专用于本场纪要，后续更新会替换其全部内容。','Add a plain paragraph containing only OpenGlance to the destination page. This meeting will use that paragraph exclusively. Updates replace its entire contents.')}</p>
-    <label>${tr('目标页面 ID','Destination page ID')}<input class="input" id="export-page" autocomplete="off" spellcheck="false" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"></label>
+    <label>${tr('目标段落链接 · 从段落菜单复制链接','Destination · Copy link from the paragraph menu')}<input class="input" id="export-page" autocomplete="off" spellcheck="false" placeholder="https://www.notion.so/…#…"></label>
     <label>${tr('单次写入令牌 · 需读取和更新内容权限，不保存','One-time token · Read and update content access, never saved')}
       <input class="input" id="export-token" type="password" autocomplete="off" spellcheck="false" maxlength="512"></label>
     <strong>${tr('将发送的完整正文','Exact text to send')}</strong>
@@ -29,16 +39,15 @@ export async function exportRecap(sessionId:string, fingerprint:string, revision
   const errors:Record<string,string>={
     stale:tr('纪要已变更，请重新打开。','Notes changed. Reopen the meeting.'),
     disabled:tr('已关闭纪要保存，无法导出。','Saving notes is disabled.'),
-    target:tr('请核对页面，前 100 个区块内须有唯一的专用段落，且页面不可超过 100 个区块。','Use a page with at most 100 top-level blocks and one dedicated paragraph.'),
+    target:tr('请检查原段落，必须是页面下的独立普通段落。','Check the original link. Use a dedicated plain paragraph directly on the page.'),
     permission:tr('请核对页面 ID 和令牌的读取、更新权限。','Check the page ID and read/update access.'),
     network:tr('未确认写入结果。请核对原页面，再重试此段落。','Write unconfirmed. Check the page before retrying this paragraph.'),
   };
   let text='', busy=false, done=false;
   function sync(){
-    const id=page.value.trim();
-    const valid=/^(?:[a-f0-9]{32}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/i.test(id);
-    confirm.disabled=busy || done || !text || !valid || token.value.trim().length<10;
-    label.textContent=tr('我已核对正文，仅本次允许更新页面 ','I reviewed this text. Allow one update to page ')+(valid?id:'…');
+    const dest=destination(page.value);
+    confirm.disabled=busy || done || !text || !dest || token.value.trim().length<10;
+    label.textContent=tr('我已核对正文，仅本次允许更新页面及段落 ','I reviewed this text. Allow one update to page and paragraph ')+(dest?dest.page+' #'+dest.block:'…');
     send.disabled=confirm.disabled || !confirm.checked;
     page.disabled=token.disabled=busy || done;
     close.disabled=busy;
@@ -50,7 +59,9 @@ export async function exportRecap(sessionId:string, fingerprint:string, revision
   modal.onclose=()=>{token.value='';modal.remove();};
   send.onclick=async()=>{
     if(send.disabled || busy || !confirm.checked)return;
-    const write={page:page.value.trim(),token:token.value.trim(),confirmed:true,text};
+    const dest=destination(page.value);
+    if(!dest)return;
+    const write={...dest,token:token.value.trim(),confirmed:true,text};
     token.value='';confirm.checked=false;busy=true;sync();
     status.textContent=tr('正在核对并更新指定段落…','Checking and updating the paragraph…');
     try {

@@ -715,6 +715,10 @@ async fn save_settings(
 ) -> Result<AppSnapshot, String> {
     require_main_window(&window)?;
     settings.overlay_opacity = settings.overlay_opacity.clamp(78, 100);
+    // A confirmed external write must finish before disabling note storage.
+    let _export = if !settings.save_answers {
+        Some(review::notion::WRITER.lock().await)
+    } else { None };
     let (shortcut_cfg, show_menu_bar_icon, exclude_from_capture) = {
         let mut guard = state.inner.lock().await;
         let session_open = matches!(

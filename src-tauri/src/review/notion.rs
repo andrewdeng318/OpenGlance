@@ -8,7 +8,7 @@ use sha2::{Digest, Sha256};
 use std::time::Duration;
 
 const API: &str = "https://api.notion.com/v1";
-static WRITER: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+pub(crate) static WRITER: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -21,6 +21,7 @@ pub struct Export {
 #[derive(Deserialize)]
 struct Grant {
     page: Uuid,
+    block: Uuid,
     token: String,
     text: String,
     confirmed: bool,
@@ -120,12 +121,11 @@ fn paragraph(block: &Value, page: Uuid) -> Option<(Uuid, String)> {
     Some((id, text))
 }
 
-async fn write(
+async fn write<G>(
     api: &str,
     grant: &Grant,
-    check: impl AsyncFnOnce() -> Result<(), String>,
+    check: impl AsyncFnOnce() -> Result<G, String>,
 ) -> Result<(), String> {
-    let _writer = WRITER.try_lock().map_err(|_| "busy")?;
     let token = grant.token.trim();
     let page = grant.page;
     if !grant.confirmed
@@ -141,26 +141,15 @@ async fn write(
         .timeout(Duration::from_secs(15))
         .build()
         .map_err(|_| "network")?;
-    let blocks = request(
-        client.get(format!("{api}/blocks/{page}/children?page_size=100")),
-        token,
-    )
-    .await?;
-    if blocks["has_more"] != false {
-        return Err("target".into());
-    }
+    let target = request(client.get(format!("{api}/blocks/{}", grant.block)), token).await?;
     let marker = grant.text.lines().next().ok_or("stale")?;
-    let mut targets = blocks["results"]
-        .as_array()
-        .ok_or("target")?
-        .iter()
-        .filter_map(|b| paragraph(b, page))
-        .filter(|(_, s)| s == "OpenGlance" || s.lines().next() == Some(marker));
-    let (id, old) = targets.next().ok_or("target")?;
-    if targets.next().is_some() {
+    let (id, old) = paragraph(&target, page).ok_or("target")?;
+    if id != grant.block || (old != "OpenGlance" && old.lines().next() != Some(marker)) {
         return Err("target".into());
     }
-    check().await?;
+    // Serialize the final version check and bounded update with edits, deletion and privacy changes.
+    let _writer = WRITER.try_lock().map_err(|_| "busy")?;
+    let _source = check().await?;
     if old == grant.text {
         return Ok(());
     }
@@ -172,6 +161,7 @@ async fn write(
     let response = request(
         client
             .patch(format!("{api}/blocks/{id}"))
+            .timeout(Duration::from_secs(6))
             .json(&json!({"paragraph":{"rich_text":parts}})),
         token,
     )
@@ -192,22 +182,25 @@ pub async fn notion_export(
     crate::require_main_window(&window)?;
     let dir = archive::sessions_dir(&app)?;
     let current = async || {
-        let _lock = state.archive_lock.lock().await;
         if !state.inner.lock().await.settings.save_answers {
             return Err("disabled".into());
         }
         preview(&dir, &request)
     };
-    let text = current().await?;
+    let text = {
+        let _lock = state.archive_lock.lock().await;
+        current().await?
+    };
     if let Some(grant) = &request.write {
         if grant.text != text {
             return Err("stale".into());
         }
         write(API, grant, async || {
+            let lock = state.archive_lock.lock().await;
             if current().await? != text {
                 return Err("stale".into());
             }
-            Ok(())
+            Ok(lock)
         })
         .await?;
     }
@@ -239,7 +232,7 @@ mod tests {
                 if patch {
                     assert!(line.starts_with(&format!("PATCH /blocks/{id} ")));
                 } else {
-                    assert!(line.starts_with(&format!("GET /blocks/{page}/children?")));
+                    assert!(line.starts_with(&format!("GET /blocks/{id} ")));
                 }
                 let mut size = 0;
                 loop {
@@ -265,12 +258,7 @@ mod tests {
                 }
                 let block = json!({"type":"paragraph","parent":{"page_id":page},"id":id,"has_children":false,
                     "paragraph":{"rich_text":[{"type":"text","plain_text":content}]}});
-                let bytes = if patch {
-                    block
-                } else {
-                    json!({"has_more":false,"results":[block]})
-                }
-                .to_string();
+                let bytes = block.to_string();
                 write!(
                     socket,
                     "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{bytes}",
@@ -282,6 +270,7 @@ mod tests {
         });
         let mut grant = Grant {
             page,
+            block: id,
             token: "fixture-only".into(),
             confirmed: false,
             text: "OpenGlance · demo\nFirst".into(),
