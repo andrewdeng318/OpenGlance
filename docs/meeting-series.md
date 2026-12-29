@@ -41,6 +41,12 @@ Open **Meeting series → Materials → Link from library**. Review a context pa
 
 Editing a linked pack excludes it from automatic selection until you compare the revisions in **Materials** and approve the new one for this series. The local library retains the redacted text of an older revision only while a series references it. Unlinking keeps the original pack. Deleting the pack removes its links and retained revisions.
 
+### Compare meeting notes and files
+
+In **Search & ask**, filter by meeting notes or approved files. Both filters start on. Select up to eight excerpts, check the local model and endpoint, then ask what changed. Only checked excerpts are sent. Hiding a source clears its selection. A file must belong to this project and its current revision must be approved.
+
+Select an E number to inspect the exact text. Meeting links show the date even for renamed meetings. File rows show the revision date with the exact timestamp on hover. A changed source invalidates the request. If no local model is configured, search still shows original excerpts. This lookup never uses a cloud fallback.
+
 ### Ask your materials
 
 Open **Meeting series → Materials → Ask materials**. The left column lists the current approved revisions in this series. Select a title to read its full text. A numbered citation opens the matching excerpt and its revision date. Hover over the date for the exact revision timestamp.

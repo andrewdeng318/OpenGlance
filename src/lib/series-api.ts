@@ -26,16 +26,33 @@ export interface Edition {
   comparisons?: Comparisons;
   estimatedTokens: number; sourceIds: string[];
 }
+interface FileExcerpt { id: string; updatedAt: string; number: number; quote: string }
 export interface Evidence {
   revision: string;
   sources: {sessionId: string; startedAt: string | null; status: 'ready' | 'pending' | 'stale' | 'unavailable'}[];
-  items: {key: string; heading: string; text: string; sources: string[]}[];
+  items: {key: string; heading: string; text: string; sources: string[]; file?: FileExcerpt}[];
   approved: Edition | null; previous: Edition | null;
 }
 export interface SeriesAnswer {
   model: string;
   text: string;
   citations: number[];
+}
+
+// Keep file rows out of the saved brief and preserve every meeting citation number.
+export function projectEvidence(notes: Evidence, refs: Reference[]): Evidence {
+  const items = [...notes.items];
+  for (const ref of refs.filter(upToDate)) {
+    const { id, updatedAt, title, content } = ref.current;
+    for (const chunk of content.match(/.{1,500}/gsu) ?? []) {
+      const quote = chunk.trim();
+      if (!quote) continue;
+      const number = items.length + 1;
+      items.push({ key: 'file:' + number, heading: title, text: quote, sources: [],
+        file: { id, updatedAt, number, quote } });
+    }
+  }
+  return { ...notes, items };
 }
 
 // Number before filtering so a citation always refers to the same excerpt in this revision.
@@ -66,10 +83,10 @@ export const seriesApi = {
     invoke<Book>('meeting_series', {revision, change}),
   evidence: (seriesId: string, focusId?: string, agendaKeys?: string[]) =>
     invoke<Evidence>('series_evidence', {seriesId, focusId: focusId ?? null, agendaKeys: agendaKeys ?? null}),
-  ask: (seriesId: string, data: Evidence, requestId: string, destinationKey: string, keys: string[], question: string) =>
+  ask: (seriesId: string, data: Evidence, requestId: string, destinationKey: string, keys: string[], question: string, files: FileExcerpt[] = []) =>
     invoke<SeriesAnswer>('ask_series', {request: {
       target: {seriesId, revision: data.revision, requestId, destinationKey},
-      version: data.approved?.version ?? null, keys, question,
+      version: data.approved?.version ?? null, keys, files, question,
     }}),
   suggest: (seriesId: string, revision: string, requestId: string, destinationKey: string) =>
     invoke<{labels: Label[]; batchCount: number; similar: number[][]}>('draft_series_brief', {request: {seriesId, revision, requestId, destinationKey}}),

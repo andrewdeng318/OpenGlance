@@ -241,3 +241,25 @@ test('filtering saved notes stays local and sends only selected keys on ask', as
   assert.deepEqual(calls[0].request.keys, ['b']);
   assert.doesNotMatch(JSON.stringify(calls), /Private amount|规模|m1/);
 });
+
+test('joint search numbers approved excerpts after notes and preserves exact file revisions', async () => {
+  const { projectEvidence, searchNotes, seriesApi } = load('series-api', {
+    '@tauri-apps/api/core': { invoke: (_, payload) => payload.request },
+  });
+  const notes = { items: ['first', 'second'].map(key => ({key, heading:'Review', text:key, sources:[key]})) };
+  const current = {id:'plan', title:'Plan', updatedAt:'r3', content:'😀'.repeat(500) + 'Ship on Friday.'};
+  const data = projectEvidence(notes, [
+    { current, approved: current },
+    { current: {...current,id:'other'}, approved: null },
+    { current, approved: {...current,updatedAt:'r2'} },
+    { current: {...current,overBudget:true}, approved: current },
+  ]);
+  assert.equal(notes.items.length, 2);
+  assert.equal(data.items.length, 4);
+  const [item] = searchNotes(data, 'Friday');
+  assert.equal(item.number, 4);
+  const req = await seriesApi.ask('a', data, 'q', 'local', ['first','second'], 'When?', [item.file]);
+  assert.equal(req.files[0].updatedAt, 'r3');
+  assert.equal(req.files[0].quote, 'Ship on Friday.');
+  assert.doesNotMatch(JSON.stringify(req), /😀|other|r2/);
+});
