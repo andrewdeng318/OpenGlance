@@ -8,14 +8,15 @@ Reference patterns:
 - `NSPanel` with non-activating floating level and `CanJoinAllSpaces | FullScreenAuxiliary | IgnoresCycle` behavior.
 - Best-effort `NSWindowSharingNone` (`NSWindowSharingType(0)`) request, surfacing actual API error and explicit UI limitations rather than claiming guaranteed invisibility.
 - Main-thread check with async reply channels for AppKit operations (never blindly blocking the main thread on a synchronous dispatch wait).
-- `ScreenCaptureKit` system audio capture initialized from actual stream format, channel count, and timestamps (never hard-coded to 48 kHz), with `set_excludes_current_process_audio(true)` as best-effort feedback reduction.
+- On macOS 14.2 and later, a private Core Audio process tap feeds a tap-only aggregate device. The worker reads mono Float32 at the input rate and resamples to 16 kHz for transcription. The real-time callback writes to a bounded ring. Exclusion of the current process fails closed if its audio object cannot be resolved.
+- On older supported systems, ScreenCaptureKit delivers audio only at 48 kHz. The persisted `screen_capture_kit` setting selects native audio on both paths. The OS version determines the path before capture begins. A failed tap never triggers a request for wider access.
 - User-configurable virtual loopback device (e.g., BlackHole) when Screen Recording / system audio capture is unavailable or declined.
 - `build.rs` Swift library search path verified in a clean environment (CLT-only and full Xcode).
 
 ## Non-Guarantees & Product Honesty
 
 - **Screen-share exclusion is best-effort**: Starting with macOS 15.4+, `NSWindowSharingNone` does not reliably block modern `ScreenCaptureKit`-based capture across all clients. Even when `set_content_protected(true)` returns `Ok(())`, the UI must display `"Exclusion requested"` with a caveat — never `"Verified hidden"`.
-- **Screen Recording permission != window stealth**: System Audio / Screen Recording permission governs audio/screen capture only; window content protection is a separate mechanism.
+- **Screen Recording permission != window stealth**: System audio, microphone and snapshot permissions are independent on recent macOS versions. Window content protection is a separate mechanism.
 - **Process audio exclusion != zero echo**: Excluding the current process does not stop speaker-to-microphone acoustic feedback, external players, or WebKit helper processes.
 - **Local write != cloud sync**: Writing to a Google Drive / iCloud Drive folder confirms only local filesystem write success, not remote upload completion.
 
@@ -97,7 +98,7 @@ Real-time audio rules:
 4. **Phase 2 — Minimal macOS native core (Tauri 2 + Rust)**
    - Floating `NSPanel` overlay (best-effort `NSWindowSharingNone`, non-activating drag, click-through with verified recovery).
    - Real permission probing (granted, denied, restricted, restart-required, mid-session revocation, single-channel fallback) with System Settings guidance.
-   - Dual-channel Rust audio pipeline (`ScreenCaptureKit` + `cpal` + optional loopback) with bounded queues, timestamps, and device hot-plug handling.
+   - Dual-channel Rust audio pipeline (native playback + `cpal` + optional loopback) with bounded queues, timestamps, and device hot-plug handling.
    - Benchmark cold/warm compile times, final `.app` / `.dmg` size, and 2-hour memory/drift stability.
 5. **Phase 3 — Local AI, BYOK & session archive**
    - Connect configurable local Whisper, translation, Ollama/BYOK answer streaming, and optional TTS playback.

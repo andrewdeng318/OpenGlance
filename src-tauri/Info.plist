@@ -5,7 +5,7 @@
   <key>NSMicrophoneUsageDescription</key>
   <string>OpenGlance captures microphone audio only when you explicitly start a session, to transcribe your speech locally or via your configured speech service.</string>
   <key>NSScreenCaptureUsageDescription</key>
-  <string>OpenGlance uses screen recording permission for selected system audio during a session or a window snapshot you explicitly request.</string>
+  <string>OpenGlance uses screen access for snapshots you request and, only before macOS 14.2, for native system audio during a session.</string>
   <key>NSAudioCaptureUsageDescription</key>
   <string>OpenGlance transcribes system audio only when you select native system audio and start a session.</string>
   <key>LSMinimumSystemVersion</key>

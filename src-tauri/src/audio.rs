@@ -125,7 +125,10 @@ pub fn start_session_capture(app: AppHandle, state: Arc<AppState>, expected_sess
     tauri::async_runtime::spawn(async move {
         let mic_stop = Arc::new(AtomicBool::new(false));
         let sys_stop = Arc::new(AtomicBool::new(false));
-        let (mic_enabled, mic_device, sys_mode, loopback_device, exclude_process) = {
+        let (mic_enabled, mic_device, sys_mode, loopback_device, exclude_process, reader) = {
+            // Registration and session transitions share one lock order. A delayed
+            // startup cannot slip between cancellation and the paused snapshot.
+            let _transition = state_clone.archive_lock.lock().await;
             let mut guard = state_clone.inner.lock().await;
             let matches_session = guard.session_phase == SessionPhase::Active
                 && guard
@@ -134,12 +137,16 @@ pub fn start_session_capture(app: AppHandle, state: Arc<AppState>, expected_sess
                     .map(|s| s.session_id.as_str())
                     == Some(expected_session_id.as_str());
             // A delayed start must not replace a reader started by a faster resume.
-            if !matches_session || guard.capture_tasks.is_some() {
+            if !matches_session || guard.capture_tasks.is_some() || guard.device_readers.is_some() {
                 return;
             }
             if guard.template().is_some_and(|t| t.manual) { return; }
             let mic_enabled = guard.template().is_none_or(|t| t.microphone());
             guard.capture_tasks = Some(watch::channel(()).0);
+            // Register before spawning. Even a worker inside AudioDeviceStart must
+            // release its device before pause can complete or resume can start.
+            let (devices, reader) = watch::channel(());
+            guard.device_readers = Some(devices);
             guard.mic_status = if mic_enabled { ChannelStatus::Starting } else { ChannelStatus::Unavailable };
             let sys = match guard.live().system_audio_mode {
                 SystemAudioMode::Disabled => ChannelStatus::Unavailable,
@@ -156,6 +163,7 @@ pub fn start_session_capture(app: AppHandle, state: Arc<AppState>, expected_sess
                 guard.live().system_audio_mode.clone(),
                 guard.live().loopback_device.clone(),
                 guard.live().exclude_current_process_audio,
+                reader,
             )
         };
 
@@ -164,7 +172,9 @@ pub fn start_session_capture(app: AppHandle, state: Arc<AppState>, expected_sess
             let mic_state = state_clone.clone();
             let mic_rt = rt.clone();
             let mic_session = expected_session_id.clone();
+            let mic_reader = reader.clone();
             std::thread::spawn(move || {
+                let _device = mic_reader;
                 run_cpal_worker(mic_app, mic_state, mic_rt, "microphone", mic_session, mic_device, mic_stop);
             });
         }
@@ -175,6 +185,7 @@ pub fn start_session_capture(app: AppHandle, state: Arc<AppState>, expected_sess
             let sys_rt = rt.clone();
             let sys_session = expected_session_id.clone();
             std::thread::spawn(move || {
+                let _device = reader;
                 run_cpal_worker(
                     sys_app,
                     sys_state,
@@ -187,19 +198,33 @@ pub fn start_session_capture(app: AppHandle, state: Arc<AppState>, expected_sess
             });
         } else if matches!(sys_mode, SystemAudioMode::ScreenCaptureKit) {
             std::thread::spawn(move || {
+                let _device = reader;
                 let channel = "system_audio";
                 #[cfg(target_os = "macos")]
                 let error = {
-                    use crate::platform::system_audio::{Stream, RATE};
-                    match Stream::open(exclude_process, &sys_stop) {
-                        Ok(mut stream) => {
-                            let drops = Arc::new(AtomicU64::new(0));
-                            let count = drops.clone();
-                            process_pcm(app, state_clone, rt, channel, expected_session_id,
-                                sys_stop, RATE, drops, move || stream.next(&count));
-                            return;
+                    use crate::platform::system_audio::Stream;
+                    let mut changes = 0;
+                    loop {
+                        let since = Instant::now();
+                        match Stream::open(exclude_process, &sys_stop) {
+                            Ok(mut stream) => {
+                                let drops = Arc::new(AtomicU64::new(0));
+                                let count = drops.clone();
+                                if !process_pcm(app.clone(), state_clone.clone(), rt.clone(), channel,
+                                    expected_session_id.clone(), sys_stop.clone(), stream.rate, drops,
+                                    move || stream.next(&count)) {
+                                    return;
+                                }
+                            }
+                            Err("tap_changed") => {}
+                            Err(code) => break code,
                         }
-                        Err(code) => code,
+                        if sys_stop.load(Ordering::Acquire) { return; }
+                        // Rebuild on a new input rate, but never spin on an unstable device.
+                        if since.elapsed() > Duration::from_secs(5) { changes = 0; }
+                        changes += 1;
+                        if changes > 3 { break "tap_unavailable"; }
+                        std::thread::sleep(Duration::from_millis(100));
                     }
                 };
                 #[cfg(not(target_os = "macos"))]
@@ -432,11 +457,23 @@ fn should_flush_speech(chunk_ms: u64, silence_ms: u64, local_auto: bool) -> bool
     chunk_ms >= MAX_CHUNK_MS || (chunk_ms >= MIN_CHUNK_MS && silence_ms >= pause)
 }
 
+fn signal_status(elapsed: Duration, heard_audio: bool) -> ChannelStatus {
+    if elapsed > Duration::from_secs(6) {
+        ChannelStatus::NoSignal
+    } else if heard_audio {
+        ChannelStatus::Active
+    } else {
+        ChannelStatus::Starting
+    }
+}
+
+// True requests a fresh stream after flushing the last utterance at its original rate.
 fn process_pcm(
     app: AppHandle, state: Arc<AppState>, rt: tokio::runtime::Handle, channel: &'static str,
     expected_session_id: String, stop_flag: Arc<AtomicBool>, input_rate: u32, drops: Arc<AtomicU64>,
     mut next: impl FnMut() -> Result<Option<Vec<f32>>, &'static str>,
-) {
+) -> bool {
+    let mut reopen = false;
     let Some((tasks, local_auto)) = rt.block_on(async {
         let inner = state.inner.lock().await;
         if stop_flag.load(Ordering::Acquire)
@@ -448,7 +485,7 @@ fn process_pcm(
             == Some("auto");
         Some((inner.capture_tasks.as_ref()?.subscribe(), local_auto))
     }) else {
-        return;
+        return false;
     };
     let submit = |samples: &[f32], timestamp: chrono::DateTime<Utc>| {
         if samples.is_empty() || tasks.has_changed().is_err() {
@@ -468,9 +505,11 @@ fn process_pcm(
             }
         });
     };
-    let mut reported = ChannelStatus::Active;
+    // A successful device start alone does not mean the tap can hear playback.
+    let mut heard_audio = channel != "system_audio";
+    let mut reported = signal_status(Duration::ZERO, heard_audio);
     if !set_input_status(&mut state.inner.blocking_lock(), channel, &expected_session_id, &stop_flag, reported.clone()) {
-        return;
+        return false;
     }
     let mut last_emit = Instant::now();
     let mut peak_rms = 0.0_f32;
@@ -491,6 +530,7 @@ fn process_pcm(
                     peak_rms = rms;
                 }
                 if rms > 0.002 {
+                    heard_audio = true;
                     last_signal_at = Instant::now();
                 }
                 if rms >= VAD_RMS_THRESHOLD {
@@ -506,6 +546,10 @@ fn process_pcm(
                 }
             }
             Ok(None) => {}
+            Err("tap_changed") => {
+                reopen = true;
+                break;
+            }
             Err(code) => {
                 input_failure(&app, &state, channel, &expected_session_id, &stop_flag, code);
                 // Release the device and flush the last utterance just as on pause.
@@ -525,11 +569,7 @@ fn process_pcm(
         }
 
         if last_emit.elapsed() >= Duration::from_millis(120) && !stop_flag.load(Ordering::Relaxed) {
-            let status = if last_signal_at.elapsed() > Duration::from_secs(6) {
-                ChannelStatus::NoSignal
-            } else {
-                ChannelStatus::Active
-            };
+            let status = signal_status(last_signal_at.elapsed(), heard_audio);
             if status != reported {
                 if !set_input_status(&mut state.inner.blocking_lock(), channel, &expected_session_id, &stop_flag, status.clone()) {
                     break;
@@ -555,6 +595,7 @@ fn process_pcm(
     if speech_active {
         submit(&speech_buf, timestamp);
     }
+    reopen
 }
 
 fn to_mono_f32(data: &[f32], channels: usize) -> Vec<f32> {
@@ -791,6 +832,18 @@ mod tests {
         for auto in [false, true] {
             assert!(should_flush_speech(1_000, 900, auto));
             assert!(should_flush_speech(MAX_CHUNK_MS, 0, auto));
+        }
+    }
+
+    #[test]
+    fn silent_start_never_claims_an_active_tap_and_playback_recovers() {
+        assert_eq!(signal_status(Duration::ZERO, false), ChannelStatus::Starting);
+        assert_eq!(signal_status(Duration::from_secs(7), false), ChannelStatus::NoSignal);
+        assert_eq!(signal_status(Duration::ZERO, true), ChannelStatus::Active);
+        assert_eq!(signal_status(Duration::from_secs(7), true), ChannelStatus::NoSignal);
+        for rate in [44_100, 48_000] {
+            let wav = encode_wav_16k_mono(&vec![0.25; rate as usize], rate);
+            assert_eq!(wav.len(), 44 + 2 * 16_000);
         }
     }
 
