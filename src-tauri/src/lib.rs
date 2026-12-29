@@ -1543,6 +1543,7 @@ pub fn run() {
             start_session,
             choose_meeting,
             calls::answer_call_reminder,
+            platform::calendar::calendar_events,
             pause_session,
             resume_session,
             end_session,

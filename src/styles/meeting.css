@@ -29,6 +29,12 @@ dialog{color:var(--tx);background:var(--card);width:min(460px,95vw);border:0;bor
 .cap { margin-top:12px }
 .content { padding-inline:22px }
 .bar { padding-inline:20px }
+.bar .actions { flex-wrap:wrap; justify-content:flex-end }
+.bar:has([data-do=calendar]) { height:auto; min-height:44px; padding-block:6px }
+.invites { display:grid; gap:6px; max-height:27vh; overflow:auto; padding:3px }
+.invites button { justify-content:space-between; text-align:left; white-space:normal; height:auto; padding:10px; gap:10px; border:1px solid var(--line) }
+.invites span { font-size:11px; flex:none; color:var(--muted); font-variant-numeric:tabular-nums }
+.invites button[aria-pressed=true] { background:var(--tint); color:var(--accent); border-color:var(--accent) }
 .group, .actions { flex:none }
 .row { flex-wrap:wrap; gap:8px }
 .row .sub { flex:1; overflow-wrap:anywhere; min-width:96px }

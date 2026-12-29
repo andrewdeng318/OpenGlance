@@ -11,11 +11,12 @@ fn main() {
         println!("cargo:rerun-if-changed=src/platform/quit.m");
         println!("cargo:rerun-if-changed=src/platform/interaction.m");
         println!("cargo:rerun-if-changed=src/platform/call_activity.m");
+        println!("cargo:rerun-if-changed=src/platform/calendar.m");
         let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR not set"));
         let mut objects = Vec::new();
         let lib_path = out_dir.join("libog_capture.a");
 
-        for name in ["capture", "system_audio", "quit", "interaction", "import", "call_activity"] {
+        for name in ["capture", "system_audio", "quit", "interaction", "import", "call_activity", "calendar"] {
             let obj_path = out_dir.join(format!("og_{name}.o"));
             let status = Command::new("clang")
                 .args([
@@ -47,6 +48,7 @@ fn main() {
         for fw in [
             "AudioToolbox",
             "CoreAudio",
+            "EventKit",
             "ScreenCaptureKit",
             "CoreMedia",
             "CoreVideo",

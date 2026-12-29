@@ -6,6 +6,7 @@ use tauri::WebviewWindow;
 #[cfg(target_os = "macos")]
 mod macos;
 
+pub(crate) mod calendar;
 mod import;
 pub(crate) use import::decode_audio;
 
