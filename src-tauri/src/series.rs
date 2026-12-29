@@ -1,4 +1,5 @@
 //! Private series membership, approved briefs and spelling rules. Consent is never persisted here.
+pub(crate) mod actions;
 pub(crate) mod brief;
 pub(crate) mod edition;
 pub(crate) mod vocabulary;
@@ -28,6 +29,8 @@ pub struct Library {
     titles: BTreeMap<Uuid, String>,
     #[serde(default)]
     briefs: BTreeMap<Uuid, edition::History>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    actions: BTreeMap<Uuid, BTreeMap<Uuid, actions::Stored>>,
 }
 
 #[derive(Deserialize)]
@@ -82,6 +85,7 @@ pub(crate) fn forget(dir: &Path, session: &str) -> Result<(), String> {
     };
     let id = Uuid::parse_str(session).map_err(|_| "invalid")?;
     if let Some(parent) = lib.members.remove(&id) {
+        actions::detach(&mut lib, parent, id);
         lib.briefs.remove(&parent);
         lib.titles.remove(&id);
         save(dir, &mut lib)?;
@@ -147,6 +151,7 @@ fn update(dir: &Path, expected: Option<Uuid>, change: Option<Change>) -> Result<
         }
         Change::Delete { id } => {
             lib.series.remove(&id).ok_or("invalid")?;
+            lib.actions.remove(&id);
             lib.members.retain(|_, parent| *parent != id);
             lib.vocabulary.remove(&id);
             lib.briefs.remove(&id);
@@ -189,6 +194,9 @@ fn update(dir: &Path, expected: Option<Uuid>, change: Option<Change>) -> Result<
                 lib.briefs.remove(&parent);
             }
             for id in pending {
+                if let Some(parent) = from {
+                    actions::detach(&mut lib, parent, id);
+                }
                 if let Some(parent) = to {
                     lib.members.insert(id, parent);
                 } else {
@@ -401,6 +409,8 @@ pub async fn meeting_series(
         .map_err(|_| "storage")??;
     // Only the scoped vocabulary command returns the terms for one series.
     result.vocabulary.clear();
+    // Only the scoped actions command may disclose action titles and ownership.
+    result.actions.clear();
     if let Some(id) = changed {
         edition::invalidate(&app, &state, &format!("series:{id}")).await;
     }

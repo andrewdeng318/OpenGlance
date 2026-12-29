@@ -1,3 +1,4 @@
+mod agenda;
 mod ai;
 mod archive;
 mod audio;
@@ -130,6 +131,7 @@ async fn build_snapshot(app: &AppHandle, state: &Arc<AppState>) -> AppSnapshot {
     let mut local = guard.settings.clone();
     local.model_mode = state::ModelMode::Local;
     AppSnapshot {
+        question_scope: ai::QuestionScope::current(&guard),
         local_destination: context::current_llm_destination(&local),
         template: guard.template().cloned(),
         version: app.package_info().version.to_string(),
@@ -934,11 +936,14 @@ async fn end_session(
 #[tauri::command]
 async fn ask_question(
     app: AppHandle,
+    window: WebviewWindow,
     state: State<'_, Arc<AppState>>,
     question: String,
     include_transcript: bool,
+    scope: ai::QuestionScope,
 ) -> Result<AnswerRecord, String> {
-    ai::ask_llm(app, state.inner().clone(), question, include_transcript).await
+    require_overlay_window(&window)?;
+    ai::ask_llm(app, state.inner().clone(), question, include_transcript, ai::QuestionOrigin::Manual(scope)).await
 }
 
 #[tauri::command]
@@ -992,13 +997,12 @@ async fn ask_snapshot_question(
     include_transcript: bool,
 ) -> Result<AnswerRecord, String> {
     require_overlay_window(&window)?;
-    ai::ask_llm_with_snapshot(
+    ai::ask_llm(
         app,
         state.inner().clone(),
-        snapshot_id,
-        expected_destination_key,
         question,
         include_transcript,
+        ai::QuestionOrigin::Snapshot(ai::SnapshotRequest { snapshot_id, expected_destination_key }),
     )
     .await
 }
@@ -1134,7 +1138,7 @@ async fn delete_saved_session(
 ) -> Result<bool, String> {
     require_main_window(&window)?;
     let _archive_guard = state.archive_lock.lock().await;
-    if let Some((_, job)) = state.review_jobs.lock().await.get(&session_id) {
+    if let Some((_, job)) = state.review_jobs.lock().await.active.get(&session_id) {
         job.cancel();
     }
     series::edition::invalidate(&app,&state,&format!("review:{session_id}")).await;
@@ -1503,9 +1507,11 @@ pub fn run() {
             review::update_review,
             review::cancel_review,
             series::meeting_series,
+            series::actions::series_actions,
             series::series_evidence,
             series::vocabulary::series_vocabulary,
             series::brief::draft_series_brief,
+            series::brief::ask::ask_series,
             series::edition::approve_series_brief,
             delete_saved_session,
             list_context_packs,

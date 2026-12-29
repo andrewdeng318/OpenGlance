@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-labelledby="title">
+  <title id="title">OpenGlance</title>
+  <defs>
+    <linearGradient id="sapphire" x1="32" y1="6" x2="96" y2="122" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1D52BA"/>
+      <stop offset="100%" stop-color="#0C286D"/>
+    </linearGradient>
+  </defs>
+  <path d="M 44 6 H 84 C 112 6 122 16 122 44 V 84 C 122 112 112 122 84 122 H 44 C 16 122 6 112 6 84 V 44 C 6 16 16 6 44 6 Z" fill="url(#sapphire)"/>
+  <path d="M 24 64 C 48 26 80 26 104 64 C 80 102 48 102 24 64 Z" fill="none" stroke="#FFFFFF" stroke-width="10" stroke-linejoin="round"/>
+  <g fill="#2EE6D6">
+    <rect x="45" y="56" width="8" height="16" rx="4"/>
+    <rect x="60" y="49" width="8" height="30" rx="4"/>
+    <rect x="75" y="54" width="8" height="20" rx="4"/>
+  </g>
+</svg>

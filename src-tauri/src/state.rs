@@ -1,6 +1,6 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
@@ -562,6 +562,7 @@ pub struct ShortcutRegistration {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSnapshot {
+    pub question_scope: crate::ai::QuestionScope,
     pub template: Option<crate::meeting::Template>,
     pub local_destination: LlmDestination,
     pub version: String,
@@ -770,13 +771,20 @@ impl ModelClients {
     }
 }
 
+#[derive(Default)]
+pub struct ReviewJobs {
+    pub active: HashMap<String, (String, Arc<CancelHandle>)>,
+    // A stop command can arrive before the corresponding IPC request.
+    pub early_stops: VecDeque<(Uuid, Uuid)>,
+}
+
 pub struct AppState {
     pub inner: Mutex<RuntimeInner>,
     pub context_lock: Mutex<()>,
     pub pointer_lock: Mutex<()>,
     pub auto_worker: Mutex<()>,
     pub archive_lock: Mutex<()>,
-    pub review_jobs: Mutex<HashMap<String, (String, Arc<CancelHandle>)>>,
+    pub review_jobs: Mutex<ReviewJobs>,
     pub http: ModelClients,
 }
 
@@ -828,7 +836,7 @@ impl AppState {
             pointer_lock: Mutex::new(()),
             auto_worker: Mutex::new(()),
             archive_lock: Mutex::new(()),
-            review_jobs: Mutex::new(HashMap::new()),
+            review_jobs: Mutex::default(),
             http: ModelClients::new(),
         }
     }

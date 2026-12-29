@@ -200,6 +200,7 @@ export interface ShortcutRegistration {
 }
 
 export interface AppSnapshot {
+  questionScope: { sessionId: string | null; destinationKey: string; pack: [string, string] | null };
   template?: MeetingTemplate | null;
   localDestination: LlmDestination;
   version: string;

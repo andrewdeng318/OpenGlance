@@ -1104,7 +1104,7 @@ function render(): void {
     if (input) input.value = '';
     state.streamingError = null;
     try {
-      await api.askQuestion(question, state.includeTranscript);
+      await api.askQuestion(question, state.includeTranscript, snap.questionScope);
     } catch (err) {
       if (snap.sessionId !== state.snapshot?.sessionId) return;
       if (!state.questionDraft) state.questionDraft = question;
