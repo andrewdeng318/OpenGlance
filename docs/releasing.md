@@ -24,6 +24,8 @@ Preserve useful commits with a merge commit. Squash only noisy fixups. Avoid rew
 
 ## Release checklist
 
+Refresh all five README versions together when the product overview, setup or main workflow changes. Replace affected screenshots with examples using fictional data in English and Chinese. Keep smaller changes and individual fixes in the release notes.
+
 Review the release queue weekly. Ship when ready. A merged pull request changes source code. A signed installer and release notes are separate deliverables.
 
 1. Pick a reviewed main commit. Prepare one version change across `package.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` and the application entry in `src-tauri/Cargo.lock`. Use patch versions for compatible fixes and minor versions for feature sets. Mark incompatible behavior explicitly while the project is pre-1.0.

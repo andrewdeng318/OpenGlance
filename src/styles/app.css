@@ -151,29 +151,13 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
   gap: 12px;
 }
 
-.logo-hero {
-  width: 58px;
-  height: 58px;
-  border-radius: 16px;
+.logo-hero, .logo-inline {
   display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  background: linear-gradient(145deg, #3b82f6, #1d4ed8);
-  color: #fff;
-  box-shadow: 0 12px 28px rgba(37, 99, 235, 0.35);
-}
-
-.logo-inline {
-  width: 22px;
-  height: 22px;
-  border-radius: 6px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  background: linear-gradient(145deg, #3b82f6, #1d4ed8);
-  color: #fff;
   flex-shrink: 0;
 }
+.logo-hero { width: 58px; height: 58px; filter: drop-shadow(0 8px 12px rgba(37, 99, 235, .22)); }
+.logo-inline { width: 22px; height: 22px; }
+.logo-hero img, .logo-inline img { width: 100%; height: 100%; }
 
 .hero-title { margin: 0; font-size: 24px; font-weight: 700; letter-spacing: -0.02em; }
 .hero-sub { margin: 0; max-width: 520px; color: var(--text-2); font-size: 13.5px; }
