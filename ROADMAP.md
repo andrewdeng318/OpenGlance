@@ -57,6 +57,10 @@ Each link opens a public issue with a user scenario, acceptance criteria and dat
 
 For v1.0, the aim is a stable installation and upgrade path, dependable capture and clear user documentation. Longer-term ideas include cross-device sync, shared team spaces, enterprise controls and role-specific interview practice. These ideas have no assigned release.
 
+## Project defaults
+
+[#51](https://github.com/andrewdeng318/OpenGlance/issues/51) · [Set recap headings and a glossary](docs/meeting-series.md#project-recap-headings-and-glossary) for later meetings. Keep the original speech in saved transcripts.
+
 ## Project questions
 
 - **[Cross-source answers #35](https://github.com/andrewdeng318/OpenGlance/issues/35)** [Compare meeting notes and files](docs/meeting-series.md#compare-meeting-notes-and-files) using selected excerpts, dated meetings and approved file revisions. [Material overviews #30](https://github.com/andrewdeng318/OpenGlance/pull/30) also support general questions about files.

@@ -150,7 +150,7 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
           ${card(ICON.mic(),listen,manual?tr('不采集语音','No audio'):sourceNames[rule.source],manual?tr('仅输入文字','Text only'):rule.source==='system_audio'?tr('系统播放的声音，可能包含其他应用。麦克风关闭','System playback may include other apps. Microphone off.'):rule.source==='all'?tr('麦克风与系统音频','Microphone and system audio'):tr('仅使用麦克风','No system audio'))}
           ${card(ICON.sparkles(),trigger,automatic()?triggerNames[rule.trigger]:triggerNames.manual,automatic()?tr('等说完再生成建议','Wait for the speaker to finish'):tr('只有主动提问才会回答','Only when you ask'))}
           ${card(ICON.cpu(),tr('怎么回答','Assistance'),outputs[rule.id],rule.instruction)}
-          ${card(ICON.fileText(),tr('会后留什么','Recap'),ephemeral?tr('仅会中使用','Live only'):tr('本场纪要','Meeting notes'),ephemeral?tr('不保存本场内容','No local record'):rule.sections.join(' · '))}
+          ${card(ICON.fileText(),tr('会后留什么','Recap'),ephemeral?tr('仅会中使用','Live only'):series?.format?tr('项目纪要','Project recap'):tr('本场纪要','Meeting notes'),ephemeral?tr('不保存本场内容','No local record'):(series?.format?.headings ?? rule.sections).join(' · '))}
         </div>
         <div class="options">
           ${sourceBlocked()?`<div class="flag">${ICON.alert()}${s.systemAudioMode==='disabled'?tr('应用内已关闭系统音频，目前只能听到麦克风。','System audio is off in OpenGlance. Only the microphone is enabled.'):tr('已选回环模式，请先选择音频设备。','Select a device for loopback audio.')}
@@ -281,7 +281,7 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
     return {template:{...fields,manual,cloud,ephemeral},instruction:rule.id==='custom'?instruction:'',
       series: series && !ephemeral ? {id:series.id,title:series.title,version:series.brief?.version??null,
         focusId:series.focusId,agendaKeys:series.agenda?.keys,vocabularyVersion:series.vocabularyVersion,
-        cloudConfirmed:cloud&&confirmed} : undefined,
+        formatVersion:series.format?.version,cloudConfirmed:cloud&&confirmed} : undefined,
       packs:docs.map(({id,updatedAt})=>({id,updatedAt})),destinationKey:destination().key,
       recurringIds:docs.filter(p=>series?.recurringIds.includes(p.id)).map(p=>p.id),
       enableSystem,expectedSystemMode:enableSystem?'screen_capture_kit':s.systemAudioMode};
@@ -354,6 +354,7 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
             <p>${tr('本次资料','Materials')} · ${esc(docs.map(d=>d.title).join(' · ')||tr('无','None'))}</p>
             ${docs.map(d=>`<details><summary>${esc(d.title)} · ${d.estimatedTokens} tokens</summary><pre>${esc(d.content)}</pre></details>`).join('')}
             ${series?.brief?`<p>${tr('以下系列简报将随问题发送','This brief will accompany questions')} · ${esc(series.name)} · ${tokens()} tokens</p><pre>${esc(series.brief.text)}</pre>`:''}
+            ${series?.format?`<p>${tr('生成纪要时使用的项目标题','Headings for recap generation')} · ${esc(series.format.headings.join(' · '))}</p>`:''}
             ${series?.vocabularyVersion?`<p>${tr('已启用术语纠错。发送的转写可能包含纠正后的术语。','Glossary enabled. Shared transcripts may include corrected terms.')}</p>`:''}
             ${rule.id==='custom'?`<p>${esc(rule.instruction)}</p>`:''}
             <p>${tr('手动提问默认不附带转写。勾选「附带转写」后，普通问题会附上最近 18 条转写。','Manual questions exclude transcripts by default. Enabling Transcript attaches up to 18 recent turns to ordinary questions.')}</p>

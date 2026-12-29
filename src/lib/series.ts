@@ -269,7 +269,7 @@ export async function openSeries(options: Options) {
       <button class="tab-btn" aria-selected="${page==='search'}" data-do="search" ${data?'':'disabled'}>${tr('搜索与提问','Search & ask')}</button>
       <button class="tab-btn" aria-selected="${page==='tasks'}" data-do="tasks" ${data?'':'disabled'}>${tr('待办','Actions')}</button>
       <button class="tab-btn" aria-selected="${page==='agenda'}" data-do="agenda" ${data?.approved?.text?'':'disabled'}>${tr('会前议程','Agenda')}</button>
-      <button class="tab-btn" data-do="vocabulary">${tr('术语表','Glossary')}</button>
+      <button class="tab-btn" data-do="vocabulary">${tr('术语与纪要','Glossary & recap')}</button>
       <button class="tab-btn" data-do="contacts">${tr('联系人','Contacts')}</button>
       <button class="tab-btn" data-do="manage">${tr('管理系列','Manage')}</button></div></header>
       <div class="ws-body"><div role="status">${message?`<p class="notice-bar">${esc(message)}</p>`:''}</div>
@@ -396,8 +396,16 @@ export async function openSeries(options: Options) {
   }
   function showVocabulary() {
     const terms = vocabulary.terms;
-    sheet(tr('系列术语表','Series glossary'),`<p>${esc(book.series[id])} · ${terms.length} / 100</p>
-      <p class="quiet">${tr('仅保存在本机。新会议可选择使用，原始记录不变。','Stored locally. Opt in for each new meeting. Saved notes stay unchanged.')}</p>
+    sheet(tr('术语与纪要','Glossary & recap')+' · '+book.series[id],`
+      <label class="field-label" for="headings">${tr('项目纪要标题 · 每行一个，最多 6 个','Project headings · up to six, one per line')}</label>
+      <textarea id="headings" class="text-input" rows="3" maxlength="390" placeholder="${tr('沿用会议模板','Use meeting template')}">${esc(vocabulary.headings.join('\n'))}</textarea>
+      <div class="entry">
+        <div><strong>${tr('下次会议预览','Next meeting preview')}</strong><p class="quiet" role="status" id="heading-preview"></p></div>
+        ${button('reset-format',tr('恢复模板','Reset to template'),'compact',!vocabulary.headings.length)}
+        ${button('save-format',tr('保存格式','Save format'),'btn-primary compact')}
+      </div>
+      <p class="quiet">${tr('只影响此项目以后的会议，可在会前取消。术语纠错仅用于会中，存档保留原始转写。','Only for future meetings in this project. Opt out before starting. Glossary corrections are live only. Archives retain the original speech.')}</p>
+      <strong>${tr('系列术语表','Series glossary')} · ${terms.length} / 100</strong>
       <label class="field-label" for="canonical">${tr('标准写法','Preferred spelling')}</label>
       <input class="text-input" id="canonical" maxlength="80" placeholder="OpenGlance">
       <label class="field-label" for="aliases">${tr('常见误写（用逗号分隔）','Variants (comma-separated)')}</label>
@@ -405,6 +413,19 @@ export async function openSeries(options: Options) {
       ${terms.map((term,i)=>`<div class="entry"><div><strong>${esc(term.name)}</strong><div class="quiet">${esc(term.aliases.join(', '))}</div></div>
         ${button('remove-term:'+i,tr('移除','Remove'),'compact')}</div>`).join('')}`,
       'add-term',tr('添加术语','Add term'));
+    const input=pop.querySelector<HTMLTextAreaElement>('#headings')!;
+    const preview=() => {
+      const headings=readHeadings();
+      pop.querySelector('#heading-preview')!.textContent=headings.length
+        ? headings.map((h,i)=>`${i+1}. ${h}`).join(' · ') : tr('沿用本场会议模板','Use the meeting template');
+      pop.querySelector<HTMLButtonElement>('[data-do=save-format]')!.disabled=
+        !headings.length || headings.join('\n')===vocabulary.headings.join('\n');
+    };
+    input.oninput=preview;
+    preview();
+  }
+  function readHeadings() {
+    return pop.querySelector<HTMLTextAreaElement>('#headings')!.value.split('\n').map(s=>s.trim()).filter(Boolean);
   }
   function reclassify(key:string, label:Label) {
     labels[key]=label;
@@ -495,7 +516,18 @@ export async function openSeries(options: Options) {
       case 'vocabulary':
         vocabulary=await seriesApi.vocabulary(id);
         showVocabulary();return;
+      case 'save-format':case 'reset-format': {
+        const labels=action==='reset-format'?[]:readHeadings();
+        const fields=Array.from(pop.querySelectorAll('input'),field=>field.value);
+        vocabulary=await seriesApi.vocabulary(id,vocabulary.version,null,labels);
+        book.revision=vocabulary.revision;
+        showVocabulary();
+        pop.querySelectorAll('input').forEach((field,i)=>{field.value=fields[i]});
+        pop.querySelector('[role=alert]')!.textContent=tr('格式已保存。','Format saved.');
+        return;
+      }
       case 'add-term':case 'remove-term':{
+        const draft=pop.querySelector<HTMLTextAreaElement>('#headings')!.value;
         const terms = vocabulary.terms.slice();
         if(action==='add-term') {
           const name=pop.querySelector<HTMLInputElement>('#canonical')!.value.trim();
@@ -506,7 +538,11 @@ export async function openSeries(options: Options) {
         try { vocabulary=await seriesApi.vocabulary(id,vocabulary.version,terms); }
         catch (e) { if(['invalid','large','duplicate'].includes(String(e))) throw new Error('terms'); throw e; }
         book.revision=vocabulary.revision;
-        showVocabulary();return;
+        showVocabulary();
+        const input=pop.querySelector<HTMLTextAreaElement>('#headings')!;
+        input.value=draft;
+        input.dispatchEvent(new Event('input'));
+        return;
       }
       case 'follow':close();options.continue(id,key);return;
       case 'open':close();options.open(key);return;
@@ -651,6 +687,7 @@ export async function openSeries(options: Options) {
         noMention:tr('已确认的项目简报中没有该别名。请核对写法或先确认相关引用。','No approved reference contains this alias. Check the spelling or approve the source first.'),
         contact:tr('请填写两个不同的名称，每项 2–80 字，避免敏感信息或重复别名。每个项目最多 100 条。','Use two distinct names, 2–80 characters each. Avoid sensitive text and conflicting aliases. Limit 100 per project.'),
         name:tr('请输入系列名称。','Enter a series name.'),
+        headings:tr('请填写 1 至 6 个不重复的标题，每个最多 64 字，不含敏感信息。','Use 1–6 distinct headings of up to 64 characters each. Leave out sensitive information.'),
         terms:tr('请核对写法，避免重复或敏感内容。每条最多 10 个误写，每种写法最多 80 个字符。','Check for duplicate or sensitive terms. Use up to 10 variants and 80 characters per spelling.'),
         selection:tr('请至少选择一场会议。','Select at least one meeting.'),
         large:tr('超出 4,000 个 token。请将无需带入的条目标为已完成或需核对。','Over 4,000 tokens. Mark less relevant items as closed or to verify.'),
