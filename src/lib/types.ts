@@ -205,6 +205,10 @@ export interface ShortcutRegistration {
 
 export interface AppSnapshot {
   captionEpoch: number;
+  localSpeech: boolean;
+  speakerMode: boolean;
+  speakerNames: Record<string, string>;
+  speakerHints: Record<string, number>;
   questionScope: { sessionId: string | null; destinationKey: string; pack: [string, string] | null };
   template?: MeetingTemplate | null;
   localDestination: LlmDestination;

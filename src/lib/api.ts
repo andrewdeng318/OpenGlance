@@ -36,6 +36,8 @@ export interface LiveCaption {
 }
 
 export const api = {
+  liveSpeaker: (sessionId: string, enabled: boolean | null, segmentId: string | null, number: number | null) =>
+    invoke<void>('live_speaker', { sessionId, enabled, segmentId, number }),
   setLiveCaptions: (sessionId: string, mode: CaptionMode | null, destinationKey: string, epoch: number) =>
     invoke<string | null>('set_live_captions', {sessionId, mode, destinationKey, epoch}),
   onLiveCaption: (cb: (caption: LiveCaption) => void) =>
@@ -123,8 +125,9 @@ export const api = {
     listen<AudioLevels>('audio-levels', (e) => cb(e.payload)),
   onAudioNotice: (cb: (note: { channel: string; message: string }) => void): Promise<UnlistenFn> =>
     listen('audio-notice', (e) => cb(e.payload as { channel: string; message: string })),
-  onTranscriptSegment: (cb: (seg: TranscriptSegment, sessionId: string) => void): Promise<UnlistenFn> =>
-    listen<{ segment: TranscriptSegment; sessionId: string }>('transcript-segment', (e) => cb(e.payload.segment, e.payload.sessionId)),
+  onTranscriptSegment: (cb: (seg: TranscriptSegment, sessionId: string, hint?: number | null) => void): Promise<UnlistenFn> =>
+    listen<{ segment: TranscriptSegment; sessionId: string; speakerHint?: number | null }>('transcript-segment',
+      ({ payload }) => cb(payload.segment, payload.sessionId, payload.speakerHint)),
   onAiState: (
     cb: (payload: {
       requestId: string;

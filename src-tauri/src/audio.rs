@@ -681,7 +681,7 @@ async fn maybe_transcribe_chunk(
     wav_bytes: Vec<u8>,
     timestamp: chrono::DateTime<Utc>,
 ) {
-    let (mode, cloud_ok, stt_url, stt_model, stt_lang, cloud_stt_provider) = {
+    let (mode, cloud_ok, stt_url, stt_model, stt_lang, cloud_stt_provider, speaker_epoch) = {
         let guard = state.inner.lock().await;
         if !accepts_transcript(&guard, &expected_session_id, channel, &stop_flag) {
             return;
@@ -700,6 +700,9 @@ async fn maybe_transcribe_chunk(
             model,
             guard.live().stt_language.clone(),
             guard.live().cloud_stt_provider.clone(),
+            guard.current_session.as_ref()
+                .filter(|s| s.live_speakers.enabled && guard.live().model_mode != ModelMode::Cloud)
+                .map(|s| s.live_speakers.epoch),
         )
     };
 
@@ -725,11 +728,15 @@ async fn maybe_transcribe_chunk(
         let endpoint = format!("{}/audio/transcriptions", base_url.trim_end_matches('/'));
 
         let language = speech_language(&mode, &stt_lang);
-        // Some local OpenAI-compatible servers only accept ISO language codes.
-        // Keep one copy only for that local validation failure, never for cloud requests.
-        let fallback = (language == Some("auto") && mode != ModelMode::Cloud)
+        let duration = wav_bytes.len().saturating_sub(44) as i64 * 1000 / (2 * TARGET_SAMPLE_RATE as i64);
+        let separate = speaker_epoch.is_some();
+        // Retry unsupported options only at the original local endpoint.
+        let fallback = ((separate || language == Some("auto")) && mode != ModelMode::Cloud)
             .then(|| wav_bytes.clone());
-        let form = speech_form(wav_bytes, &stt_model, language)?;
+        let mut form = speech_form(wav_bytes, &stt_model, language)?;
+        if separate {
+            form = form.text("response_format", "diarized_json").text("chunking_strategy", "auto");
+        }
         let http = state.http.for_endpoint(&base_url);
         let mut req = http.post(&endpoint).multipart(form);
         if matches!(mode, ModelMode::Cloud) {
@@ -745,24 +752,24 @@ async fn maybe_transcribe_chunk(
             && matches!(response.status().as_u16(), 400 | 422)
         {
             let error = response.text().await.ok()?.to_ascii_lowercase();
-            if !error.contains("language") || !accepts_transcript(
+            if (!separate && !error.contains("language")) || !accepts_transcript(
                 &*state.inner.lock().await, &expected_session_id, channel, &stop_flag,
             ) {
                 return None;
             }
             response = http.post(&endpoint)
-                .multipart(speech_form(wav, &stt_model, None)?)
+                .multipart(speech_form(wav, &stt_model, language.filter(|l|*l!="auto"))?)
                 .timeout(deadline.checked_duration_since(Instant::now())?)
                 .send().await.ok()?;
         }
         let json = response.error_for_status().ok()?.json::<serde_json::Value>().await.ok()?;
-        Some(json.get("text")?.as_str()?.trim().to_owned())
+        crate::speakers::parse(&json, separate, duration)
     }.await;
     let mut guard = state.inner.lock().await;
     if !accepts_transcript(&guard, &expected_session_id, channel, &stop_flag) {
         return;
     }
-    let Some(text) = result else {
+    let Some(turns) = result else {
         if let Some(session) = &mut guard.current_session {
             session.transcription_issue.get_or_insert(TranscriptionIssue::Failed);
         }
@@ -776,35 +783,42 @@ async fn maybe_transcribe_chunk(
         }
         return;
     };
-    if text.is_empty() {
-        return;
-    }
-    let mut seg = TranscriptSegment {
-        segment_id: Uuid::new_v4().to_string(),
-        channel: channel.into(),
-        text,
-        timestamp,
-    };
-    // Only the original utterance may trigger or extend an automatic question.
-    let start_answer = crate::ai::queue_auto_answer(&mut guard, &seg, &expected_session_id, stop_flag);
-    let corrected = guard.vocabulary.correct(seg.text.clone());
-    if let Some(session) = guard.current_session.as_mut() {
+    let mut start_answer = false;
+    let mut ready = Vec::new();
+    let split = turns.len() > 1;
+    for turn in turns {
+        if turn.text.is_empty() { continue; }
+        let mut seg = TranscriptSegment {
+            segment_id: Uuid::new_v4().to_string(),
+            channel: channel.into(),
+            text: turn.text,
+            timestamp: timestamp + chrono::Duration::milliseconds(turn.offset),
+        };
+        // Do not join unfinished questions across different speaker turns.
+        if split { guard.partial_turn = None; }
+        start_answer |= crate::ai::queue_auto_answer(&mut guard, &seg, &expected_session_id, stop_flag.clone());
+        let corrected = guard.vocabulary.correct(seg.text.clone());
+        let Some(session) = guard.current_session.as_mut() else { return };
         if corrected != seg.text {
             session.original_speech.insert(seg.segment_id.clone(), std::mem::replace(&mut seg.text, corrected));
         }
-        // A slow speech request must not move an earlier utterance past the final sentence.
-        let index = session.segments.partition_point(|s| s.timestamp <= timestamp);
+        let hint = turn.hint.filter(|_| session.live_speakers.enabled && speaker_epoch == Some(session.live_speakers.epoch));
+        if let Some(number) = hint {
+            session.live_speakers.hints.insert(seg.segment_id.clone(), number);
+        }
+        let index = session.segments.partition_point(|s| s.timestamp <= seg.timestamp);
         session.segments.insert(index, seg.clone());
+        guard.stt_warned = false;
+        if let Some(stream) = &guard.captions { stream.offer(&seg); }
+        ready.push((seg, hint));
     }
-    guard.stt_warned = false;
-    if let Some(stream) = &guard.captions {
-        stream.offer(&seg);
-    }
+    if split { guard.partial_turn = None; }
     drop(guard);
-    let _ = app.emit("transcript-segment", serde_json::json!({
-        "sessionId": expected_session_id,
-        "segment": seg,
-    }));
+    for (seg, hint) in ready {
+        let _ = app.emit("transcript-segment", serde_json::json!({
+            "sessionId": expected_session_id, "segment": seg, "speakerHint": hint,
+        }));
+    }
     if start_answer {
         // An answer may take much longer than STT. Never include it in the save barrier.
         tauri::async_runtime::spawn(crate::ai::run_auto_answers(app, state));

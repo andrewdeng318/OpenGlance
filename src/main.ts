@@ -1458,7 +1458,8 @@ function renderMeeting(d: ReturnType<typeof getDict>, view: MeetingView, banner:
         <div class="meeting-lines">${tx.map((seg, i) => `<div id="speech-${i + 1}" tabindex="-1">
           <span class="meeting-source">${esc(seg.channel === 'imported'
             ? record?.speakerNames?.[seg.segmentId] || (zh ? '导入录音' : 'Imported audio')
-            : seg.channel === 'system_audio' ? d.chSys : d.chMic)}
+            : [record?.speakerNames?.[seg.segmentId]?.replace(/^Speaker /, zh ? '发言人 ' : 'Speaker '),
+              seg.channel === 'system_audio' ? d.chSys : d.chMic].filter(Boolean).join(' · '))}
             <time>${esc(new Date(seg.timestamp).toLocaleTimeString('en-GB'))}</time></span>
           <span class="meeting-text">${esc(seg.text)}</span></div>`).join('')}</div>
       </section>` : ''}

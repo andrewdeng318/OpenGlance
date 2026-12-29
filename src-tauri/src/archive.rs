@@ -130,10 +130,16 @@ fn render_markdown(session: &SessionRecord, save_transcripts: bool, save_answers
     if save_transcripts && !session.segments.is_empty() {
         out.push_str("## Transcript\n\n");
         for seg in &session.segments {
+            let speaker = session.speaker_names.get(&seg.segment_id);
+            // Keep the input prefix and speech intact for Markdown-only review.
+            let live = matches!(seg.channel.as_str(), "microphone" | "system_audio");
+            let source = if live { &seg.channel } else { speaker.unwrap_or(&seg.channel) };
+            let label = speaker.filter(|_| live).map(|name| format!(" · {name}")).unwrap_or_default();
             out.push_str(&format!(
-                "- **[{}]** ({}): {}\n",
-                session.speaker_names.get(&seg.segment_id).unwrap_or(&seg.channel),
+                "- **[{}]** ({}{}): {}\n",
+                source,
                 seg.timestamp.format("%H:%M:%S"),
+                label,
                 seg.text
             ));
         }
@@ -952,6 +958,20 @@ mod tests {
         assert!(!p1.exists() && !m1.exists());
         assert!(p2.exists() && m2.exists());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn live_labels_leave_markdown_speech_and_source_intact() {
+        let mut session = SessionRecord::new(ModelMode::Local);
+        session.segments.push(TranscriptSegment {
+            segment_id: "seg".into(), channel: "microphone".into(),
+            text: "Example".into(), timestamp: session.started_at,
+        });
+        session.speaker_names.insert("seg".into(), "Speaker 2".into());
+        let md = render_markdown(&session, true, false);
+        assert!(md.contains("- **[microphone]** ("));
+        assert!(md.contains(" · Speaker 2): Example\n"));
+        assert!(!render_markdown(&session, false, false).contains("Speaker 2"));
     }
 
     #[test]

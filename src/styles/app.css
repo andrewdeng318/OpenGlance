@@ -848,7 +848,15 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
 .cue-quote { font-size:12px; color:var(--text-2); border-inline-start:2px solid var(--accent-text); padding-inline-start:8px; }
 .cue-question { font-size:13px; font-weight:500; color:var(--text-1); }
 .tx-heading { position: sticky; top: 0; z-index: 1; flex: none; display: flex; align-items: center; justify-content: space-between; padding: 4px 10px; background: var(--overlay-text-bg); }
-#ov-captions { font-size: 11px; min-height: 20px; padding: 1px 7px; }
+.tx-heading { flex-wrap: wrap; gap: 4px; }
+.tx-heading > span { margin-right: auto; }
+#ov-speakers, #ov-captions { font-size: 11px; min-height: 20px; padding: 1px 7px; }
+#ov-speakers[aria-pressed=true], .tx-channel.suggested, .tx-channel:hover:not(:disabled) { background: var(--accent-soft); color: var(--accent-text); }
+.tx-channel.confirmed { color: var(--accent-text); }
+.caption-menu.speaker-menu { inset: 0; margin: auto; }
+.speaker-choices { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin: 6px 0; }
+.speaker-menu .speaker-choices button, .speaker-menu select { width: 100%; border: 1px solid var(--win-border); }
+.speaker-menu button.apply { background: var(--accent); color: white; text-align: center; }
 #ov-captions[aria-pressed=true], .caption-menu button[aria-pressed=true] { background: var(--accent-soft); color: var(--accent-text); border-color: var(--accent-border); }
 .tx-translation { display: block; padding-left: 7px; margin-top: 3px; color: var(--text-2); border-left: 2px solid var(--accent-border); font-size: .94em; }
 .caption-menu { position: fixed; margin: 0; inset: 4px 10px auto auto; width: min(260px, 94vw); max-height: calc(100vh - 10px); padding: 10px; border-radius: 10px; background: var(--win-bg-solid); color: var(--text-1); border: 1px solid var(--win-border); box-shadow: var(--shadow-overlay); font-size: 12px; overflow-wrap: anywhere; }
@@ -914,6 +922,13 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
   line-height: 1.5;
 }
 .tx-channel {
+  border: 0;
+  background: transparent;
+  text-align: left;
+  align-self: start;
+  border-radius: 5px;
+  padding: 1px 4px;
+  cursor: pointer;
   font-size: 11px;
   font-weight: 600;
   color: var(--text-2);

@@ -506,6 +506,8 @@ pub struct SessionRecord {
     pub original_speech: HashMap<String, String>,
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub speaker_names: HashMap<String, String>,
+    #[serde(skip)]
+    pub live_speakers: crate::speakers::Live,
     #[serde(default,skip_serializing_if = "Option::is_none")]
     pub template: Option<crate::meeting::Template>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -525,6 +527,7 @@ impl SessionRecord {
     pub fn new(mode: ModelMode) -> Self {
         Self {
             speaker_names: HashMap::new(),
+            live_speakers: Default::default(),
             original_speech: HashMap::new(),
             schema_version: SCHEMA_VERSION,
             session_id: Uuid::new_v4().to_string(),
@@ -587,6 +590,10 @@ pub struct ShortcutRegistration {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSnapshot {
+    pub local_speech: bool,
+    pub speaker_mode: bool,
+    pub speaker_hints: HashMap<String,u8>,
+    pub speaker_names: HashMap<String,String>,
     pub caption_epoch: u32,
     pub question_scope: crate::ai::QuestionScope,
     pub template: Option<crate::meeting::Template>,
