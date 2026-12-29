@@ -1,3 +1,5 @@
+mod catch_up;
+
 use crate::credentials::load_api_key_internal;
 use crate::state::{
     AiRequestStatus, AnswerRecord, AppState, AutoAnswerSource, CancelHandle, CloudProvider,
@@ -816,8 +818,18 @@ fn try_reserve_request_locked(
 
     // Automatic requests only send the detected question, not prior transcript context.
     let send_transcript = auto_ctx.is_none() && include_transcript;
-    let context_text = if send_transcript {
-        guard
+    let recap = if auto_ctx.is_none() && snapshot_req.is_none() {
+        match catch_up::prepare(trimmed_q, guard, include_transcript, Utc::now()) {
+            Ok(recap) => recap,
+            Err(message) => return ReserveResult::ManualError(message),
+        }
+    } else {
+        None
+    };
+    let (recap_prompt, context_text) = if let Some(recap) = recap {
+        (Some(recap.prompt), recap.evidence)
+    } else if send_transcript {
+        let recent = guard
             .current_session
             .as_ref()
             .map(|s| {
@@ -830,9 +842,10 @@ fn try_reserve_request_locked(
                     .collect::<Vec<_>>()
                     .join("\n")
             })
-            .unwrap_or_default()
+            .unwrap_or_default();
+        (None, recent)
     } else {
-        String::new()
+        (None, String::new())
     };
 
     // Mounted context packs are scoped to an active/paused/starting meeting session.
@@ -842,7 +855,8 @@ fn try_reserve_request_locked(
             guard.session_phase,
             SessionPhase::Starting | SessionPhase::Active | SessionPhase::Paused
         );
-    let (context_pack_title, context_pack_body) = match &guard.mounted_context {
+    let pack = guard.mounted_context.as_ref().filter(|_| recap_prompt.is_none());
+    let (context_pack_title, context_pack_body) = match pack {
         Some(mounted) => {
             let send_pack = in_session && (auto_ctx.is_none() || mounted.allow_auto_answer);
             if send_pack {
@@ -948,7 +962,7 @@ fn try_reserve_request_locked(
 
     ReserveResult::Reserved(ReservedRequest {
         target,
-        settings_prompt,
+        settings_prompt: recap_prompt.unwrap_or(settings_prompt),
         context_text,
         context_pack_title,
         context_pack_body,
@@ -2355,6 +2369,19 @@ mod tests {
             allow_auto_answer: false,
             cloud_consent_destination: None,
         });
+
+        // A recap never uses another meeting's notes, even if a pack is mounted.
+        match try_reserve_request_locked(&mut guard, "/catchup", true, None, None, now) {
+            ReserveResult::Reserved(req) => {
+                assert!(req.context_pack_title.is_none() && req.context_pack_body.is_none());
+                assert!(req.context_text.contains("History transcript"));
+                assert!(req.settings_prompt.contains("last 5 minutes"));
+            }
+            _ => panic!("expected a scoped catch-up without the mounted pack"),
+        }
+        guard.ai_status = AiRequestStatus::Completed;
+        guard.active_request_id = None;
+        guard.active_cancel = None;
 
         // Standalone questions outside an active meeting omit the mounted pack even before cloud consent.
         guard.session_phase = SessionPhase::Idle;

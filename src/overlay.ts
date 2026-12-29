@@ -62,7 +62,7 @@ const state: OverlayState = {
   notice: null,
   noticeTone: 'default',
   endPrompt: null,
-  includeTranscript: true,
+  includeTranscript: false,
   questionDraft: '',
   copiedId: null,
   autoScrollTx: true,
@@ -1505,9 +1505,20 @@ async function boot(): Promise<void> {
   });
 }
 
+function transcriptChoice(previous: AppSnapshot | null, next: AppSnapshot, checked: boolean): boolean {
+  const cloud = next.template?.cloud ?? next.llmDestination.isCloud;
+  if (!previous || previous.sessionId !== next.sessionId ||
+      previous.llmDestination.key !== next.llmDestination.key ||
+      previous.template?.cloud !== next.template?.cloud) {
+    return !cloud;
+  }
+  return checked;
+}
+
 function syncFromSnapshot(snap: AppSnapshot): void {
   clockSync = performance.now();
   const sessionChanged = state.snapshot?.sessionId !== snap.sessionId;
+  state.includeTranscript = transcriptChoice(state.snapshot, snap, state.includeTranscript);
   state.snapshot = snap;
   state.micStatus = snap.micStatus;
   state.sysStatus = snap.sysStatus;
