@@ -1,0 +1,261 @@
+//! A linked note belongs to one project. Only a reviewed snapshot enters retrieval.
+use super::{
+    ContextPack, Reference, SaveContextPackInput, StoredPack, build_pack, context_packs_path,
+    load_packs_from_path, references, save_packs_to_path,
+};
+use crate::{series, state::AppState};
+use serde::{Deserialize, Serialize};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+use tauri::{AppHandle, State, WebviewWindow};
+use tauri_plugin_dialog::DialogExt;
+use tokio::sync::Mutex;
+use uuid::Uuid;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(super) enum Source {
+    Markdown(PathBuf),
+}
+
+#[derive(Clone, Serialize)]
+pub(crate) struct Preview {
+    token: Uuid,
+    note: ContextPack,
+    #[serde(skip)]
+    project: Uuid,
+    #[serde(skip)]
+    source: Source,
+    #[serde(skip)]
+    previous: Option<String>,
+}
+
+#[derive(Default)]
+pub(crate) struct Pending(Mutex<Option<Preview>>);
+
+impl Source {
+    fn preview(self, project: Uuid, previous: Option<&ContextPack>) -> Result<Preview, String> {
+        let Self::Markdown(path) = &self;
+        let extension = path
+            .extension()
+            .and_then(|x| x.to_str())
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        if !path.is_absolute() || !matches!(extension.as_str(), "md" | "markdown") {
+            return Err("note".into());
+        }
+        let title = path.file_name().and_then(|s| s.to_str()).ok_or("note")?;
+        let content = crate::platform::read_note(path, super::MAX_RAW_BYTES)?;
+        let mut note = build_pack(SaveContextPackInput {
+            id: previous.map(|p| p.id.clone()),
+            title: super::redact_secrets(title).0,
+            source_label: Some("Obsidian / Markdown".into()),
+            content,
+        })
+        .map_err(|_| "note")?;
+        note.source_kind = "obsidian".into();
+        Ok(Preview {
+            token: Uuid::new_v4(),
+            note,
+            project,
+            source: self,
+            previous: previous.map(|p| p.updated_at.clone()),
+        })
+    }
+}
+
+fn linked<'a>(library: &'a [StoredPack], series: Uuid, id: &str) -> Result<&'a StoredPack, String> {
+    library
+        .iter()
+        .find(|p| p.source.is_some() && p.pack.id == id && p.visible_in(Some(series)))
+        .ok_or_else(|| "stale".into())
+}
+
+fn approve(path: &Path, series: Uuid, draft: Preview) -> Result<String, String> {
+    if draft.project != series {
+        return Err("stale".into());
+    }
+    if draft.note.over_budget {
+        return Err("large".into());
+    }
+    let mut library = load_packs_from_path(path)?;
+    let id = draft.note.id.clone();
+    if let Some(revision) = draft.previous {
+        let old = linked(&library, series, &id)?;
+        if old.pack.updated_at != revision || old.source.as_ref() != Some(&draft.source) {
+            return Err("stale".into());
+        }
+        library.retain(|p| p.pack.id != id);
+    }
+    if library.iter().any(|p| {
+        p.pack.id == id
+            || (p.pins.contains_key(&series) && p.source.as_ref() == Some(&draft.source))
+    }) {
+        return Err("linked".into());
+    }
+    library.insert(
+        0,
+        StoredPack {
+            pins: [(series, draft.note.updated_at.clone())].into(),
+            pack: draft.note,
+            retained: Vec::new(),
+            source: Some(draft.source),
+        },
+    );
+    save_packs_to_path(path, &library)?;
+    Ok(id)
+}
+
+fn revoke(path: &Path, series: Uuid, id: &str) -> Result<(), String> {
+    let mut library = load_packs_from_path(path)?;
+    linked(&library, series, id)?;
+    library.retain(|p| p.pack.id != id);
+    save_packs_to_path(path, &library)
+}
+
+#[tauri::command]
+pub(crate) async fn preview_note(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: State<'_, Arc<AppState>>,
+    pending: State<'_, Pending>,
+    series_id: Uuid,
+    id: Option<String>,
+) -> Result<Option<Preview>, String> {
+    crate::require_main_window(&window)?;
+    let mut slot = pending.0.try_lock().map_err(|_| "busy")?;
+    *slot = None;
+    let picked = if id.is_none() {
+        let Some(file) = app
+            .dialog()
+            .file()
+            .add_filter("Markdown", &["md", "markdown"])
+            .blocking_pick_file()
+        else {
+            return Ok(None);
+        };
+        Some(file.into_path().map_err(|_| "note")?)
+    } else {
+        None
+    };
+    let _io = state.context_lock.lock().await;
+    let path = context_packs_path(&app)?;
+    let library = load_packs_from_path(&path)?;
+    let draft = if let Some(id) = id {
+        let item = linked(&library, series_id, &id)?;
+        item.source
+            .clone()
+            .ok_or("stale")?
+            .preview(series_id, Some(&item.pack))?
+    } else {
+        Source::Markdown(picked.ok_or("note")?).preview(series_id, None)?
+    };
+    *slot = Some(draft);
+    Ok(slot.clone())
+}
+
+#[tauri::command]
+pub(crate) async fn update_note(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: State<'_, Arc<AppState>>,
+    pending: State<'_, Pending>,
+    series_id: Uuid,
+    token: Option<Uuid>,
+    remove: Option<String>,
+) -> Result<Vec<Reference>, String> {
+    crate::require_main_window(&window)?;
+    let mut slot = pending.0.try_lock().map_err(|_| "busy")?;
+    let _edit = state.edit_materials().await;
+    let _io = state.context_lock.lock().await;
+    let _archive = state.archive_lock.lock().await;
+    series::require_series(&app, series_id)?;
+    let path = context_packs_path(&app)?;
+    let id = match (token, remove) {
+        (Some(token), None) => {
+            let draft = slot.take().filter(|d| d.token == token).ok_or("stale")?;
+            approve(&path, series_id, draft)?
+        }
+        (None, Some(id)) => {
+            revoke(&path, series_id, &id)?;
+            *slot = None;
+            id
+        }
+        _ => return Err("stale".into()),
+    };
+    if state.inner.lock().await.context_source_changed(&id, None) {
+        crate::broadcast_snapshot(&app, state.inner());
+    }
+    references(&path, series_id, None)
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::*;
+    use crate::context::{approved_materials, meeting_packs, unlink_series};
+    use std::fs;
+
+    #[test]
+    fn approval_is_scoped_and_revocation_invalidates_old_previews() {
+        let project = Uuid::new_v4();
+        let other = Uuid::new_v4();
+        let dir = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(project.to_string());
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("library.json");
+        let file = dir.join("Plan.md");
+        let source = Source::Markdown(file.clone());
+        fs::write(&file, "First [[Other]]\npassword: \"sample with space\"").unwrap();
+        fs::write(dir.join("Other.md"), "Out of scope").unwrap();
+        let draft = source.clone().preview(project, None).unwrap();
+        let dto = serde_json::to_string(&draft).unwrap();
+        assert!(!dto.contains("sample with space") && !dto.contains("Out of scope"));
+        assert!(!dto.contains(dir.to_str().unwrap()));
+        assert!(draft.note.content.contains("[REDACTED_SECRET]"));
+        assert!(!path.exists());
+        assert!(approve(&path, other, draft.clone()).is_err());
+        let id = approve(&path, project, draft.clone()).unwrap();
+        assert!(approve(&path, project, draft.clone()).is_err());
+        assert!(references(&path, other, None).unwrap().is_empty());
+        assert!(meeting_packs(&path, None, &[]).unwrap().is_empty());
+        assert!(meeting_packs(&path, Some(other), std::slice::from_ref(&id)).is_err());
+        assert_eq!(
+            meeting_packs(&path, Some(project), std::slice::from_ref(&id))
+                .unwrap()
+                .len(),
+            1
+        );
+        fs::write(&file, "Second").unwrap();
+        let changed = source.clone().preview(project, Some(&draft.note)).unwrap();
+        assert!(
+            approved_materials(&path, project).unwrap()[0]
+                .content
+                .starts_with("First")
+        );
+        approve(&path, project, changed.clone()).unwrap();
+        assert!(approve(&path, project, changed.clone()).is_err());
+        assert_eq!(
+            approved_materials(&path, project).unwrap()[0].content,
+            "Second"
+        );
+        let stale = source
+            .clone()
+            .preview(project, Some(&changed.note))
+            .unwrap();
+        assert!(revoke(&path, other, &id).is_err());
+        revoke(&path, project, &id).unwrap();
+        assert!(approve(&path, project, stale).is_err());
+        assert!(approved_materials(&path, project).unwrap().is_empty());
+        assert_eq!(fs::read_to_string(&file).unwrap(), "Second");
+        let alias = dir.join("Alias.md");
+        std::os::unix::fs::symlink(&file, &alias).unwrap();
+        assert!(Source::Markdown(alias).preview(project, None).is_err());
+        approve(&path, project, source.preview(project, None).unwrap()).unwrap();
+        unlink_series(&path, project, || Ok(())).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "[]");
+        fs::remove_dir_all(dir).unwrap();
+    }
+}

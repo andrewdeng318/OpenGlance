@@ -125,8 +125,9 @@ pub async fn meeting_materials(
 ) -> Result<Option<Materials>, String> {
     crate::require_overlay_window(&window)?;
     let _io = state.context_lock.lock().await;
-    let packs = context::load_packs(&app).map_err(|_| "materials")?;
     let mut g = state.inner.lock().await;
+    let packs = context::meeting_packs(&context::context_packs_path(&app)?, g.series_link.as_ref().map(|s| s.0), &[])
+        .map_err(|_| "materials")?;
     let result = edit(&mut g, &session_id, packs, update)?;
     drop(g);
     if result.is_none() {

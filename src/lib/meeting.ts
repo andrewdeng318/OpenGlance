@@ -226,7 +226,7 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
   }
   let packs:ContextPack[]=[];
   async function materials() {
-    packs=await api.listContextPacks();
+    packs=series ? (await seriesApi.materials(series.id)).map(r=>r.current) : await api.listContextPacks();
     if(!dialog.open) return;
     sheet(tr('本次资料','Meeting materials'),`<p>${tr('仅限已勾选的上下文包，合计不超过 4,000 个 token。所选资料也用于自动建议。','Selected packs also inform automatic suggestions. Limit 4,000 tokens total.')}</p>
       ${packs.map((p,i)=>`<div class="row"><label class="chip"><input type="checkbox" data-doc="${i}" ${docs.some(d=>d.id===p.id&&d.updatedAt===p.updatedAt)?'checked':''} ${p.overBudget?'disabled':''}><span>${esc(p.title)}</span></label>

@@ -1418,6 +1418,7 @@ pub fn run() {
             }
 
             app.manage(state.clone());
+            app.manage(context::linked::Pending::default());
             #[cfg(target_os = "macos")]
             calls::watch(handle.clone(), state.clone());
             #[cfg(target_os = "macos")]
@@ -1556,6 +1557,8 @@ pub fn run() {
             series::series_evidence,
             series::vocabulary::series_vocabulary,
             series::series_materials,
+            context::linked::preview_note,
+            context::linked::update_note,
             series::brief::draft_series_brief,
             series::brief::ask::ask_series,
             series::brief::materials::ask_materials,
