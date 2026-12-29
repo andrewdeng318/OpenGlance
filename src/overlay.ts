@@ -1,6 +1,7 @@
 import './styles/tokens.css';
 import './styles/app.css';
 import { api, type CaptionMode } from './lib/api';
+import { editMaterials, syncMaterials } from './lib/live-materials';
 import { applyAppearance, esc, renderSafeMarkdown } from './lib/dom';
 import { formatAnswerError, formatArchiveOutcome, getDict } from './lib/i18n';
 import { ICON, logoSvg } from './lib/icons';
@@ -956,6 +957,7 @@ function render(): void {
   const trigger = tpl && (tpl.manual || tpl.trigger === 'manual') ? (zh ? '手动' : 'Manual') : (zh ? '自动' : 'Auto');
   const privacy = tpl?.ephemeral ? (zh ? '不留档' : 'Live only') : '';
   const compactMode = [trigger,privacy].filter(Boolean).join(' · ');
+  const hide = `<button class="btn-icon" data-action="hide-overlay" title="${esc(d.hideOverlayHint)}" aria-label="${esc(d.hideOverlayBtn)}">${ICON.eyeOff()}</button>`;
   const phaseHtml = `<span class="badge phase-tag ${isActive ? 'badge-emerald' : isPaused ? 'badge-amber' : ''}">${esc(isActive && tpl?.manual ? (zh ? '输入中' : 'Text') : d.ovPhase[phase])}${isActive || isPaused ? ` <time id="ov-timer">${elapsedTime(snap)}</time>` : ''}</span>`;
   if (snap.overlayMode === 'pill') {
     clearActiveSplit();
@@ -984,6 +986,7 @@ function render(): void {
               : ''
           }
           <button class="btn-icon" data-action="expand" title="${esc(d.ovExpand)}">${ICON.expand(13)}</button>
+          ${hide}
         </div>
       </div>
     `;
@@ -1042,6 +1045,7 @@ function render(): void {
           <button class="btn-icon ${snap.clickThrough ? 'is-active' : ''}" data-action="click-through" title="${esc(d.ovClickThrough)}">${ICON.cursor(13)}</button>
           <button class="btn-icon" data-action="prefs" title="${esc(d.ovSettings)}">${ICON.gear(13)}</button>
           <button class="btn-icon" data-action="collapse" title="${esc(d.ovCollapse)}">${ICON.minimize(13)}</button>
+          ${hide}
         </div>
       </header>
 
@@ -1062,7 +1066,8 @@ function render(): void {
           }
           ${isSaving
             ? `<span class="muted-small" role="status">${esc(d.ovFinalizing)}</span>`
-            : `<button class="btn btn-xs" data-action="capture-snapshot" ${state.snapshotCapturing ? 'disabled' : ''}>${ICON.screen(11)} ${esc(state.snapshotCapturing ? d.ovSnapCapturing : d.ovSnapAsk)}</button>${ctxChipHtml}`}
+            : `<button class="btn btn-xs" data-action="capture-snapshot" title="${esc(d.ovSnapAsk)}" aria-label="${esc(d.ovSnapAsk)}" ${state.snapshotCapturing ? 'disabled' : ''}>${ICON.screen(11)} <span>${esc(state.snapshotCapturing ? d.ovSnapCapturing : d.ovSnapAsk)}</span></button>${ctxChipHtml}`}
+          ${isActive || isPaused ? `<button class="btn btn-xs" data-action="materials" ${snap.pendingSnapshotId || state.endPrompt ? 'disabled' : ''}>${zh ? '＋ 资料' : '+ Materials'}</button>` : ''}
         </div>
         <span class="muted-small meeting-mode" title="${esc(modeTag)}">${esc(modeTag)}</span>
       </div>
@@ -1225,6 +1230,7 @@ function render(): void {
 function showEndPrompt(prompt: 'end' | 'quit' | 'discard', sessionId: string | null | undefined): void {
   const snap = state.snapshot;
   if (!snap || !sessionId || sessionId !== snap.sessionId || !['active', 'paused'].includes(snap.sessionPhase)) return;
+  document.querySelector<HTMLDialogElement>('.live-materials')?.close();
   state.endPrompt = snap.template?.ephemeral ? 'discard' : prompt;
   render();
   root.querySelector<HTMLButtonElement>('[data-action="end-cancel"]')?.focus();
@@ -1384,6 +1390,15 @@ root.addEventListener('click', async (event) => {
       case 'detach-context':
         await api.detachContextPack();
         break;
+      case 'hide-overlay':
+        await api.hideOverlay();
+        break;
+      case 'materials':
+        if (state.snapshot && await editMaterials(state.snapshot, () => state.snapshot)) {
+          setNotice(state.snapshot.settings.language === 'zh' ? '本场资料已更新，将用于后续回答。' : 'Materials updated for future answers.', 'emerald');
+          render();
+        }
+        break;
       case 'collapse':
         await api.setOverlayMode('pill');
         break;
@@ -1471,6 +1486,7 @@ async function boot(): Promise<void> {
   await api.onMeetingQuit((sessionId) => showEndPrompt('quit', sessionId));
 
   await api.onSnapshot((next) => {
+    syncMaterials(next);
     syncFromSnapshot(next);
     if (next.pendingSnapshotId && next.pendingSnapshotId !== state.pendingSnapshotFetchId) {
       loadPendingSnapshot().then(render);

@@ -1617,6 +1617,18 @@ function renderOnboarding(): string {
   `;
 }
 
+function overlayToggle(): string {
+  const d = getDict(state.draft!.language);
+  const visible = state.snapshot?.overlayVisible;
+  const key = state.snapshot?.shortcuts.find(s => s.id === 'toggle_overlay' && s.registered)?.accelerator
+    .replace(/(CommandOrControl|CmdOrCtrl|Command|Cmd|Meta|Super)\+/gi, '⌘')
+    .replace(/Shift\+/gi, '⇧').replace(/(Alt|Option)\+/gi, '⌥').replace(/(Control|Ctrl)\+/gi, '⌃');
+  return `<button class="btn btn-sm btn-primary" data-action="open-overlay"
+    title="${esc(visible ? d.hideOverlayHint : d.openOverlayBtn)}">
+    ${visible ? ICON.eyeOff() : ICON.expand()} ${esc(visible ? d.hideOverlayBtn : d.openOverlayBtn)}
+    ${key ? `<kbd>${esc(key)}</kbd>` : ''}</button>`;
+}
+
 function renderPreferences(): string {
   const s = state.draft!;
   const d = getDict(s.language);
@@ -1706,7 +1718,7 @@ function renderPreferences(): string {
           <span class="badge badge-accent">${esc(modeLabel)}</span>
           <div class="row-wrap">
             ${isSessionOpen() ? '' : `<button class="btn btn-sm btn-primary" data-action="new-meeting">${ICON.play(12)} ${s.language === 'zh' ? '新建会议' : 'New meeting'}</button>`}
-            <button class="btn btn-sm" data-action="open-overlay">${ICON.expand(12)} ${esc(d.openOverlayBtn)}</button>
+            ${overlayToggle()}
             <button class="btn btn-sm" data-action="save-settings" ${state.snapshot?.template || state.saving ? 'disabled' : ''}>${esc(d.saveSettings)}</button>
           </div>
         </div>
@@ -2230,7 +2242,7 @@ root.addEventListener('click', async (event) => {
       await newMeeting();
       break;
     case 'open-overlay':
-      await api.showOverlay().catch((e) => showToast(String(e)));
+      await (state.snapshot?.overlayVisible ? api.hideOverlay() : api.showOverlay()).catch((e) => showToast(String(e)));
       break;
     case 'rerun-setup':
       state.rerunOnboarding = true;
@@ -2437,8 +2449,11 @@ async function boot(): Promise<void> {
   await api.onChooseMeeting(() => void newMeeting());
   await api.onSnapshot((nextSnap) => {
     const prevPhase = state.snapshot?.sessionPhase;
+    const visibilityChanged = state.snapshot?.overlayVisible !== nextSnap.overlayVisible;
     const prevDestKey = state.snapshot?.llmDestination.key;
     state.snapshot = nextSnap;
+    const toggle = root.querySelector('[data-action="open-overlay"]');
+    if (visibilityChanged && toggle) toggle.outerHTML = overlayToggle();
     if (prevDestKey !== nextSnap.llmDestination.key) {
       state.ctxMountCloudConfirmedKey = null;
     }

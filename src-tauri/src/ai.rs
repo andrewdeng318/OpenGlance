@@ -2302,7 +2302,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn editing_or_deleting_a_selected_source_revokes_the_reviewed_set() {
+    async fn editing_or_deleting_a_selected_source_revokes_the_old_set_and_keeps_unchanged_sources() {
         use crate::state::{ContextPack, SessionRecord, Settings};
         let settings = Settings { local_llm_model: "synthetic".into(), ..Default::default() };
         let sources = ["a", "b"].map(|id| ContextPack {
@@ -2342,14 +2342,21 @@ mod tests {
             revised.content = "Unreviewed".into();
             revised.updated_at = "v2".into();
             assert!(guard.context_source_changed(id, edit.then_some(&revised)));
-            assert!(guard.mounted_context.is_none());
+            let kept = if id == "a" { "b" } else { "a" };
+            let remaining = guard.mounted_context.as_ref().unwrap();
+            assert_eq!(remaining.source_ids, [kept]);
+            assert!(remaining.cloud_consent_destination.is_none());
             assert!(first.cancel_flag.is_cancelled());
             guard.active_request_id = None;
             guard.active_cancel = None;
             guard.ai_status = AiRequestStatus::Cancelled;
             let next = ask(&mut guard);
-            assert!(next.context_pack_body.is_none() && next.context_pack_title.is_none());
+            assert_eq!(next.context_pack_body, Some(format!("Reference {kept}")));
+            assert_eq!(next.context_pack_title.as_deref(), Some(kept));
             assert!(!next.cancel_flag.is_cancelled());
+            assert!(guard.context_source_changed(kept, None));
+            assert!(next.cancel_flag.is_cancelled());
+            assert!(guard.mounted_context.is_none());
         }
     }
 
@@ -2403,6 +2410,7 @@ mod tests {
         guard.current_session = Some(session);
         guard.mic_stop_flags.insert("microphone".into(), stop_flag);
         guard.mounted_context = Some(crate::state::MountedContext {
+            parts: Vec::new(),
             source_ids: Vec::new(),
             in_flight: Default::default(),
             pack_id: "pack-1".into(),
