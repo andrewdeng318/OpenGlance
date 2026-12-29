@@ -2,6 +2,10 @@
 
 Thanks for helping improve OpenGlance! Issues, design feedback, documentation updates, and pull requests are welcome.
 
+## Development workflow
+
+Work from a short-lived branch off the latest main. Push tested checkpoints and open a pull request. See [maintenance and releases](docs/releasing.md) for review, versioning, distribution and rollback practices, and the [product backlog](docs/competitive-gaps.md) for priorities.
+
 ## Before Submitting a Pull Request
 
 - Keep changes small, focused, and written in English (code, comments, and docs).
