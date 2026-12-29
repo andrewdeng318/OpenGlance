@@ -244,10 +244,19 @@ struct Item {
 #[derive(Serialize)]
 pub struct Evidence {
     revision: String,
+    #[serde(rename = "closedSources")]
+    closed_sources: BTreeMap<String, BTreeSet<Uuid>>,
     sources: Vec<Source>,
     items: Vec<Item>,
     approved: Option<edition::View>,
     previous: Option<edition::View>,
+}
+
+impl Evidence {
+    fn refresh_actions(&mut self, lib: &Library, series_id: Uuid) {
+        self.closed_sources = actions::closed_sources(lib, series_id, &self.items);
+        self.revision = digest(&(series_id, &self.sources, &self.items, &self.closed_sources));
+    }
 }
 
 fn digest(data: &impl Serialize) -> String {
@@ -347,14 +356,15 @@ fn scoped_evidence(
             }
         }
     }
-    let revision = digest(&(series_id, &sources, &items));
     let mut data = Evidence {
-        revision,
+        revision: String::new(),
+        closed_sources: BTreeMap::new(),
         sources,
         items,
         approved: None,
         previous: None,
     };
+    data.refresh_actions(&lib, series_id);
     if let Some(history) = lib.briefs.get(&series_id) {
         data.approved = history.current.view(&data, focus, agenda_keys);
         if focus.is_none() && agenda_keys.is_none() {

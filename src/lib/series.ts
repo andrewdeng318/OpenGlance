@@ -1,7 +1,7 @@
 /// <reference types="vite/client" />
 import styles from '../styles/series.css?inline';
 import { api } from './api';
-import { briefChanges, briefItems, seriesApi, followUpIds, type Comparisons, type Evidence, type Label } from './series-api';
+import { approvalItems, briefChanges, briefItems, seriesApi, followUpIds, type Comparisons, type Evidence, type Label } from './series-api';
 import { decisionPairs, reviewDraft } from './series-comparison';
 import { mountSearch } from './series-search';
 import { mountMaterials } from './material-qa';
@@ -253,7 +253,16 @@ export async function openSeries(options: Options) {
     if (page === 'tasks' && data && tasks) {
       mountActions(board.querySelector<HTMLElement>('.ws-body')!, tasks, {
         id, data, tr, zh, heading, title:book.series[id], pop, sheet,
-        updated: next => { if (next) { tasks = next; book.revision = next.revision; } },
+        updated: next => {
+          tasks = next;
+          book.revision = next.revision;
+          if (data) {
+            data.approved = next.approved;
+            data.revision = next.evidenceRevision;
+            data.closedSources = next.closedSources;
+          }
+          board.querySelector<HTMLButtonElement>('[data-do="agenda"]')!.disabled = !next.approved?.text;
+        },
       });
     }
   }
@@ -281,7 +290,7 @@ export async function openSeries(options: Options) {
     const sourceIds=data.sources.filter(s=>s.status==='ready').map(s=>s.sessionId);
     const refs=(ids:string[])=>sourceIds.map((id,n)=>ids.includes(id)?`[M${n+1}]`:'').filter(Boolean).join(' ');
     const changes=briefChanges(data.items,{sourceIds,labels,comparisons},data.approved,tr);
-    const projected=briefItems(draftItems,comparisons);
+    const projected=approvalItems(draftItems,labels,comparisons,data.closedSources);
     const changed=changes.size;
     const rows=categories.map(k=>{
       const items=projected.filter(i=>labels[i.key]===k);
@@ -380,6 +389,7 @@ export async function openSeries(options: Options) {
       case 'agenda':case 'tasks':
         if (!data) return;
         tasks = await seriesActions(id, data.revision);
+        data.approved = tasks.approved;
         page=action;
         break;
       case 'create':case 'manage':{
