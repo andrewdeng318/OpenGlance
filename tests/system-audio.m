@@ -112,8 +112,15 @@ static void checkTap(void) {
     og_audio_close(handle);
     handle = og_audio_open(true, &stopped);
     assert(og_audio_rate(handle) == 48000);
-    ring = ((__bridge OGSystemAudio *)handle).ring;
+    deviceRate = 44100;
+    callback(&now, &list, &now, &out, &now);
     notifyFormat(1, &OGInputFormat);
+    deviceRate = 48000;
+    notifyFormat(1, &OGInputFormat);
+    assert(og_audio_poll(handle, pcm, 5, &n, &drops) == -5 && !n);
+    og_audio_close(handle);
+    handle = og_audio_open(true, &stopped);
+    ring = ((__bridge OGSystemAudio *)handle).ring;
     assert(og_audio_poll(handle, pcm, 5, &n, &drops) == 1 && !n);
     stopped = true;
     callback(&now, &list, &now, &out, &now);

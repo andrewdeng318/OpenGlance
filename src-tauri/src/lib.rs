@@ -451,24 +451,38 @@ async fn start_session_internal(app: &AppHandle, state: &Arc<AppState>, request:
 }
 
 async fn pause_session_internal(app: &AppHandle, state: &Arc<AppState>) -> Result<(), String> {
-    {
-        let mut guard = state.inner.lock().await;
-        if guard.session_phase != SessionPhase::Active {
-            return Ok(());
-        }
-        guard.clear_automatic();
-        audio::pause_capture(&mut guard);
-        guard.recording_clock.pause();
-        guard.session_phase = SessionPhase::Paused;
-        guard.captions = None;
-        // A rapid resume can coalesce the paused and active snapshots.
-        guard.caption_epoch = guard.caption_epoch.wrapping_add(1);
-    }
+    pause_readers(state).await;
     broadcast_snapshot(app, state);
     Ok(())
 }
 
+async fn pause_readers(state: &AppState) {
+    let _transition = state.archive_lock.lock().await;
+    let readers = {
+        let mut guard = state.inner.lock().await;
+        if guard.session_phase != SessionPhase::Active {
+            return;
+        }
+        guard.clear_automatic();
+        audio::pause_capture(&mut guard);
+        guard.recording_clock.pause();
+        guard.captions = None;
+        // A rapid resume can coalesce the paused and active snapshots.
+        guard.caption_epoch = guard.caption_epoch.wrapping_add(1);
+        guard.device_readers.clone()
+    };
+    // Never wait under the state lock. A reader may still be in native startup
+    // or need that lock to leave process_pcm. Do not wait for model responses.
+    if let Some(readers) = readers { readers.closed().await; }
+    {
+        let mut guard = state.inner.lock().await;
+        guard.device_readers = None;
+        guard.session_phase = SessionPhase::Paused;
+    }
+}
+
 async fn resume_session_internal(app: &AppHandle, state: &Arc<AppState>) -> Result<(), String> {
+    let _transition = state.archive_lock.lock().await;
     let session_id = {
         let mut guard = state.inner.lock().await;
         if guard.session_phase != SessionPhase::Paused {
@@ -504,6 +518,7 @@ async fn end_session_internal(
         }
         guard.recording_clock.pause();
         guard.session_phase = SessionPhase::Stopping;
+        guard.device_readers = None;
         guard.captions = None;
         let save = save && !guard.ephemeral();
         let tasks = audio::finish_capture(&mut guard, save);
@@ -1556,6 +1571,33 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn pause_waits_for_native_startup_to_release_its_device() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let state = AppState::new(Settings::default());
+        let token = Arc::new(AtomicBool::new(false));
+        let (devices, starting) = tokio::sync::watch::channel(());
+        {
+            let mut inner = state.inner.lock().await;
+            inner.session_phase = SessionPhase::Active;
+            inner.device_readers = Some(devices);
+            inner.mic_stop_flags.insert("system_audio".into(), token.clone());
+        }
+        let pause = pause_readers(&state);
+        tokio::pin!(pause);
+        tokio::select! {
+            biased;
+            _ = &mut pause => panic!("pause acknowledged before the device exited"),
+            _ = tokio::task::yield_now() => {}
+        }
+        assert!(token.load(Ordering::Acquire));
+        assert!(state.archive_lock.try_lock().is_err());
+        assert_eq!(state.inner.lock().await.session_phase, SessionPhase::Active);
+        drop(starting);
+        pause.await;
+        assert_eq!(state.inner.lock().await.session_phase, SessionPhase::Paused);
+    }
 
     #[test]
     fn only_idle_and_ended_meetings_can_quit_without_intervention() {

@@ -303,8 +303,9 @@ int og_audio_poll(void *handle, float *out, size_t cap, size_t *count, uint64_t 
             OGTapBuffer *ring = audio.ring;
             if (ring) {
                 *drops = atomic_load(&ring->lost);
-                if (audio.status == 1 && atomic_exchange(&ring->formatDirty, false) &&
-                    OGDeviceRate(audio.device) != audio.rate) return -5;
+                // A route can flip twice before polling. Never reuse this generation,
+                // even if the current format happens to match the original one.
+                if (audio.status == 1 && atomic_load(&ring->formatDirty)) return -5;
                 if (atomic_load(&ring->invalid)) return -3;
                 if (!out || audio.status != 1) return audio.status;
                 uint64_t read = atomic_load(&ring->consumed);

@@ -125,7 +125,7 @@ pub fn start_session_capture(app: AppHandle, state: Arc<AppState>, expected_sess
     tauri::async_runtime::spawn(async move {
         let mic_stop = Arc::new(AtomicBool::new(false));
         let sys_stop = Arc::new(AtomicBool::new(false));
-        let (mic_enabled, mic_device, sys_mode, loopback_device, exclude_process) = {
+        let (mic_enabled, mic_device, sys_mode, loopback_device, exclude_process, reader) = {
             let mut guard = state_clone.inner.lock().await;
             let matches_session = guard.session_phase == SessionPhase::Active
                 && guard
@@ -134,12 +134,16 @@ pub fn start_session_capture(app: AppHandle, state: Arc<AppState>, expected_sess
                     .map(|s| s.session_id.as_str())
                     == Some(expected_session_id.as_str());
             // A delayed start must not replace a reader started by a faster resume.
-            if !matches_session || guard.capture_tasks.is_some() {
+            if !matches_session || guard.capture_tasks.is_some() || guard.device_readers.is_some() {
                 return;
             }
             if guard.template().is_some_and(|t| t.manual) { return; }
             let mic_enabled = guard.template().is_none_or(|t| t.microphone());
             guard.capture_tasks = Some(watch::channel(()).0);
+            // Register before spawning. Even a worker inside AudioDeviceStart must
+            // release its device before pause can complete or resume can start.
+            let (devices, reader) = watch::channel(());
+            guard.device_readers = Some(devices);
             guard.mic_status = if mic_enabled { ChannelStatus::Starting } else { ChannelStatus::Unavailable };
             let sys = match guard.live().system_audio_mode {
                 SystemAudioMode::Disabled => ChannelStatus::Unavailable,
@@ -156,6 +160,7 @@ pub fn start_session_capture(app: AppHandle, state: Arc<AppState>, expected_sess
                 guard.live().system_audio_mode.clone(),
                 guard.live().loopback_device.clone(),
                 guard.live().exclude_current_process_audio,
+                reader,
             )
         };
 
@@ -164,7 +169,9 @@ pub fn start_session_capture(app: AppHandle, state: Arc<AppState>, expected_sess
             let mic_state = state_clone.clone();
             let mic_rt = rt.clone();
             let mic_session = expected_session_id.clone();
+            let mic_reader = reader.clone();
             std::thread::spawn(move || {
+                let _device = mic_reader;
                 run_cpal_worker(mic_app, mic_state, mic_rt, "microphone", mic_session, mic_device, mic_stop);
             });
         }
@@ -175,6 +182,7 @@ pub fn start_session_capture(app: AppHandle, state: Arc<AppState>, expected_sess
             let sys_rt = rt.clone();
             let sys_session = expected_session_id.clone();
             std::thread::spawn(move || {
+                let _device = reader;
                 run_cpal_worker(
                     sys_app,
                     sys_state,
@@ -187,6 +195,7 @@ pub fn start_session_capture(app: AppHandle, state: Arc<AppState>, expected_sess
             });
         } else if matches!(sys_mode, SystemAudioMode::ScreenCaptureKit) {
             std::thread::spawn(move || {
+                let _device = reader;
                 let channel = "system_audio";
                 #[cfg(target_os = "macos")]
                 let error = {
