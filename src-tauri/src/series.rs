@@ -56,10 +56,10 @@ fn load(dir: &Path) -> Result<Library, String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Library::default()),
         Ok(meta) if meta.is_file() => {
             let data = fs::read(path).map_err(|_| "storage")?;
-            let lib: Library = serde_json::from_slice(&data).map_err(|_| "storage")?;
+            let lib: Library = serde_json::from_slice(&data).map_err(|_| "corrupt")?;
             if lib.revision.is_none() || lib.members.values().any(|id| !lib.series.contains_key(id))
             {
-                return Err("storage".into());
+                return Err("corrupt".into());
             }
             Ok(lib)
         }
@@ -74,7 +74,12 @@ fn save(dir: &Path, lib: &mut Library) -> Result<(), String> {
 }
 
 pub(crate) fn forget(dir: &Path, session: &str) -> Result<(), String> {
-    let mut lib = load(dir)?;
+    // A damaged secondary index must neither block erasure nor be overwritten.
+    // Evidence is always resolved from the original meeting by its full UUID.
+    let mut lib = match load(dir) {
+        Err(e) if e == "corrupt" => return Ok(()),
+        other => other?,
+    };
     let id = Uuid::parse_str(session).map_err(|_| "invalid")?;
     if let Some(parent) = lib.members.remove(&id) {
         actions::detach(&mut lib, parent, id);

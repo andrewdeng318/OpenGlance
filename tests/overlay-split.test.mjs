@@ -55,6 +55,18 @@ function extractBetween(source, startMarker, endMarker) {
   return source.slice(start, end);
 }
 
+test('cloud transcript sharing requires a fresh choice for each meeting and destination', () => {
+  const block = extractBetween(overlaySrc, 'function transcriptChoice(', 'function syncFromSnapshot(');
+  const choose = vm.runInNewContext(transpile(block + '\ntranscriptChoice;'));
+  const cloud = {sessionId: 'a', template: {cloud: true}, llmDestination: {isCloud: false, key: 'local'}};
+  assert.equal(choose(null, cloud, true), false);
+  assert.equal(choose(cloud, cloud, true), true);
+  assert.equal(choose(cloud, {...cloud, sessionId: 'b'}, true), false);
+  const plain = {sessionId: 'a', llmDestination: {isCloud: true, key: 'first'}};
+  assert.equal(choose(plain, {...plain, llmDestination: {isCloud: true, key: 'other'}}, true), false);
+  assert.equal(choose(null, {...plain, template: {cloud: false}}, false), true);
+});
+
 class MockClassList {
   constructor() {
     this.set = new Set();

@@ -780,13 +780,14 @@ pub(crate) fn delete_session_in_dir(dir: &Path, session_id: &str) -> Result<bool
     if matched_files.is_empty() {
         return Ok(false);
     }
+    // Resolve any index I/O errors before removing meeting content.
+    crate::series::forget(dir, session_id)?;
     // Keep the record available for retry if image removal fails.
     matched_dirs.sort();
     matched_dirs.dedup();
     for target_dir in matched_dirs {
         remove_snapshots(&target_dir)?;
     }
-    crate::series::forget(dir, session_id)?;
     crate::review::remove(dir, session_id)?;
     for target in matched_files {
         fs::remove_file(&target).map_err(|e| e.to_string())?;
@@ -834,6 +835,26 @@ mod tests {
         assert!(read_session_in_dir(&dir, &a.session_id).is_err());
         assert!(read_session_in_dir(&dir, &b.session_id).is_ok());
         assert!(read_session_in_dir(&mirror, &a.session_id).is_ok());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn damaged_series_index_does_not_block_meeting_erasure() {
+        let dir = std::env::temp_dir().join(format!("og-index-{}", uuid::Uuid::new_v4()));
+        let rec = SessionRecord::new(ModelMode::Local);
+        let settings = Settings { export_json: true, ..Default::default() };
+        let (out, _) = persist_session_in_dir(&dir, &rec, &settings, &HashMap::new());
+        let file = PathBuf::from(out.local_path.unwrap());
+        let review = dir.join(format!("{}.review", rec.session_id));
+        let images = file.with_extension("").join("snapshots");
+        fs::create_dir_all(&images).unwrap();
+        fs::write(images.join("snap-001.png"), b"fixture").unwrap();
+        fs::write(&review, b"fixture").unwrap();
+        let index = dir.join(".meeting-series");
+        fs::write(&index, b"{broken").unwrap();
+        assert!(delete_session_in_dir(&dir, &rec.session_id).unwrap());
+        assert!(!file.exists() && !review.exists() && !images.join("snap-001.png").exists());
+        assert_eq!(fs::read(index).unwrap(), b"{broken");
         fs::remove_dir_all(dir).unwrap();
     }
 
