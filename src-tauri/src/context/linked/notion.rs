@@ -138,7 +138,11 @@ async fn read_page(api: &str, page: Uuid, key: &str) -> Result<(String, String),
             if body.trim().is_empty() {
                 return Err("notion_empty");
             }
-            return Ok((title, body));
+            // Mask a reflected credential even when it spans rich text runs.
+            return Ok((
+                title.replace(key, "[REDACTED_SECRET]"),
+                body.replace(key, "[REDACTED_SECRET]"),
+            ));
         }
         cursor = Some(batch["next_cursor"].as_str().ok_or(FAILED)?.to_owned());
     }
@@ -234,14 +238,14 @@ mod tests {
                 (
                     format!("/pages/{page}"),
                     200,
-                    json!({"id":page,"properties":{"Name":{"type":"title","title":[{"plain_text":"Launch"}]}}}),
+                    json!({"id":page,"properties":{"Name":{"type":"title","title":[{"plain_text":"Launch fixture"}]}}}),
                 ),
                 (
                     block.clone(),
                     200,
                     json!({"has_more":true,"next_cursor":"next","results":[
                         {"type":"child_page","child_page":{"title":"Excluded"}},
-                        {"type":"paragraph","paragraph":{"rich_text":[{"plain_text":"Review","href":"private"}]}}
+                        {"type":"paragraph","paragraph":{"rich_text":[{"plain_text":"Review fix","href":"private"},{"plain_text":"ture"}]}}
                     ]}),
                 ),
                 (
@@ -279,8 +283,8 @@ mod tests {
             }
         });
         let (title, body) = read_page(&api, page, "fixture").await.unwrap();
-        assert_eq!(title, "Launch");
-        assert_eq!(body, "Review\n- [x] Pack\n");
+        assert_eq!(title, "Launch [REDACTED_SECRET]");
+        assert_eq!(body, "Review [REDACTED_SECRET]\n- [x] Pack\n");
         assert_eq!(read_page(&api, page, "fixture").await.unwrap_err(), DENIED);
         server.join().unwrap();
     }
