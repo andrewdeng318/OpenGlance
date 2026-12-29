@@ -126,6 +126,9 @@ impl Start {
         let mut vocabulary = Default::default();
         if let Some(series) = &self.series {
             if self.template.ephemeral { return Err("private".into()); }
+            if let Some(version) = &series.format_version {
+                self.template.sections = crate::series::vocabulary::headings_for_meeting(dir, series.id, version)?;
+            }
             if let Some(version) = &series.vocabulary_version {
                 vocabulary = crate::series::vocabulary::for_meeting(dir, series.id, version)?;
             }

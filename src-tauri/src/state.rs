@@ -487,6 +487,9 @@ pub struct MountedContext {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionRecord {
+    // Preserve raw speech only when the live glossary changed a displayed segment.
+    #[serde(skip)]
+    pub original_speech: HashMap<String, String>,
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub speaker_names: HashMap<String, String>,
     #[serde(default,skip_serializing_if = "Option::is_none")]
@@ -508,6 +511,7 @@ impl SessionRecord {
     pub fn new(mode: ModelMode) -> Self {
         Self {
             speaker_names: HashMap::new(),
+            original_speech: HashMap::new(),
             schema_version: SCHEMA_VERSION,
             session_id: Uuid::new_v4().to_string(),
             template: None,

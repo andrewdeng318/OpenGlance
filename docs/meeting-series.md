@@ -83,6 +83,12 @@ Choose **Meetings → Unlink or move**. Keep the first option to remove the link
 
 Use **Delete** in **Archive & Privacy** only to permanently remove the local record, its saved screenshots, notes and follow-ups. This also removes its series link. Check separate exports and mirror copies independently.
 
+## Project recap headings and glossary
+
+Choose **Meeting series → Glossary & recap**. Enter up to six distinct headings, one per line, review the next meeting preview and choose **Save format**. For example, a project review might use “Decisions”, “Blockers” and “Next steps”. Choose **Reset to template** to remove the override. A glossary entry has its own **Add term** action.
+
+Preparing another meeting in the project selects the headings by default. Uncheck them to keep the meeting template for this call. **Link only** excludes both headings and glossary. Live spelling corrections are opt-in. They can affect questions and live captions, while saved transcripts retain the original recognition text. Only the headings selected at the start follow that meeting into its recap. Changes to the project leave previous meetings and other projects alone.
+
 ## After the meeting
 
 Use **Save & End**, then **Update series brief** in the saved record. Wait for current notes, review the suggested changes and approve the next brief. Until approval, newly linked notes stay out of the earlier brief. If a source is edited, removed or moved, the affected brief may need fresh approval.

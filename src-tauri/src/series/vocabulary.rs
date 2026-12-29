@@ -17,6 +17,7 @@ pub struct Vocabulary {
     revision: Uuid,
     version: String,
     terms: Vec<Term>,
+    headings: Vec<String>,
 }
 
 #[derive(Default)]
@@ -89,6 +90,7 @@ fn update(
     id: Uuid,
     expected: Option<&str>,
     edit: Option<Vec<Term>>,
+    headings: Option<Vec<String>>,
 ) -> Result<Vocabulary, String> {
     let mut lib = load(dir)?;
     if !lib.series.contains_key(&id) {
@@ -99,8 +101,10 @@ fn update(
         .get(&id)
         .map(Vec::as_slice)
         .unwrap_or_default();
-    let version = digest(&(id, previous));
-    if expected.is_some_and(|v| v != version) || (edit.is_some() && expected.is_none()) {
+    let current = lib.recap_headings.get(&id).map(Vec::as_slice).unwrap_or_default();
+    let version = digest(&(id, previous, current));
+    let writing = edit.is_some() || headings.is_some();
+    if expected.is_some_and(|v| v != version) || (writing && expected.is_none()) {
         return Err("stale".into());
     }
     if let Some(terms) = edit {
@@ -110,18 +114,41 @@ fn update(
         } else {
             lib.vocabulary.insert(id, terms);
         }
-        save(dir, &mut lib)?;
     }
+    if let Some(labels) = headings {
+        let mut seen = std::collections::BTreeSet::new();
+        if labels.len() > 6 || labels.iter().any(|label| {
+            label.trim() != label || label.chars().count() > 64 || label.chars().any(char::is_control)
+                || !label.chars().any(char::is_alphanumeric) || context::redact_secrets(label).1 > 0
+                || !seen.insert(label.to_lowercase())
+        }) {
+            return Err("headings".into());
+        }
+        if labels.is_empty() {
+            lib.recap_headings.remove(&id);
+        } else {
+            lib.recap_headings.insert(id, labels);
+        }
+    }
+    if writing { save(dir, &mut lib)?; }
     let terms = lib.vocabulary.remove(&id).unwrap_or_default();
+    let headings = lib.recap_headings.remove(&id).unwrap_or_default();
     Ok(Vocabulary {
         revision: lib.revision.ok_or("stale")?,
-        version: digest(&(id, &terms)),
+        version: digest(&(id, &terms, &headings)),
         terms,
+        headings,
     })
 }
 
 pub(crate) fn for_meeting(dir: &Path, id: Uuid, version: &str) -> Result<Rules, String> {
-    Rules::compile(&update(dir, id, Some(version), None)?.terms)
+    Rules::compile(&update(dir, id, Some(version), None, None)?.terms)
+}
+
+pub(crate) fn headings_for_meeting(dir: &Path, id: Uuid, version: &str) -> Result<Vec<String>, String> {
+    let labels = update(dir, id, Some(version), None, None)?.headings;
+    if labels.is_empty() { return Err("stale".into()); }
+    Ok(labels)
 }
 
 #[tauri::command]
@@ -132,15 +159,16 @@ pub async fn series_vocabulary(
     series_id: Uuid,
     expected: Option<String>,
     terms: Option<Vec<Term>>,
+    headings: Option<Vec<String>>,
 ) -> Result<Vocabulary, String> {
     crate::require_main_window(&window)?;
     let _lock = state.archive_lock.lock().await;
-    if terms.is_some() {
+    if terms.is_some() || headings.is_some() {
         super::ensure_inactive(&state, series_id).await?;
     }
     let dir = archive::sessions_dir(&app)?;
     tauri::async_runtime::spawn_blocking(move || {
-        update(&dir, series_id, expected.as_deref(), terms)
+        update(&dir, series_id, expected.as_deref(), terms, headings)
     })
     .await
     .map_err(|_| "storage")?
@@ -173,7 +201,7 @@ mod tests {
         )
         .unwrap();
         let b = *lib.series.keys().find(|id| **id != a).unwrap();
-        let empty = update(&dir, a, None, None).unwrap();
+        let empty = update(&dir, a, None, None, None).unwrap();
         let edit = vec![
             Term {
                 name: "OpenGlance".into(),
@@ -184,7 +212,7 @@ mod tests {
                 aliases: vec!["open glance labs".into()],
             },
         ];
-        let saved = update(&dir, a, Some(&empty.version), Some(edit)).unwrap();
+        let saved = update(&dir, a, Some(&empty.version), Some(edit), None).unwrap();
         let mut selection: super::super::edition::Selection = serde_json::from_value(
             serde_json::json!({"id": a, "vocabularyVersion": saved.version}),
         )
@@ -195,7 +223,7 @@ mod tests {
         assert!(selection.resolve(&dir, true, true).unwrap().is_none());
         assert!(for_meeting(&dir, a, &empty.version).is_err());
         assert!(for_meeting(&dir, b, &saved.version).is_err());
-        assert!(update(&dir, b, None, None).unwrap().terms.is_empty());
+        assert!(update(&dir, b, None, None, None).unwrap().terms.is_empty());
         let rules = for_meeting(&dir, a, &saved.version).unwrap();
         assert_eq!(
             rules.correct(
@@ -213,7 +241,17 @@ mod tests {
                 aliases: vec!["SAME".into()],
             },
         ];
-        assert!(update(&dir, a, Some(&saved.version), Some(conflict)).is_err());
+        assert!(update(&dir, a, Some(&saved.version), Some(conflict), None).is_err());
+        let labels = vec!["Decisions".to_string(), "Follow-up".to_string()];
+        let format = update(&dir, a, Some(&saved.version), None, Some(labels.clone())).unwrap();
+        assert_eq!(format.terms.len(), 2);
+        let snapshot = headings_for_meeting(&dir, a, &format.version).unwrap();
+        assert!(headings_for_meeting(&dir, b, &format.version).is_err());
+        assert!(headings_for_meeting(&dir, a, &saved.version).is_err());
+        let reset = update(&dir, a, Some(&format.version), None, Some(vec![])).unwrap();
+        assert!(reset.headings.is_empty());
+        assert!(headings_for_meeting(&dir, a, &format.version).is_err());
+        assert_eq!(snapshot, labels);
         let lib = load(&dir).unwrap();
         change(&dir, lib.revision, Some(Change::Delete { id: a })).unwrap();
         assert!(load(&dir).unwrap().vocabulary.is_empty());
