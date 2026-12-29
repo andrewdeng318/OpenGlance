@@ -12,6 +12,10 @@ A series groups related conversations across dates and meeting templates. A temp
 4. Review the grouped items. Numbered links show where a statement came from. You can classify items manually or ask the configured local model for suggestions. Confirm the destination before using the model.
 5. Choose **Review changes** and **Approve brief**. Check that older proposals are marked closed or superseded. Unverified and closed items remain available for inspection and are excluded from future prompts.
 
+When otherwise matching decisions or action items cite different dates, amounts, percentages or durations across meetings, look under **Disputed**. Compare the source links before choosing a category for each statement. For example, if one meeting specified 30 days and a later meeting specified 90 days, keep both disputed until you know which applies. Then mark the old term as superseded and the agreed term as current.
+
+The comparison runs locally when a draft opens and after local organization. It checks explicit values in matching text under the same heading. Different wording or units can still require manual comparison. A suggestion never changes an approved brief on its own.
+
 ## Choose what the next meeting needs
 
 | Choice | What the assistant receives from the series |
