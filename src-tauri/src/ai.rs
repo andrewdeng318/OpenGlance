@@ -1,3 +1,5 @@
+mod catch_up;
+
 use crate::credentials::load_api_key_internal;
 use crate::state::{
     AiRequestStatus, AnswerRecord, AppState, AutoAnswerSource, CancelHandle, CloudProvider,
@@ -792,7 +794,17 @@ fn try_reserve_request_locked(
 
     // Automatic requests only send the detected question, not prior transcript context.
     let send_transcript = auto_ctx.is_none() && include_transcript;
-    let context_text = if send_transcript {
+    let recap = if auto_ctx.is_none() && snapshot_req.is_none() {
+        match catch_up::prepare(trimmed_q, guard, include_transcript, Utc::now()) {
+            Ok(recap) => recap,
+            Err(message) => return ReserveResult::ManualError(message),
+        }
+    } else {
+        None
+    };
+    let context_text = if let Some(ref recap) = recap {
+        recap.evidence.clone()
+    } else if send_transcript {
         guard
             .current_session
             .as_ref()
@@ -818,7 +830,7 @@ fn try_reserve_request_locked(
             guard.session_phase,
             SessionPhase::Starting | SessionPhase::Active | SessionPhase::Paused
         );
-    let (context_pack_title, context_pack_body) = match &guard.mounted_context {
+    let (context_pack_title, context_pack_body) = match guard.mounted_context.as_ref().filter(|_| recap.is_none()) {
         Some(mounted) => {
             let send_pack = in_session && (auto_ctx.is_none() || mounted.allow_auto_answer);
             if send_pack {
@@ -915,7 +927,9 @@ fn try_reserve_request_locked(
         (None, None, None)
     };
 
-    let settings_prompt = if snapshot_png_bytes.is_some() {
+    let settings_prompt = if let Some(recap) = recap {
+        recap.prompt
+    } else if snapshot_png_bytes.is_some() {
         build_vision_system_prompt(&guard.settings.system_prompt)
     } else {
         guard.settings.system_prompt.clone()
@@ -1986,6 +2000,19 @@ mod tests {
             allow_auto_answer: false,
             cloud_consent_destination: None,
         });
+
+        // A recap never uses another meeting's notes, even if a pack is mounted.
+        match try_reserve_request_locked(&mut guard, "/catchup", true, None, None, now) {
+            ReserveResult::Reserved(req) => {
+                assert!(req.context_pack_title.is_none() && req.context_pack_body.is_none());
+                assert!(req.context_text.contains("History transcript"));
+                assert!(req.settings_prompt.contains("last 5 minutes"));
+            }
+            _ => panic!("expected a scoped catch-up without the mounted pack"),
+        }
+        guard.ai_status = AiRequestStatus::Completed;
+        guard.active_request_id = None;
+        guard.active_cancel = None;
 
         // Standalone questions outside an active meeting omit the mounted pack even before cloud consent.
         guard.session_phase = SessionPhase::Idle;
