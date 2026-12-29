@@ -374,6 +374,7 @@ fn cloud_destination_changed(old: &Settings, next: &Settings) -> bool {
 
 async fn start_session_internal(app: &AppHandle, state: &Arc<AppState>, request: Option<meeting::Start>) -> Result<(), String> {
     let session_id = {
+        let _archive = state.archive_lock.lock().await;
         let mut guard = state.inner.lock().await;
         if matches!(guard.session_phase, SessionPhase::Active | SessionPhase::Starting) {
             return Err("busy".into());
@@ -382,10 +383,13 @@ async fn start_session_internal(app: &AppHandle, state: &Arc<AppState>, request:
             return Err("Resume or end the current session before starting a new one.".into());
         }
         if guard.active_request_id.is_some() { return Err("busy".into()); }
+        let series_link = request.as_ref().and_then(|r| r.series.as_ref()).map(|s| (s.id,s.title.clone()));
         let plan = match request {
             Some(input) => {
                 let packs = if input.packs.is_empty() { Vec::new() } else { context::load_packs(app)? };
-                let plan = input.prepare(&guard.settings, &packs)?;
+                let plan = if series_link.is_some() {
+                    input.with_series(&archive::sessions_dir(app)?, &guard.settings, packs)?
+                } else { input.prepare(&guard.settings, &packs)? };
                 if plan.template.cloud {
                     let (base, _, provider, _, _) = ai::active_llm_target(&plan.settings)?;
                     if !credentials::credential_status(provider.as_str(), &base).configured {
@@ -414,6 +418,7 @@ async fn start_session_internal(app: &AppHandle, state: &Arc<AppState>, request:
             guard.overlay_mode = "expanded".into();
         }
         let sid = rec.session_id.clone();
+        guard.series_link = series_link;
         guard.session_phase = SessionPhase::Active;
         guard.current_session = Some(rec);
         guard.recording_clock = state::RecordingClock::default();
@@ -504,7 +509,7 @@ async fn end_session_internal(
         broadcast_snapshot(app, state);
     }
     let timed_out = !audio::finish_pending(tasks, audio::FINISH_LIMIT).await;
-    let (session_opt, blobs_clone) = {
+    let (session_opt, blobs_clone, series_link) = {
         let mut guard = state.inner.lock().await;
         audio::stop_all_capture(&mut guard);
         let mut rec = guard.current_session.take();
@@ -514,19 +519,25 @@ async fn end_session_internal(
                 r.transcription_issue = Some(state::TranscriptionIssue::Timeout);
             }
         }
-        (rec, guard.snapshot_blobs.clone())
+        (rec, guard.snapshot_blobs.clone(), guard.series_link.take())
     };
 
     let mut navigate_after_save = false;
     let outcome = if save {
         if let Some(ref session) = session_opt {
-            let (res, updates) =
+            let (mut res, updates) =
                 archive::persist_session(app, session, &settings_clone, &blobs_clone);
+            if let Some((id,title)) = &series_link && res.status != ArchiveStatus::Failed {
+                let linked = archive::sessions_dir(app).and_then(|dir| series::link_saved(&dir,*id,&session.session_id,title));
+                res.series_link_failed = linked.is_err();
+                res.series_id = linked.ok().map(|_|*id);
+            }
             let mut guard = state.inner.lock().await;
             guard.archive_status = res.status.clone();
             guard.archive_message = Some(res.message.clone());
             guard.archive_outcome = Some(res.clone());
             if res.status == ArchiveStatus::Failed {
+                guard.series_link = series_link;
                 // Preserve the session so transcript and answers are not lost on write errors.
                 guard.current_session = session_opt.map(|mut record| {
                     record.ended_at = None;
@@ -1121,6 +1132,7 @@ async fn delete_saved_session(
     if let Some((_, job)) = state.review_jobs.lock().await.get(&session_id) {
         job.cancel();
     }
+    series::edition::invalidate(&app,&state,&format!("review:{session_id}")).await;
     tauri::async_runtime::spawn_blocking(move || archive::delete_session(&app, &session_id))
         .await.map_err(|err| err.to_string())?
 }
@@ -1488,6 +1500,7 @@ pub fn run() {
             series::meeting_series,
             series::series_evidence,
             series::brief::draft_series_brief,
+            series::edition::approve_series_brief,
             delete_saved_session,
             list_context_packs,
             preview_context_pack,

@@ -641,6 +641,9 @@ pub async fn update_review(
         );
     }
     let result = run(&dir, &state, &request, &job).await;
+    if result.is_ok() && !matches!(request.action, Action::Ask { .. }) {
+        crate::series::edition::invalidate(&app,&state,&format!("review:{}",request.session_id)).await;
+    }
     state.review_jobs.lock().await.remove(&request.session_id);
     result
 }

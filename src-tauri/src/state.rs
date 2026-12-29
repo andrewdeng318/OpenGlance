@@ -638,6 +638,9 @@ pub enum TranscriptionIssue {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ArchiveOutcome {
+    pub series_id: Option<uuid::Uuid>,
+    #[serde(default)]
+    pub series_link_failed: bool,
     #[serde(default)]
     pub transcription_issue: Option<TranscriptionIssue>,
     pub status: ArchiveStatus,
@@ -705,6 +708,7 @@ pub struct PendingCapture {
 }
 
 pub struct RuntimeInner {
+    pub series_link: Option<(uuid::Uuid, String)>,
     pub meeting_settings: Option<Settings>,
     pub settings: Settings,
     pub recording_clock: RecordingClock,
@@ -765,6 +769,7 @@ impl AppState {
 
         Self {
             inner: Mutex::new(RuntimeInner {
+                series_link: None,
                 meeting_settings: None,
                 settings,
                 recording_clock: RecordingClock::default(),

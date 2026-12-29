@@ -1,5 +1,6 @@
 //! Private, explicit series membership. The index never stores meeting content or consent.
 pub(crate) mod brief;
+pub(crate) mod edition;
 use crate::{archive, context, review, state::AppState};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -20,6 +21,10 @@ pub struct Library {
     revision: Option<Uuid>,
     series: BTreeMap<Uuid, String>,
     members: BTreeMap<Uuid, Uuid>,
+    #[serde(default)]
+    titles: BTreeMap<Uuid, String>,
+    #[serde(default)]
+    briefs: BTreeMap<Uuid, edition::History>,
 }
 
 #[derive(Deserialize)]
@@ -67,11 +72,10 @@ fn save(dir: &Path, lib: &mut Library) -> Result<(), String> {
 
 pub(crate) fn forget(dir: &Path, session: &str) -> Result<(), String> {
     let mut lib = load(dir)?;
-    if lib
-        .members
-        .remove(&Uuid::parse_str(session).map_err(|_| "invalid")?)
-        .is_some()
-    {
+    let id = Uuid::parse_str(session).map_err(|_| "invalid")?;
+    if let Some(parent) = lib.members.remove(&id) {
+        lib.briefs.remove(&parent);
+        lib.titles.remove(&id);
         save(dir, &mut lib)?;
     }
     Ok(())
@@ -136,6 +140,8 @@ fn update(dir: &Path, expected: Option<Uuid>, change: Option<Change>) -> Result<
         Change::Delete { id } => {
             lib.series.remove(&id).ok_or("invalid")?;
             lib.members.retain(|_, parent| *parent != id);
+            lib.briefs.remove(&id);
+            lib.titles.retain(|id, _| lib.members.contains_key(id));
         }
         Change::Assign { from, to, sessions } => {
             if sessions.is_empty()
@@ -170,11 +176,15 @@ fn update(dir: &Path, expected: Option<Uuid>, change: Option<Change>) -> Result<
                     return Err("unavailable".into());
                 }
             }
+            if let Some(parent) = from {
+                lib.briefs.remove(&parent);
+            }
             for id in pending {
                 if let Some(parent) = to {
                     lib.members.insert(id, parent);
                 } else {
                     lib.members.remove(&id);
+                    lib.titles.remove(&id);
                 }
             }
         }
@@ -189,10 +199,12 @@ struct Source {
     session_id: Uuid,
     started_at: Option<DateTime<Utc>>,
     status: &'static str,
+    digest: Option<String>,
 }
 
 #[derive(Serialize)]
 struct Item {
+    key: String,
     heading: String,
     text: String,
     sources: Vec<Uuid>,
@@ -203,6 +215,16 @@ pub struct Evidence {
     revision: String,
     sources: Vec<Source>,
     items: Vec<Item>,
+    approved: Option<edition::View>,
+    previous: Option<edition::View>,
+}
+
+fn digest(data: &impl Serialize) -> String {
+    let bytes = serde_json::to_vec(data).expect("serializable series evidence");
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 fn evidence(dir: &Path, series_id: Uuid) -> Result<Evidence, String> {
@@ -229,6 +251,13 @@ fn evidence(dir: &Path, series_id: Uuid) -> Result<Evidence, String> {
     for session_id in ids {
         let row = rows.remove(&session_id);
         let started_at = row.as_ref().map(|r| r.0);
+        let source_digest = row.as_ref().and_then(|(time, notes)| {
+            notes
+                .as_ref()
+                .ok()?
+                .as_ref()
+                .map(|text| digest(&(time, text)))
+        });
         let status = match row {
             Some((time, Ok(Some(text)))) => {
                 notes.insert((time, session_id), text);
@@ -242,6 +271,7 @@ fn evidence(dir: &Path, series_id: Uuid) -> Result<Evidence, String> {
             session_id,
             started_at,
             status,
+            digest: source_digest,
         });
     }
     sources.sort_by_key(|s| (s.started_at, s.session_id));
@@ -264,6 +294,7 @@ fn evidence(dir: &Path, series_id: Uuid) -> Result<Evidence, String> {
             let key = (heading.to_owned(), text.to_owned());
             let index = *positions.entry(key).or_insert_with(|| {
                 items.push(Item {
+                    key: digest(&(heading, text)),
                     heading: heading.into(),
                     text: text.into(),
                     sources: Vec::new(),
@@ -276,16 +307,51 @@ fn evidence(dir: &Path, series_id: Uuid) -> Result<Evidence, String> {
             }
         }
     }
-    let data = serde_json::to_vec(&(series_id, &sources, &items)).map_err(|_| "storage")?;
-    let revision = Sha256::digest(data)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
-    Ok(Evidence {
+    let revision = digest(&(series_id, &sources, &items));
+    let mut data = Evidence {
         revision,
         sources,
         items,
-    })
+        approved: None,
+        previous: None,
+    };
+    if let Some(history) = lib.briefs.get(&series_id) {
+        data.approved = history.current.view(&data);
+        data.previous = history.previous.as_ref().and_then(|p| p.view(&data));
+    }
+    Ok(data)
+}
+
+pub(crate) fn link_saved(
+    dir: &Path,
+    series_id: Uuid,
+    session: &str,
+    title: &str,
+) -> Result<(), String> {
+    // Only the save-and-end path calls this, after a successful local write.
+    let mut lib = load(dir)?;
+    let id = Uuid::parse_str(session).map_err(|_| "invalid")?;
+    if !lib.series.contains_key(&series_id) {
+        return Err("stale".into());
+    }
+    if let Some(existing) = lib.members.get(&id) {
+        return if *existing == series_id {
+            Ok(())
+        } else {
+            Err("conflict".into())
+        };
+    }
+    let mut saved = false;
+    visit(dir, &BTreeSet::from([id]), |_, _, ended, _| saved = ended)?;
+    if !saved {
+        return Err("unavailable".into());
+    }
+    lib.members.insert(id, series_id);
+    if !title.trim().is_empty() {
+        lib.titles
+            .insert(id, context::redact_secrets(title.trim()).0);
+    }
+    save(dir, &mut lib)
 }
 
 #[tauri::command]
@@ -298,11 +364,19 @@ pub async fn meeting_series(
 ) -> Result<Library, String> {
     crate::require_main_window(&window)?;
     let _lock = state.archive_lock.lock().await;
-    tauri::async_runtime::spawn_blocking(move || {
-        update(&archive::sessions_dir(&app)?, revision, change)
-    })
-    .await
-    .map_err(|_| "storage")?
+    let changed = match &change {
+        Some(Change::Delete { id } | Change::Rename { id, .. }) => Some(*id),
+        Some(Change::Assign { from, .. }) => *from,
+        _ => None,
+    };
+    let dir = archive::sessions_dir(&app)?;
+    let result = tauri::async_runtime::spawn_blocking(move || update(&dir, revision, change))
+        .await
+        .map_err(|_| "storage")??;
+    if let Some(id) = changed {
+        edition::invalidate(&app, &state, &format!("series:{id}")).await;
+    }
+    Ok(result)
 }
 
 #[tauri::command]

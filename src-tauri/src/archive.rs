@@ -211,6 +211,7 @@ pub fn persist_session(
         Err(err) => {
             return (
                 ArchiveOutcome {
+                    series_id: None, series_link_failed: false,
                     transcription_issue: None,
                     status: ArchiveStatus::Failed,
                     session_id: session.session_id.clone(),
@@ -250,6 +251,7 @@ pub fn persist_session_in_dir(
         };
         return (
             ArchiveOutcome {
+                series_id: None, series_link_failed: false,
                 transcription_issue: None,
                 status: ArchiveStatus::Failed,
                 session_id: session.session_id.clone(),
@@ -379,6 +381,7 @@ pub fn persist_session_in_dir(
                 let msg = format!("Failed to serialize session JSON: {err}");
                 return (
                     ArchiveOutcome {
+                        series_id: None, series_link_failed: false,
                         transcription_issue: None,
                         status: ArchiveStatus::Failed,
                         session_id: session.session_id.clone(),
@@ -404,6 +407,7 @@ pub fn persist_session_in_dir(
             }
             return (
                 ArchiveOutcome {
+                    series_id: None, series_link_failed: false,
                     transcription_issue: None,
                     status: ArchiveStatus::Failed,
                     session_id: session.session_id.clone(),
@@ -436,6 +440,7 @@ pub fn persist_session_in_dir(
                 }
                 return (
                     ArchiveOutcome {
+                        series_id: None, series_link_failed: false,
                         transcription_issue: None,
                         status: ArchiveStatus::Failed,
                         session_id: session.session_id.clone(),
@@ -554,6 +559,7 @@ pub fn persist_session_in_dir(
 
     (
         ArchiveOutcome {
+            series_id: None, series_link_failed: false,
             transcription_issue: filtered.transcription_issue,
             status: if partial_failure {
                 ArchiveStatus::PartialFailure
