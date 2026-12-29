@@ -68,8 +68,6 @@ If an input disconnects, the other input keeps running. OpenGlance transcribes t
 
 When you save and end a meeting with transcript saving enabled, capture stops immediately. OpenGlance waits up to eight seconds for the last speech requests. A timeout or transcription failure marks the archive as incomplete and skips automatic notes. You can still inspect the available text and request notes manually. Discarding a meeting cancels pending work.
 
-Use **Test & load models** to request the available IDs from the configured language model service. OpenGlance reads up to 50 pages within ten seconds, removes duplicates and keeps your current selection. If a page fails or a cursor repeats, reload the list or enter the ID manually. A listed model may still lack a required capability, such as image input.
-
 If an answer is cut short, the overlay keeps the text received and marks it incomplete. Incomplete answers are excluded from AI meeting notes. A model service error does not copy the service's error body into a meeting record.
 
 New archives use the full meeting ID. Older short filenames still open without migration. OpenGlance writes new files with owner-only permissions on macOS. A mirror service may apply its own permissions. Turning off AI question and answer storage also omits snapshot questions and observations from new exports. Deleting local history leaves mirror copies and independent context packs untouched.
@@ -87,6 +85,14 @@ Enter `/agenda` or `/agenda rollout blockers` in **Ask about this meeting** to d
 Choose **Draft context from notes** to inspect and edit the draft. Save it, then use **Mount to Session** when you want to use it in another meeting.
 
 In new JSON reviews, a transcript reference such as [T3] links to the corresponding saved utterance when the model includes it. Check the quote before relying on a claim. The link is a navigation aid, not a verification of the model's reasoning. Links are disabled if the archive has changed. Legacy notes, Markdown and notes-only follow-ups do not acquire new links.
+
+## Select a model
+
+Use **Test & load models** to refresh the configured service's catalog. Discovery sends no meeting text. OpenGlance reads up to 50 pages within ten seconds, removes duplicates and keeps your current selection. If a page fails or a cursor repeats, reload the list or enter the ID manually. A listed model may still lack a required capability, such as image input.
+
+The local field uses a loopback service. Cloud and hybrid language model requests use the selected hosted provider. Switching providers restores the ID you typed for that provider while the app is open. For a new provider, select or enter an ID. Choosing a provider never starts inference.
+
+Project questions use a local model only. Without a valid local model you can search excerpts instead. Turning off **Save answers** disables briefs and meeting note search. You can still search the original text of linked materials. Neither case sends a cloud request.
 
 ## Import a recording
 

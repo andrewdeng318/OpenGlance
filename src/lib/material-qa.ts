@@ -3,6 +3,7 @@ import { esc } from './dom';
 import { ICON, logoSvg } from './icons';
 import { seriesApi, type MaterialAnswer } from './series-api';
 import type { ContextPack, LlmDestination } from './types';
+import { searchReason } from './model-selection';
 
 interface Options {
   id: string;
@@ -16,7 +17,7 @@ interface Options {
 
 export function mountMaterials(board: HTMLElement, { id, series, packs, local, tr, date, switchTo }: Options) {
   const model = local?.configured && !local.isCloud ? local : undefined;
-  const lookup = tr('本机原文检索', 'On-device search');
+  const lookup = searchReason(local, tr) || tr('本机原文检索', 'On-device search');
   const back = tr('返回系列资料', 'Back to materials');
   const noPacks = tr('请先在系列资料中引用资料或核对新版。', 'Link materials or approve revisions in this series first.');
   const prompt = tr('输入问题，例如首批开放多少个名额？','Ask a question, such as how many places are available.');

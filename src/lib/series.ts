@@ -251,7 +251,7 @@ export async function openSeries(options: Options) {
     const focus=focusId && available().some(s=>s.sessionId===focusId);
     const status=data?.approved?tr(`简报已确认 · 已覆盖 ${data.approved.sourceIds.length}/${total} 场`,`Approved · ${data.approved.sourceIds.length}/${total} meetings`):
       tr('未确认简报','No approved brief')+' · '+count(total);
-    const hint = !data ? tr('保存回答已关闭，暂不可整理简报。','Enable saved answers to prepare briefs.') :
+    const hint = !data ? tr('“保存回答”已关闭，简报和纪要搜索不可用。仍可在系列资料中查原文。','Save answers is off. Briefs and note search are unavailable. You can still search linked materials.') :
       ready<total?tr(`${total-ready} 场缺少有效纪要，暂未纳入。`,`${total-ready} excluded without current notes. `)+
         (needsNotes.length>1?tr('打开标记的会议，生成或更新纪要。','Open flagged meetings to create or refresh notes.'):''):'';
     const startBlocked=!['idle','ended'].includes(snap.sessionPhase)||(!snap.settings.saveAnswers&&!snap.settings.saveTranscripts);

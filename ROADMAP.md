@@ -51,6 +51,10 @@ Each link opens a public issue with a user scenario, acceptance criteria and dat
 | [v0.6.0 · Meeting setup](https://github.com/andrewdeng318/OpenGlance/milestone/5) | Prepare with the right contacts, meeting link and summary format. | [Calendar #44](https://github.com/andrewdeng318/OpenGlance/issues/44) · [Contacts #45](https://github.com/andrewdeng318/OpenGlance/issues/45) · [Templates #51](https://github.com/andrewdeng318/OpenGlance/issues/51) |
 | [v0.7.0 · Agent Integration](https://github.com/andrewdeng318/OpenGlance/milestone/6) | Choose which approved information to share with another tool and revoke access later. | [Notion export #47](https://github.com/andrewdeng318/OpenGlance/issues/47) · [Read-only MCP #48](https://github.com/andrewdeng318/OpenGlance/issues/48) · [Local tools and webhooks #49](https://github.com/andrewdeng318/OpenGlance/issues/49) |
 
+### Model choice
+
+[Model discovery #53](https://github.com/andrewdeng318/OpenGlance/issues/53) keeps custom IDs separate by provider and explains local excerpt mode. See [Select a model](docs/guide.md#select-a-model).
+
 For v1.0, the aim is a stable installation and upgrade path, dependable capture and clear user documentation. Longer-term ideas include cross-device sync, shared team spaces, enterprise controls and role-specific interview practice. These ideas have no assigned release.
 
 ## Project questions

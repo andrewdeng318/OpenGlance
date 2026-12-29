@@ -1,6 +1,7 @@
 import './styles/tokens.css';
 import './styles/app.css';
 import { api } from './lib/api';
+import { switchProvider } from './lib/model-selection';
 import { chooseMeeting } from './lib/meeting';
 import { openSeries } from './lib/series';
 import { openAudioImport } from './lib/audio-workspace';
@@ -925,6 +926,7 @@ function dataFlowRows(s: Settings): Array<{ stage: string; dest: string }> {
 }
 
 const connectionRevision = { llm: 0, stt: 0 };
+const providerDrafts = new Map<CloudProvider, string>();
 
 function invalidateConnection(service: 'llm' | 'stt'): void {
   connectionRevision[service]++;
@@ -2422,10 +2424,8 @@ root.addEventListener('change', async (event) => {
     s.snapshotArchiveMode = el.value as SnapshotArchiveMode;
   } else if (bind === 'sttLanguage') s.sttLanguage = el.value;
   else if (bind === 'cloudProvider') {
-    s.cloudProvider = el.value as CloudProvider;
-    s.cloudModel = PROVIDER_CATALOG[s.cloudProvider].models[0] ?? '';
+    switchProvider(s, el.value as CloudProvider, providerDrafts);
     invalidateConnection('llm');
-    s.cloudDisclosureAccepted = false;
     await refreshCredentialStatuses();
     render();
   } else if (bind === 'cloudSttProvider') {
