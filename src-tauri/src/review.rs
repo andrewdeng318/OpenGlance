@@ -1025,7 +1025,7 @@ mod tests {
 
     #[test]
     fn markdown_excludes_metadata_snapshot_files_and_answers() {
-        let detail=SavedDetail::Markdown("# OpenGlance Session secret-id\n## Transcript\n\n- **[system_audio]** (01:00:15): test content\n\n## Snapshots\n\n- Image: hidden.png\n\n## Answers\n\nprivate".into());
+        let detail=SavedDetail::Markdown("# OpenGlance Session secret-id\n## Transcript\n\n- **[system_audio]** (01:00:15 · Speaker 2): test content\n\n## Snapshots\n\n- Image: hidden.png\n\n## Answers\n\nprivate".into());
         assert_eq!(
             source(
                 &detail,
