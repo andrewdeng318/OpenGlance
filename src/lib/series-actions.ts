@@ -13,6 +13,7 @@ export interface ActionFields {
 export interface TrackedAction extends ActionFields {
   keys: string[];
   sessions: string[];
+  coveredSources: Record<string, string[]>;
   needsRelink: boolean;
 }
 

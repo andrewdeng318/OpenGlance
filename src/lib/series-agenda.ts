@@ -1,9 +1,9 @@
 import { esc } from './dom';
-import { briefChanges, type Agenda, type Evidence } from './series-api';
-import type { ActionBoard } from './series-actions';
+import { briefChanges, seriesApi, type Agenda, type Evidence } from './series-api';
+import { seriesActions, type ActionBoard } from './series-actions';
 
 // Only referenced, approved items can travel into the next meeting.
-export function mountAgenda(host: HTMLElement, data: Evidence, board: ActionBoard,
+export function mountAgenda(host: HTMLElement, id: string, data: Evidence, board: ActionBoard,
   title: string, blocked: boolean, tr: (zh: string, en: string) => string) {
   const edition = data.approved!;
   const changes = data.previous && briefChanges(data.items, edition, data.previous, tr);
@@ -18,8 +18,8 @@ export function mountAgenda(host: HTMLElement, data: Evidence, board: ActionBoar
     const rows = data.items.filter(item => {
       if (edition.labels[item.key] !== label) return false;
       if (label !== 'open') return true;
-      const linked = actions.filter(a => a.keys.includes(item.key));
-      return !linked.length || linked.some(a => a.status !== 'closed' || a.needsRelink);
+      return item.sources.some(source => numbers.has(source) && !actions.some(a =>
+        a.status === 'closed' && !a.needsRelink && a.coveredSources[item.key]?.includes(source)));
     });
     return {label, rows};
   });
@@ -43,7 +43,14 @@ export function mountAgenda(host: HTMLElement, data: Evidence, board: ActionBoar
   const prepare = host.querySelector<HTMLButtonElement>('[data-do="prepare"]')!;
   const preview = host.querySelector<HTMLElement>('#agenda-preview')!;
   const checks = [...host.querySelectorAll<HTMLInputElement>('[name=agenda]')];
-  const selection = (): Agenda => ({version: edition.version, keys: checks.filter(c => c.checked).map(c => c.value)});
+  async function selection(): Promise<Agenda> {
+    const keys = checks.filter(c => c.checked).map(c => c.value);
+    const fresh = await seriesApi.evidence(id);
+    if (!keys.length || fresh.approved?.version !== edition.version || fresh.revision !== data.revision ||
+        (await seriesActions(id, fresh.revision)).revision !== board.revision || !host.isConnected ||
+        keys.join() !== checks.filter(c => c.checked).map(c => c.value).join()) throw new Error('stale');
+    return {version: edition.version, keys};
+  }
   function refresh() {
     const rows = items.filter((_, i) => checks[i].checked);
     status.textContent = tr(`已选 ${rows.length} 项`, `${rows.length} selected`);
@@ -57,9 +64,11 @@ export function mountAgenda(host: HTMLElement, data: Evidence, board: ActionBoar
   copy.onclick = async () => {
     const draft = preview.textContent!;
     try {
-      await navigator.clipboard.writeText(draft);
+      // WebKit requires a direct user gesture. Resolve the data only after validating the revision.
+      const item = new ClipboardItem({'text/plain': selection().then(() => new Blob([draft], {type:'text/plain'}))});
+      await navigator.clipboard.write([item]);
       if (draft === preview.textContent) status.textContent = tr('已复制议程','Copied');
-    } catch { status.textContent = tr('请选中下方草案手动复制。','Select the draft below to copy it.'); }
+    } catch { status.textContent = tr('未复制。请重新打开议程核对来源及剪贴板权限。','Not copied. Reopen the agenda and check sources and clipboard access.'); }
   };
   refresh();
   return selection;

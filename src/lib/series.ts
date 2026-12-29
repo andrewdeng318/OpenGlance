@@ -47,7 +47,7 @@ export async function openSeries(options: Options) {
   let labels: Record<string,Label> = {};
   let draftItems: Evidence['items'] = [];
   let page: 'brief' | 'records' | 'search' | 'tasks' | 'agenda' = 'brief';
-  let agenda: (() => Agenda) | undefined;
+  let agenda: ReturnType<typeof mountAgenda> | undefined;
   let vocabulary: Awaited<ReturnType<typeof seriesApi.vocabulary>>;
   let tasks: ActionBoard | undefined;
   let disposePanel: (() => void) | undefined;
@@ -176,7 +176,7 @@ export async function openSeries(options: Options) {
       disposePanel = mountSearch(board.querySelector<HTMLElement>('.ws-body')!, { id, data, local, tr, names, heading });
     }
     if (page === 'agenda' && data?.approved && tasks) {
-      agenda = mountAgenda(board.querySelector<HTMLElement>('.ws-body')!, data, tasks, book.series[id], startBlocked, tr);
+      agenda = mountAgenda(board.querySelector<HTMLElement>('.ws-body')!, id, data, tasks, book.series[id], startBlocked, tr);
     }
     if (page === 'tasks' && data && tasks) {
       mountActions(board.querySelector<HTMLElement>('.ws-body')!, tasks, {
@@ -239,7 +239,7 @@ export async function openSeries(options: Options) {
       case 'dismiss':pop.close();return;
       case 'continue':close();options.continue(id);return;
       case 'prepare':{
-        const selection=agenda?.();
+        const selection=await agenda?.();
         if(!selection?.keys.length)return;
         close();options.continue(id,selection);return;
       }

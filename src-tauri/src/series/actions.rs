@@ -64,6 +64,8 @@ struct Row {
     fields: Fields,
     keys: Vec<String>,
     sessions: BTreeSet<Uuid>,
+    #[serde(rename = "coveredSources")]
+    covered_sources: BTreeMap<String, BTreeSet<Uuid>>,
     #[serde(rename = "needsRelink")]
     needs_relink: bool,
 }
@@ -180,14 +182,15 @@ fn board(dir: &Path, req: Request) -> Result<Board, String> {
             if keys.is_empty() {
                 return None;
             }
+            let covered_sources: BTreeMap<String, BTreeSet<Uuid>> = keys.iter().map(|key| {
+                (key.clone(), task.sources[key].intersection(&current[key]).copied().collect())
+            }).collect();
             Some((
                 *id,
                 Row {
                     needs_relink: keys.len() != task.sources.len(),
-                    sessions: keys
-                        .iter()
-                        .flat_map(|key| task.sources[key].intersection(&current[key]).copied())
-                        .collect(),
+                    sessions: covered_sources.values().flatten().copied().collect(),
+                    covered_sources,
                     keys,
                     fields: task.fields.clone(),
                 },
@@ -289,11 +292,13 @@ mod tests {
         assert!(query(groups[1].0, None).unwrap().actions.is_empty());
         let result = query(first, Some(put(Some(id), Status::Closed))).unwrap();
         assert!(result.actions[&id].fields.reason.is_none());
+        assert!(result.actions[&id].covered_sources[&key].contains(&a));
         query(first, Some(put(Some(id), Status::Open))).unwrap();
         forget(&dir, &a.to_string()).unwrap();
         let list = query(first, None).unwrap();
         assert!(list.actions[&id].fields.status == Status::Open);
         assert!(list.actions[&id].fields.owner.is_none());
+        assert!(!list.actions[&id].covered_sources[&key].contains(&a));
         let extra = add(&dir, 3, "- Prepare walkthrough");
         update(
             &dir,

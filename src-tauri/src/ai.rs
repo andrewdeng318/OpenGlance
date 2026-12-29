@@ -1108,6 +1108,7 @@ pub(crate) fn queue_auto_answer(
     } else if !should_auto_answer(text) {
         return false;
     }
+    let question = guard.vocabulary.correct(question);
     let key = question_key(&question);
     if recent_question(guard, &key, now)
         || guard.pending_auto.as_ref().is_some_and(|q| question_key(&q.question) == key)
