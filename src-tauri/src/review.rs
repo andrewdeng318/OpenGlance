@@ -430,7 +430,7 @@ fn extract(provider: &CloudProvider, value: &Value) -> Result<String, String> {
     Ok(text)
 }
 
-async fn complete(
+pub(crate) async fn complete(
     http: &reqwest::Client,
     settings: &Settings,
     prompt: String,

@@ -1,7 +1,9 @@
 //! Private, explicit series membership. The index never stores meeting content or consent.
+pub(crate) mod brief;
 use crate::{archive, context, review, state::AppState};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fs,
@@ -198,6 +200,7 @@ struct Item {
 
 #[derive(Serialize)]
 pub struct Evidence {
+    revision: String,
     sources: Vec<Source>,
     items: Vec<Item>,
 }
@@ -273,7 +276,16 @@ fn evidence(dir: &Path, series_id: Uuid) -> Result<Evidence, String> {
             }
         }
     }
-    Ok(Evidence { sources, items })
+    let data = serde_json::to_vec(&(series_id, &sources, &items)).map_err(|_| "storage")?;
+    let revision = Sha256::digest(data)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    Ok(Evidence {
+        revision,
+        sources,
+        items,
+    })
 }
 
 #[tauri::command]
@@ -317,7 +329,7 @@ mod tests {
     use chrono::Duration;
     use serde_json::json;
 
-    fn add(dir: &Path, age: i64, note: &str) -> Uuid {
+    pub(super) fn add(dir: &Path, age: i64, note: &str) -> Uuid {
         let mut m = SessionRecord::new(ModelMode::Local);
         m.started_at -= Duration::days(age);
         m.ended_at = Some(m.started_at + Duration::minutes(age % 103 + 1));

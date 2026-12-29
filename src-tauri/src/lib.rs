@@ -1487,6 +1487,7 @@ pub fn run() {
             review::cancel_review,
             series::meeting_series,
             series::series_evidence,
+            series::brief::draft_series_brief,
             delete_saved_session,
             list_context_packs,
             preview_context_pack,
