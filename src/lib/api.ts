@@ -42,7 +42,7 @@ export const api = {
     listen<LiveCaption>('live-caption', event => cb(event.payload)),
   getSnapshot: () => invoke<AppSnapshot>('get_snapshot'),
   calendarEvents: (openId: string | null) =>
-    invoke<{ id:string; title:string; start:number; end:number; host:string|null }[]>('calendar_events',{openId}),
+    invoke<{ id:string; title:string; calendar:string; start:number; end:number; host:string|null }[]>('calendar_events',{openId}),
   saveSettings: (settings: Settings) => invoke<AppSnapshot>('save_settings', { settings }),
   checkPermissions: () => invoke<PermissionReport>('check_permissions'),
   requestScreenPermission: () => invoke<PermissionReport>('request_screen_permission'),

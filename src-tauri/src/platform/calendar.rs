@@ -47,6 +47,8 @@ use url::Url;
 #[derive(Deserialize)]
 struct Event {
     title: String,
+    #[serde(default)]
+    calendar: String,
     start: i64,
     end: i64,
     links: Vec<String>,
@@ -56,6 +58,7 @@ struct Event {
 pub struct Choice {
     id: String,
     title: String,
+    calendar: String,
     start: i64,
     end: i64,
     host: Option<String>,
@@ -102,23 +105,33 @@ fn choices(raw: &str, now: i64) -> Result<Vec<Choice>, String> {
         .map(|e| {
             let link = e.links.iter().find_map(|s| meeting_url(s));
             let host = link.as_ref().and_then(Url::host_str).map(str::to_owned);
-            let title: String = e
-                .title
-                .chars()
-                .filter(|c| {
-                    !c.is_control()
-                        && !matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
-                })
-                .take(120)
-                .collect();
-            let key = serde_json::to_vec(&(&title, e.start, e.end, link.as_ref().map(Url::as_str)))
-                .unwrap();
+            let display = |value: String| -> String {
+                value
+                    .chars()
+                    .filter(|c| {
+                        !c.is_control()
+                            && !matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+                    })
+                    .take(120)
+                    .collect()
+            };
+            let title = display(e.title);
+            let calendar = display(e.calendar);
+            let key = serde_json::to_vec(&(
+                &title,
+                &calendar,
+                e.start,
+                e.end,
+                link.as_ref().map(Url::as_str),
+            ))
+            .unwrap();
             Choice {
                 id: Sha256::digest(key)
                     .iter()
                     .map(|byte| format!("{byte:02x}"))
                     .collect(),
                 title,
+                calendar,
                 start: e.start,
                 end: e.end,
                 host,
@@ -175,6 +188,15 @@ mod tests {
         ] {
             assert!(meeting_url(url).is_none());
         }
+    }
+    #[test]
+    fn matching_titles_and_times_retain_the_source_calendar() {
+        let raw = r#"[{"title":"North","calendar":"Team","start":900,"end":1500,"links":["https://zoom.us/j/123456789"]},
+            {"title":"North","calendar":"Partner","start":900,"end":1500,"links":["https://zoom.us/j/987654321"]}]"#;
+        let rows = choices(raw, 1000).unwrap();
+        assert_ne!(rows[0].id, rows[1].id);
+        assert_eq!(rows[0].calendar, "Team");
+        assert_eq!(rows[1].calendar, "Partner");
     }
     #[test]
     fn overlaps_are_choices_and_invite_secrets_do_not_reach_the_ui() {

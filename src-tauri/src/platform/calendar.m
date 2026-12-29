@@ -50,6 +50,7 @@ char *og_calendar_events(bool request) {
                 }
             }
             [out addObject:@{@"title":event.title.length <= 512 ? (event.title ?: @"") : @"",
+                @"calendar":event.calendar.title ?: @"",
                 @"start":@((long long)event.startDate.timeIntervalSince1970),
                 @"end":@((long long)event.endDate.timeIntervalSince1970), @"links":links}];
             if (out.count == 32) break;

@@ -187,12 +187,14 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
   function renderInvitations(projects: Record<string,string>) {
     const time = (seconds:number) => new Date(seconds*1000).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'});
     const matches = selected && projectMatch(selected.title,projects);
+    const source = (item:Invitation) => esc((item.calendar || calendarTitle) + ' · #' + item.id.slice(0,6));
     const overlap = selected && invitations.some(item=>item!==selected && item.start<selected!.end && item.end>selected!.start);
     sheet(calendarTitle, `<p>${tr('进行中及未来两小时 · 仅本次读取，不自动录音','In progress and next two hours · One read, no auto-recording')}</p>
       <div class="invites">${invitations.map((item,i)=>`<button data-do="event-${i}" aria-pressed="${item===selected}">
-        <strong>${esc(item.title || tr('无标题','Untitled'))}</strong>
+        <strong>${esc(item.title || tr('无标题','Untitled'))}<small>${source(item)}</small></strong>
         <span>${time(item.start)} – ${time(item.end)}</span></button>`).join('') || tr('暂无日程。','No upcoming events.')}</div>
       ${selected?`${overlap?`<p class="flag">${tr('日程重叠，仅处理所选的一场。','Events overlap. Only the selected meeting will be used.')}</p>`:''}
+        <div class="row">${tr('来源日历','Calendar source')}<strong>${source(selected)}</strong></div>
         <div class="row">${tr('会议链接','Meeting link')}<strong>${selected.host?esc(selected.host):tr('无支持的链接','No supported link')}</strong></div>
         <div class="row">${tr('建议项目','Suggested project')}<strong>${matches?esc(matches.name):tr('请手动选择','Choose manually')}</strong></div>
         <p>${ephemeral?tr('仅会中模式不挂载项目。','Live-only mode cannot attach a project.'):
