@@ -174,23 +174,46 @@ export async function openSeries(options: Options) {
     const pinned = references.map(({approved},i)=>{
       if(!approved)return '';
       const fresh = upToDate(references[i]);
+      const linked = approved.sourceKind==='obsidian';
       return `<div class="entry"><div><strong>${esc(approved.title)}</strong>
-        <div class="item-meta">${date(approved.updatedAt)} · ${approved.estimatedTokens} tokens
+        <div class="item-meta">${linked?esc(approved.sourceLabel)+' · ':''}${date(approved.updatedAt)} · ${approved.estimatedTokens} tokens
         <span class="badge ${fresh?'':'warn'}">${fresh?tr('已确认','Approved'):tr('新版待核对，暂不带入','Changed · excluded')}</span></div></div>
         ${button('inspect:'+i,fresh?tr('查看原文','Read'):tr('核对新版','Compare'),fresh?'compact':'btn-primary compact')}
-        ${button('unpin:'+i,tr('移除引用','Unlink'),'compact')}</div>`;
+        ${linked ? button('check-note:'+i,tr('检查更新','Check for updates'),'compact')+
+          button('revoke-note:'+i,tr('撤销','Revoke'),'compact') : button('unpin:'+i,tr('移除引用','Unlink'),'compact')}</div>`;
     }).join('');
     return `<section class="brief-section"><div class="section-head"><h2 class="section-title">${tr('常用资料','Recurring materials')}</h2>
       <div class="header-actions">${button('library','＋ '+tr('引用资料库','Link from library'),'compact')}
+      ${button('new-note','＋ '+tr('添加来源','Add source'),'compact')}
       ${button('sources',tr('资料问答','Ask materials'),'btn-primary compact',!references.some(upToDate))}</div></div>
       <p class="quiet">${tr('下次开会默认勾选，可逐项取消。移除引用不会删除原文。','Preselected next time. Uncheck items for one meeting. Unlinking keeps the original.')}</p>
       ${pinned||`<p>${tr('暂未引用资料。','No linked materials yet.')}</p>`}</section>`;
   }
+  const version=(p:ContextPack,label:string)=>`<section><strong>${label} · ${esc(p.title)}</strong>
+    <p class="quiet">${date(p.updatedAt)}<br>${p.estimatedTokens} tokens · ${tr('已脱敏','Redactions')} ${p.redactedCount}</p><div class="note">${esc(p.content)}</div></section>`;
+  async function previewNote(previous?: ContextPack) {
+    const result=await seriesApi.previewNote(id,previous?.id);
+    if(!result || !dialog.open)return;
+    const {note,token}=result;
+    const same=previous?.content===note.content;
+    const description = same ? tr('已确认的内容没有变化。','The approved text is unchanged.') :
+      previous ? tr('只在确认后替换本项目的快照。取消会保留已确认版本。','Replace this project’s snapshot only after approval. Cancel to keep the approved revision.') :
+      tr('仅在本机保存所选文件路径和下方脱敏快照。只在本项目使用，下次开会可取消勾选。','Save the file path and this redacted snapshot locally for this project only. You can uncheck it before a meeting.');
+    sheet(previous ? tr('核对更新','Review changes') : tr('预览资料','Preview source'),
+      `<p>${esc(note.sourceLabel)} · ${tr('只读','Read only')} · ${esc(book.series[id])}</p>
+      <p class="quiet">${description}</p>
+      <div class="reference-diff">${previous && !same ? version(previous,tr('已确认','Approved')) : ''}
+        ${version(note,same ? tr('已核对','Checked') : tr('待确认','Proposed'))}</div>
+      ${note.overBudget ? tr('超出 4,000 token，请精简原文。','Over 4,000 tokens. Shorten the original first.') : ''}`,
+      same || note.overBudget ? '' : 'approve-note:'+token,previous ? tr('确认使用新版','Approve revision') : tr('确认添加','Approve and add'));
+  }
   function inspect(i:number) {
     const ref=references[i];
     const revised=ref.approved&&!upToDate(ref);
-    const version=(p:ContextPack,label:string)=>`<section><strong>${label} · ${esc(p.title)}</strong>
-      <p class="quiet">${date(p.updatedAt)} · ${p.estimatedTokens} tokens</p><div class="note">${esc(p.content)}</div></section>`;
+    if(ref.current.sourceKind==='obsidian'){
+      sheet(tr('已确认快照','Approved snapshot'),`<div class="reference-diff">${version(ref.current,esc(ref.current.sourceLabel))}</div>`);
+      return;
+    }
     const save=!upToDate(ref)&&!ref.current.overBudget;
     sheet(revised?tr('核对版本差异','Compare revisions'):tr('查看资料','Review material'),
       `<p class="quiet">${tr('仅为当前系列保存引用。资料库保留被引用的已脱敏版本，供下次核对。','Only this series changes. The library retains linked redacted versions for comparison.')}</p>
@@ -383,6 +406,27 @@ export async function openSeries(options: Options) {
           tr('没有其他资料可引用，请先在「上下文包」中添加。','No other materials available. Add a context pack first.'));
         return;
       case 'inspect':inspect(Number(key));return;
+      case 'new-note':
+        sheet(tr('添加只读来源','Add a read-only source'),
+          `<div class="entry"><div><strong>Obsidian / Markdown</strong>
+            <p class="quiet">${tr('一次选一篇笔记，不扫描文件夹，不跟随文内链接，不回写原文。','Choose one note at a time. No folder scan, link traversal or writes to your notes.')}</p></div>
+            ${button('pick-note',tr('选择笔记','Choose note'),'btn-primary compact')}</div>`);
+        return;
+      case 'pick-note':return previewNote();
+      case 'check-note':return previewNote(references[Number(key)].current);
+      case 'revoke-note':
+        sheet(tr('撤销来源？','Revoke source?'),
+          `<strong>${esc(references[Number(key)].current.title)}</strong>
+          <p>${tr('移除本项目的本地快照和读取权限，并从当前会议卸载。原文件和已有会议记录不变。','Remove the local snapshot and access for this project, including from the current meeting. Keep the original and existing meeting records.')}</p>`,
+          'remove-note:'+key,tr('确认撤销','Revoke source'));
+        return;
+      case 'approve-note':case 'remove-note': {
+        const remove=action==='remove-note';
+        references=await seriesApi.updateNote(id,remove ? null : key,remove ? references[Number(key)].current.id : null);
+        message=remove ? tr('已撤销，原文件保留。','Revoked. The original file is unchanged.') :
+          tr('已保存本项目的快照，后续变更需重新核对。','Snapshot saved for this project. Later changes require review.');
+        pop.close();break;
+      }
       case 'pin':case 'unpin':
         references=await seriesApi.materials(id,references[Number(key)],action==='unpin');
         message=action==='unpin'?tr('已移除引用，原文保留。','Unlinked. The original remains in your library.'):
@@ -540,6 +584,8 @@ export async function openSeries(options: Options) {
     try{ await run(action,key,control); }
     catch(e) {
       const errors:Record<string,string>={
+        note:tr('无法读取。请检查文件权限，并选择非空的 UTF-8 Markdown 文件（最多 200 KB）。','Check access and select a nonempty UTF-8 Markdown file up to 200 KB.'),
+        linked:tr('此来源已添加。请用“检查更新”。','Already linked. Use Check for updates.'),
         stale:tr('资料已变化，请重新打开系列再试。','Records changed. Reopen this series.'),
         duplicate:tr('系列名称已存在。','Series name already exists.'),
         name:tr('请输入系列名称。','Enter a series name.'),
