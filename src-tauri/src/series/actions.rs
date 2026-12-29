@@ -41,6 +41,8 @@ enum Change {
         id: Option<Uuid>,
         fields: Fields,
         keys: BTreeSet<String>,
+        #[serde(default, rename = "refreshSources")]
+        refresh_sources: bool,
     },
     Remove {
         id: Uuid,
@@ -61,6 +63,7 @@ struct Row {
     #[serde(flatten)]
     fields: Fields,
     keys: Vec<String>,
+    sessions: BTreeSet<Uuid>,
 }
 
 #[derive(Serialize)]
@@ -119,19 +122,29 @@ fn board(dir: &Path, req: Request) -> Result<Board, String> {
             id,
             mut fields,
             keys,
+            refresh_sources,
         }) => {
-            if keys.is_empty() || id.is_some_and(|id| !tasks.get(&id).is_some_and(visible)) {
+            let original = id.and_then(|id| tasks.get(&id));
+            if keys.is_empty() || id.is_some() && !original.is_some_and(visible) {
                 return Err("invalid".into());
-            }
-            if tasks.iter().any(|(other, t)| {
-                Some(*other) != id && keys.iter().any(|key| t.sources.contains_key(key))
-            }) {
-                return Err("duplicate".into());
             }
             let mut sources = BTreeMap::new();
             for key in keys {
                 let ids = current.get(&key).ok_or("stale")?;
-                sources.insert(key, ids.clone());
+                // Changing a status must never bind a later meeting by accident.
+                let bound = original
+                    .filter(|_| !refresh_sources)
+                    .and_then(|t| t.sources.get(&key))
+                    .unwrap_or(ids);
+                if tasks.iter().any(|(other, t)| {
+                    Some(*other) != id
+                        && t.sources.get(&key).is_some_and(|prior| {
+                            prior.intersection(bound).any(|source| ids.contains(source))
+                        })
+                }) {
+                    return Err("duplicate".into());
+                }
+                sources.insert(key, bound.clone());
             }
             fields.title = checked(Some(fields.title), 240)?.ok_or("invalid")?;
             fields.owner = checked(fields.owner, 100)?;
@@ -155,6 +168,11 @@ fn board(dir: &Path, req: Request) -> Result<Board, String> {
                 *id,
                 Row {
                     keys: task.sources.keys().cloned().collect(),
+                    sessions: task
+                        .sources
+                        .iter()
+                        .flat_map(|(key, ids)| ids.intersection(&current[key]).copied())
+                        .collect(),
                     fields: task.fields.clone(),
                 },
             )
@@ -247,6 +265,7 @@ mod tests {
                 due: None,
             },
             keys: BTreeSet::from([key.clone()]),
+            refresh_sources: false,
         };
         let result = query(first, Some(put(None, Status::Blocked))).unwrap();
         let id = *result.actions.keys().next().unwrap();
@@ -259,7 +278,32 @@ mod tests {
         let list = query(first, None).unwrap();
         assert!(list.actions[&id].fields.status == Status::Open);
         assert!(list.actions[&id].fields.owner.is_none());
+        let later = add(&dir, 1, "- Prepare demo");
+        update(
+            &dir,
+            list.revision,
+            Some(Membership::Assign {
+                from: None,
+                to: Some(first),
+                sessions: BTreeSet::from([later]),
+            }),
+        )
+        .unwrap();
+        let edited = query(first, Some(put(Some(id), Status::Closed))).unwrap();
+        assert_eq!(edited.actions[&id].sessions, BTreeSet::from([b]));
+        fs::rename(dir.join(format!("{b}.review")), dir.join("away")).unwrap();
+        assert!(query(first, None).unwrap().actions.is_empty());
+        let new = query(first, Some(put(None, Status::Open))).unwrap();
+        assert_eq!(new.actions.len(), 1);
+        assert_eq!(
+            new.actions.values().next().unwrap().sessions,
+            BTreeSet::from([later])
+        );
+        fs::rename(dir.join("away"), dir.join(format!("{b}.review"))).unwrap();
+        assert_eq!(query(first, None).unwrap().actions.len(), 2);
         forget(&dir, &b.to_string()).unwrap();
+        assert_eq!(query(first, None).unwrap().actions.len(), 1);
+        forget(&dir, &later.to_string()).unwrap();
         assert!(load(&dir).unwrap().actions[&first].is_empty());
         fs::remove_dir_all(dir).unwrap();
     }

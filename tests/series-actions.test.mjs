@@ -4,12 +4,12 @@ import { actionDraft, actionRows } from '../src/lib/series-actions.ts';
 
 test('a local follow-up groups repeated mentions, excludes closed actions and preserves unknown owners', () => {
   const data = {
-    sources: ['a','b','c'].map(sessionId => ({sessionId,status: 'ready'})),
-    items: [{key:'k',sources:['a','b']},{key:'l',sources:['b','c']},{key:'x',sources:['a']}],
+    sources: ['a','b','c','later'].map(sessionId => ({sessionId,status: 'ready'})),
+    items: [{key:'k',sources:['a','b','later']},{key:'l',sources:['b','c']},{key:'x',sources:['a']}],
   };
   const board = { actions: {
-    first: {keys:['k','l'],title:'Demo',owner:null,due:'2026-11-07',status:'blocked',reason:'Need access'},
-    second: {keys:['x'],title:'Closed entry',owner:'Morgan',due:null,status:'closed'},
+    first: {keys:['k','l'],sessions:['a','b','c'],title:'Demo',owner:null,due:'2026-11-07',status:'blocked',reason:'Need access'},
+    second: {keys:['x'],sessions:['a'],title:'Closed entry',owner:'Morgan',due:null,status:'closed'},
   }};
   const rows = actionRows(data, board, '2026-12-01');
   const draft = actionDraft('Pilot', rows, {open:true,blocked:true,flagMissingOwners:true,overdueOnly:false}, false);

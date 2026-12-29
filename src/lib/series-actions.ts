@@ -12,6 +12,7 @@ export interface ActionFields {
 
 export interface TrackedAction extends ActionFields {
   keys: string[];
+  sessions: string[];
 }
 
 export interface ActionBoard {
@@ -19,7 +20,7 @@ export interface ActionBoard {
   actions: Record<string, TrackedAction>;
 }
 
-type Edit = {kind: 'put'; id: string | null; fields: ActionFields; keys: string[]}
+type Edit = {kind: 'put'; id: string | null; fields: ActionFields; keys: string[]; refreshSources?: boolean}
   | {kind: 'remove'; id: string};
 
 export function seriesActions(seriesId: string, evidenceRevision: string,
@@ -36,10 +37,9 @@ export interface SeriesAction extends TrackedAction {
 // One action may cite differently worded notes as well as exact repetitions.
 // Rebuild citations from the current series, not from old meeting numbers.
 export function actionRows(data: Evidence, board: ActionBoard, today: string): SeriesAction[] {
-  const items = new Map(data.items.map(item => [item.key, item]));
   const result: SeriesAction[] = [];
   for (const [id, action] of Object.entries(board.actions)) {
-    const mentions = new Set(action.keys.flatMap(key => items.get(key)?.sources ?? []));
+    const mentions = new Set(action.sessions);
     const refs = data.sources.flatMap((s, i) =>
       s.status === 'ready' && mentions.has(s.sessionId)
         ? [{sessionId: s.sessionId, number: i + 1, startedAt: s.startedAt}] : []);
