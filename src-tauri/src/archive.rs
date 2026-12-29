@@ -280,6 +280,12 @@ pub fn persist_session_in_dir(
         filtered.segments.clear();
         filtered.speaker_names.clear();
         filtered.transcription_issue = None;
+    } else {
+        for segment in &mut filtered.segments {
+            if let Some(raw) = filtered.original_speech.remove(&segment.segment_id) {
+                segment.text = raw;
+            }
+        }
     }
     if !settings.save_answers {
         filtered.answers.clear();
@@ -806,6 +812,30 @@ pub(crate) fn delete_session_in_dir(dir: &Path, session_id: &str) -> Result<bool
 mod tests {
     use super::*;
     use crate::state::{AiRequestStatus, AnswerRecord, SnapshotRecord, TranscriptSegment};
+
+    #[test]
+    fn archive_preserves_original_speech_without_modifying_glossary_display() {
+        let dir = std::env::temp_dir().join(format!("og-speech-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let mut rec = SessionRecord::new(ModelMode::Local);
+        rec.segments.push(TranscriptSegment {
+            segment_id: "one".into(), channel: "microphone".into(),
+            text: "OpenGlance".into(), timestamp: rec.started_at,
+        });
+        rec.original_speech.insert("one".into(), "Open Glans".into());
+        let settings = Settings { export_json:true, export_markdown:true, save_transcripts:true, ..Default::default() };
+        let (out, _) = persist_session_in_dir(&dir, &rec, &settings, &HashMap::new());
+        assert_eq!(out.status, ArchiveStatus::Saved);
+        assert_eq!(rec.segments[0].text, "OpenGlance");
+        for file in fs::read_dir(&dir).unwrap().flatten() {
+            let path=file.path();
+            if matches!(path.extension().and_then(|s| s.to_str()),Some("json"|"md")) {
+                let text=fs::read_to_string(path).unwrap();
+                assert!(text.contains("Open Glans") && !text.contains("originalSpeech"));
+            }
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn same_second_same_prefix_sessions_remain_independent() {

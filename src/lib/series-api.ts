@@ -85,8 +85,8 @@ export const seriesApi = {
     invoke<Reference[]>('series_materials', {seriesId, edit:ref ? {
       id:ref.current.id, updatedAt:ref.current.updatedAt, expected:ref.approved?.updatedAt ?? null, remove,
     } : null}),
-  vocabulary: (seriesId: string, expected: string | null = null, terms: SeriesTerm[] | null = null) =>
-    invoke<{revision: string; version: string; terms: SeriesTerm[]}>('series_vocabulary', {seriesId, expected, terms}),
+  vocabulary: (seriesId: string, expected: string | null = null, terms: SeriesTerm[] | null = null, headings: string[] | null = null) =>
+    invoke<{revision: string; version: string; terms: SeriesTerm[]; headings: string[]}>('series_vocabulary', {seriesId, expected, terms, headings}),
   book: (revision: string | null = null, change: Change | null = null) =>
     invoke<Book>('meeting_series', {revision, change}),
   evidence: (seriesId: string, focusId?: string, agendaKeys?: string[]) =>

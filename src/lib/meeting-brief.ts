@@ -15,6 +15,7 @@ export interface SeriesChoice {
   focusId?: string;
   agenda?: Agenda;
   vocabularyVersion?: string;
+  format?: {version: string; headings: string[]};
 }
 
 type Translate = (zh: string, en: string) => string;
@@ -34,7 +35,7 @@ export async function prepareBrief(
   if (agenda && agenda.version !== full?.version) throw new Error('stale');
   const [glossary, library] = await Promise.all([seriesApi.vocabulary(id), seriesApi.materials(id)]);
   const pins = library.filter(ref => ref.approved);
-  const canInclude = !!full || pins.some(upToDate) || glossary.terms.length > 0;
+  const canInclude = !!full || pins.some(upToDate) || glossary.terms.length > 0 || glossary.headings.length > 0;
   const saved = same && !current.linkOnly ? current.materials : undefined;
   const temporary = saved?.filter(p=>!current?.recurringIds.includes(p.id) && !pins.some(r=>r.current.id===p.id)) ?? [];
   const chosenIds = new Set(pins.filter(r=>upToDate(r) && (!saved || saved.some(p=>
@@ -61,6 +62,10 @@ export async function prepareBrief(
     <select id="follow-meeting" aria-label="${tr('选择要跟进的会议','Meeting to follow up')}" hidden>
       ${eligible.map(key=>`<option value="${esc(key)}" ${key===focus?'selected':''}>${source(key)}</option>`).join('')}
     </select>
+    ${glossary.headings.length?`<div class="glossary">
+      <label><input type="checkbox" id="use-format" ${!same || current.linkOnly || !!current.format ? 'checked' : ''}>
+        ${tr('本场使用项目纪要格式','Use project recap headings')}</label>
+      <p>${esc(glossary.headings.join(' · '))}</p></div>`:''}
     ${glossary.terms.length?`<div class="glossary">
       <label><input type="checkbox" id="correct-terms" ${same && current.vocabularyVersion===glossary.version?'checked':''}>
         ${tr('本场转写使用系列术语纠错','Correct this meeting’s transcripts')} · ${glossary.terms.length}</label>
@@ -72,6 +77,7 @@ export async function prepareBrief(
   const whole = root.querySelector<HTMLButtonElement>('#whole')!;
   const follow = root.querySelector<HTMLButtonElement>('#follow')!;
   const chosen = root.querySelector<HTMLButtonElement>('#agenda');
+  const format = root.querySelector<HTMLInputElement>('#use-format');
   const correct = root.querySelector<HTMLInputElement>('#correct-terms');
   const only = root.querySelector<HTMLInputElement>('#link-only')!;
   const meeting = root.querySelector<HTMLSelectElement>('#follow-meeting')!;
@@ -182,6 +188,10 @@ export async function prepareBrief(
     const step=++generation;
     const linked=only.checked;
     if (linked) subset=undefined;
+    if (format) {
+      format.disabled=linked;
+      if (linked) format.checked=false;
+    }
     if (correct) {
       correct.disabled=linked;
       if (linked) correct.checked=false;
@@ -232,5 +242,7 @@ export async function prepareBrief(
   only.onchange=()=>void update(false,only.checked?undefined:agenda);
   if(focus&&!eligible.includes(focus))throw new Error('stale');
   await update(!!focus,agenda);
-  return () => selected ? {...selected,title:title.value.trim(),vocabularyVersion:correct?.checked?glossary.version:undefined} : undefined;
+  return () => selected ? {...selected, title:title.value.trim(),
+    format:format?.checked && !only.checked ? {version:glossary.version, headings:glossary.headings} : undefined,
+    vocabularyVersion:correct?.checked?glossary.version:undefined} : undefined;
 }
