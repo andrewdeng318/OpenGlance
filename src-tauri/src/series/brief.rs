@@ -278,13 +278,19 @@ async fn run_job<T>(
     let job = Arc::new(CancelHandle::new());
     {
         let mut jobs = state.review_jobs.lock().await;
-        if jobs.contains_key(&key) {
+        if let Ok(id) = Uuid::parse_str(&request.request_id)
+            && let Some(index) = jobs.early_stops.iter().position(|pair| *pair == (request.series_id, id))
+        {
+            jobs.early_stops.remove(index);
+            return Err("cancelled".into());
+        }
+        if jobs.active.contains_key(&key) {
             return Err("busy".into());
         }
-        jobs.insert(key.clone(), (request.request_id.clone(), job.clone()));
+        jobs.active.insert(key.clone(), (request.request_id.clone(), job.clone()));
     }
     let result = run(&job).await;
-    state.review_jobs.lock().await.remove(&key);
+    state.review_jobs.lock().await.active.remove(&key);
     result
 }
 
@@ -293,6 +299,23 @@ mod tests {
     use super::*;
     use crate::series::{Change, Item, tests::add, update};
     use std::{collections::BTreeSet, fs};
+
+    #[tokio::test]
+    async fn stop_before_registration_skips_only_the_matching_request() {
+        let state = AppState::new(Settings::default());
+        let mut request = DraftRequest {
+            series_id: Uuid::new_v4(),
+            revision: String::new(),
+            destination_key: String::new(),
+            request_id: Uuid::new_v4().to_string(),
+        };
+        let key = format!("series:{}", request.series_id);
+        review::cancel_job(&state, &key, &request.request_id).await;
+        let result = run_job::<()>(&state, &request, async |_| panic!("sent after stop")).await;
+        assert_eq!(result, Err("cancelled".to_owned()));
+        request.request_id = Uuid::new_v4().to_string();
+        run_job(&state, &request, async |_| Ok(())).await.unwrap();
+    }
 
     #[test]
     fn bounded_parts_cover_every_meeting_without_identifiers_or_cloud_fallback() {

@@ -651,10 +651,10 @@ pub async fn update_review(
     let job = Arc::new(CancelHandle::new());
     {
         let mut jobs = state.review_jobs.lock().await;
-        if jobs.contains_key(&request.session_id) {
+        if jobs.active.contains_key(&request.session_id) {
             return Err("busy".into());
         }
-        jobs.insert(
+        jobs.active.insert(
             request.session_id.clone(),
             (request.request_id.clone(), job.clone()),
         );
@@ -663,7 +663,7 @@ pub async fn update_review(
     if result.is_ok() && !matches!(request.action, Action::Ask { .. }) {
         crate::series::edition::invalidate(&app,&state,&format!("review:{}",request.session_id)).await;
     }
-    state.review_jobs.lock().await.remove(&request.session_id);
+    state.review_jobs.lock().await.active.remove(&request.session_id);
     result
 }
 
@@ -675,12 +675,24 @@ pub async fn cancel_review(
     request_id: String,
 ) -> Result<(), String> {
     crate::require_main_window(&window)?;
-    if let Some((id, job)) = state.review_jobs.lock().await.get(&session_id)
-        && id == &request_id
+    cancel_job(&state, &session_id, &request_id).await;
+    Ok(())
+}
+
+pub(crate) async fn cancel_job(state: &AppState, session_id: &str, request_id: &str) {
+    let mut jobs = state.review_jobs.lock().await;
+    if let Some((id, job)) = jobs.active.get(session_id)
+        && id == request_id
     {
         job.cancel();
+    } else if let Some(series) = session_id.strip_prefix("series:")
+        && let (Ok(series), Ok(request)) = (Uuid::parse_str(series), Uuid::parse_str(request_id))
+    {
+        if jobs.early_stops.len() == 64 {
+            jobs.early_stops.pop_front();
+        }
+        jobs.early_stops.push_back((series, request));
     }
-    Ok(())
 }
 
 #[cfg(test)]

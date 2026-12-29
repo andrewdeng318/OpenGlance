@@ -17,6 +17,7 @@ export function mountSearch(root: HTMLElement, { id, data, local, tr, names, hea
   const ready = data.sources.filter(s => s.status === 'ready').length;
   const available = local.configured && !local.isCloud;
   let pending = '';
+  let stopping = false;
   let answer: SeriesAnswer | undefined;
   const tags = [...new Set(data.items.map(i => i.heading).filter(Boolean))].slice(0, 4);
   root.classList.add('evidence-search');
@@ -50,8 +51,8 @@ export function mountSearch(root: HTMLElement, { id, data, local, tr, names, hea
   function controls() {
     root.querySelector('.es-count')!.textContent = `${chosen.size} / 8`;
     selection.innerHTML = [...chosen].map(chip).join('');
-    submit.textContent = pending ? tr('停止','Stop') : tr('询问本地模型','Ask locally');
-    submit.disabled = !pending && (!available || !chosen.size || !question.value.trim());
+    submit.textContent = stopping ? tr('正在停止…','Stopping…') : pending ? tr('停止','Stop') : tr('询问本地模型','Ask locally');
+    submit.disabled = stopping || (!pending && (!available || !chosen.size || !question.value.trim()));
     query.disabled = question.disabled = !!pending;
     tools.inert = selection.inert = results.inert = !!pending;
     root.querySelector<HTMLElement>('.es-tags')!.inert = !!pending;
@@ -60,6 +61,8 @@ export function mountSearch(root: HTMLElement, { id, data, local, tr, names, hea
   function list() {
     answer = undefined;
     const matches = searchNotes(data, query.value);
+    const visible = new Set(matches.map(m => m.number));
+    for (const n of chosen) if (!visible.has(n)) chosen.delete(n);
     const terms = query.value.trim().split(/\s+/).filter(Boolean).map(s => s.replace(/[.*+?^\x24{}()|[\]\\]/g, '\\$&'));
     const mark = (text: string) => terms.length
       ? text.split(new RegExp('('+terms.join('|')+')','ig')).map((s,i) => i%2 ? `<mark>${esc(s)}</mark>` : esc(s)).join('') : esc(text);
@@ -72,6 +75,7 @@ export function mountSearch(root: HTMLElement, { id, data, local, tr, names, hea
       </article>`).join('') || `<p class="quiet">${tr('没有匹配的纪要，请换个关键词。','No matching notes. Try different words.')}</p>`;
     tools.querySelector('[data-clear]')!.addEventListener('click', () => { chosen.clear(); update(); });
     tools.querySelector('[data-all]')!.addEventListener('click', () => {
+      chosen.clear();
       for (const m of matches) { if (chosen.size === 8) break; chosen.add(m.number); }
       update();
     });
@@ -118,25 +122,37 @@ export function mountSearch(root: HTMLElement, { id, data, local, tr, names, hea
     else chosen.delete(Number(box.value));
     update();
   };
-  function cancel() {
-    if (pending) void api.cancelReview('series:'+id,pending).catch(() => {});
-    pending = '';
+  async function cancel() {
+    if (!pending || stopping) return;
+    stopping = true;
+    controls();
+    status.textContent = tr('正在停止…','Stopping…');
+    try {
+      await api.cancelReview('series:'+id,pending);
+      status.textContent = tr('已请求停止。已发出的摘录无法撤回。','Stop requested. Excerpts already sent cannot be recalled.');
+    } catch {
+      status.textContent = tr('无法确认停止。本地模型可能仍在处理。','Stop unconfirmed. The local model may still be running.');
+    } finally {
+      pending = '';
+      stopping = false;
+      controls();
+    }
   }
   root.querySelector('form')!.onsubmit = async e => {
     e.preventDefault();
-    if (pending) { cancel(); controls(); status.textContent = tr('已停止','Stopped'); return; }
     if (submit.disabled) return;
+    if (pending) return cancel();
     const prompt = question.value.trim();
     const request = pending = crypto.randomUUID();
     controls();
     status.textContent = tr('正在核对已选摘录…','Checking the selected excerpts…');
     try {
       const result = await seriesApi.ask(id, data, request, local.key, [...chosen].map(n => data.items[n-1].key), prompt);
-      if (pending !== request) return;
+      if (pending !== request || stopping) return;
       showAnswer(result, prompt);
       status.textContent = tr('回答已生成，点击编号核对原文。','Answer ready. Select a citation to check its source.');
     } catch (err) {
-      if (pending !== request) return;
+      if (pending !== request || stopping) return;
       const errors: Record<string,string> = {
         citation:tr('回答缺少有效引用，请重试。','No valid citations. Try again.'),
         large:tr('所选内容过长，请减少摘录。','Choose fewer excerpts.'),
@@ -145,9 +161,9 @@ export function mountSearch(root: HTMLElement, { id, data, local, tr, names, hea
       };
       status.textContent = errors[String(err)] ?? tr('未能回答，请检查本地模型。','Check your local model and try again.');
     } finally {
-      if (pending === request) { pending = ''; controls(); }
+      if (pending === request && !stopping) { pending = ''; controls(); }
     }
   };
   list();
-  return cancel;
+  return () => { void cancel(); };
 }
