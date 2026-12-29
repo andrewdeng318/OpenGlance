@@ -45,6 +45,7 @@ fn main() {
         println!("cargo:rustc-link-lib=static=og_capture");
         for fw in [
             "AudioToolbox",
+            "CoreAudio",
             "ScreenCaptureKit",
             "CoreMedia",
             "CoreVideo",

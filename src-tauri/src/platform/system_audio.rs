@@ -1,4 +1,4 @@
-//! Worker-owned ScreenCaptureKit audio stream. Never exposes a display image.
+//! Worker-owned Core Audio tap or legacy audio stream. No display images.
 use std::ffi::c_void;
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 unsafe extern "C" {
     fn og_audio_open(exclude: bool) -> *mut c_void;
+    fn og_audio_rate(handle: *mut c_void) -> u32;
     fn og_audio_poll(
         handle: *mut c_void,
         out: *mut f32,
@@ -16,11 +17,10 @@ unsafe extern "C" {
     fn og_audio_close(handle: *mut c_void);
 }
 
-pub(crate) const RATE: u32 = 48_000;
-
 pub(crate) struct Stream {
     handle: NonNull<c_void>,
     buffer: Vec<f32>,
+    pub(crate) rate: u32,
 }
 
 impl Stream {
@@ -32,11 +32,17 @@ impl Stream {
         let handle = NonNull::new(unsafe { og_audio_open(exclude) }).ok_or("sck_failed")?;
         let mut stream = Self {
             handle,
-            buffer: vec![0.0; RATE as usize],
+            buffer: vec![0.0; 48_000],
+            rate: 0,
         };
         let start = Instant::now();
         while !stop.load(Ordering::Acquire) && start.elapsed() < Duration::from_secs(12) {
             if stream.poll(false)?.0 != 0 {
+                // SAFETY: The worker owns the open stream. Its input rate is fixed at startup.
+                stream.rate = unsafe { og_audio_rate(handle.as_ptr()) };
+                if !(8_000..=192_000).contains(&stream.rate) {
+                    return Err("sck_format");
+                }
                 return Ok(stream);
             }
             std::thread::sleep(Duration::from_millis(20));
@@ -65,6 +71,7 @@ impl Stream {
         match result {
             -1 => Err("sck_permission"),
             -3 => Err("sck_format"),
+            -4 => Err("tap_unavailable"),
             0 | 1 if count <= self.buffer.len() => Ok((result, count, drops)),
             _ => Err("sck_failed"),
         }

@@ -50,7 +50,7 @@ jobs:
         run: |
           set -eu
           out=$(mktemp -d)
-          clang -fobjc-arc -fmodules tests/system-audio.m -framework AppKit -framework CoreMedia -framework ScreenCaptureKit -o "$out/audio"
+          clang -fobjc-arc -fmodules tests/system-audio.m -framework AppKit -framework CoreAudio -framework CoreMedia -framework ScreenCaptureKit -o "$out/audio"
           "$out/audio"
           clang -fobjc-arc -fmodules tests/quit-guard.m src-tauri/src/platform/quit.m -framework AppKit -o "$out/quit"
           "$out/quit"

@@ -1,8 +1,60 @@
 #import <CoreGraphics/CoreGraphics.h>
+#import <CoreAudio/CoreAudio.h>
+#import <CoreAudio/AudioHardwareTapping.h>
+#import <CoreAudio/CATapDescription.h>
 #import <CoreMedia/CoreMedia.h>
 #import <Foundation/Foundation.h>
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 #include <math.h>
+#include <stdatomic.h>
+#include <unistd.h>
+
+// The HAL writes mono samples on its real-time thread. Only the worker reads.
+// Keep the storage alive with the IO block, independently of stream teardown.
+enum { OGTapCapacity = 1 << 17 };
+@interface OGTapBuffer : NSObject {
+@public
+    _Atomic uint64_t written, consumed, lost;
+    _Atomic bool invalid;
+    float samples[OGTapCapacity];
+}
+@end
+@implementation OGTapBuffer
+@end
+
+static void OGWriteTap(OGTapBuffer *ring, const AudioBufferList *input) {
+    if (!input || !input->mNumberBuffers) return;
+    const AudioBuffer *buf = &input->mBuffers[0];
+    if (input->mNumberBuffers != 1 || buf->mNumberChannels != 1 ||
+        buf->mDataByteSize % sizeof(float) != 0) {
+        atomic_store(&ring->invalid, true);
+        return;
+    }
+    if (!buf->mData || !buf->mDataByteSize) return;
+    size_t n = buf->mDataByteSize / sizeof(float);
+    uint64_t write = atomic_load(&ring->written);
+    if (write - atomic_load(&ring->consumed) + n > OGTapCapacity) {
+        atomic_fetch_add(&ring->lost, 1);
+        return;
+    }
+    const float *pcm = buf->mData;
+    for (size_t i = 0; i < n; i++) {
+        float v = pcm[i];
+        ring->samples[(write + i) % OGTapCapacity] = isfinite(v) ? fminf(1, fmaxf(-1, v)) : 0;
+    }
+    atomic_store(&ring->written, write + n);
+}
+
+static UInt32 OGInputRate(AudioStreamBasicDescription format) {
+    if (format.mFormatID != kAudioFormatLinearPCM ||
+        !(format.mFormatFlags & kAudioFormatFlagIsFloat) ||
+        (format.mFormatFlags & kAudioFormatFlagIsBigEndian) ||
+        format.mBitsPerChannel != 32 || format.mBytesPerFrame != sizeof(float) ||
+        format.mChannelsPerFrame != 1 || !isfinite(format.mSampleRate) ||
+        format.mSampleRate < 8000 || format.mSampleRate > 192000 ||
+        trunc(format.mSampleRate) != format.mSampleRate) return 0;
+    return (UInt32)format.mSampleRate;
+}
 
 // ScreenCaptureKit is configured for 48 kHz float PCM. Accept mono, stereo
 // interleaved and stereo planar layouts. Do not read a mismatched buffer.
@@ -36,6 +88,11 @@ static NSData *OGMonoPCM(const AudioStreamBasicDescription *format,
 }
 
 @interface OGSystemAudio : NSObject <SCStreamOutput, SCStreamDelegate>
+@property(nonatomic, strong) OGTapBuffer *ring;
+@property(nonatomic) AudioObjectID tap;
+@property(nonatomic) AudioObjectID device;
+@property(nonatomic) AudioDeviceIOProcID io;
+@property(nonatomic) UInt32 rate;
 @property(nonatomic, strong) SCStream *stream;
 @property(nonatomic, strong) NSMutableArray<NSData *> *queue;
 @property(nonatomic) BOOL stopped;
@@ -84,8 +141,9 @@ static NSData *OGMonoPCM(const AudioStreamBasicDescription *format,
     }
 }
 
-- (void)startExcludingSelf:(BOOL)exclude {
+- (void)startLegacyStream:(BOOL)exclude {
     if (!CGPreflightScreenCaptureAccess()) { self.status = -1; return; }
+    self.rate = 48000;
     [SCShareableContent getShareableContentExcludingDesktopWindows:YES onScreenWindowsOnly:YES
         completionHandler:^(SCShareableContent *content, NSError *error) {
         @synchronized(self) {
@@ -122,6 +180,64 @@ static NSData *OGMonoPCM(const AudioStreamBasicDescription *format,
         }
     }];
 }
+
+- (void)startTap:(CATapDescription *)description API_AVAILABLE(macos(14.2)) {
+    self.status = -4;
+    description.name = @"OpenGlance System Audio";
+    description.privateTap = YES;
+    description.muteBehavior = CATapUnmuted;
+    OSStatus rc = AudioHardwareCreateProcessTap(description, &_tap);
+    if (rc != noErr || !_tap) return;
+
+    // Only the tap is an input. Never attach a microphone or a display.
+    NSDictionary *composition = @{
+        @kAudioAggregateDeviceNameKey: description.name,
+        @kAudioAggregateDeviceUIDKey: NSUUID.UUID.UUIDString,
+        @kAudioAggregateDeviceIsPrivateKey: @YES,
+        @kAudioAggregateDeviceTapAutoStartKey: @NO,
+        @kAudioAggregateDeviceTapListKey: @[@{ @kAudioSubTapUIDKey: description.UUID.UUIDString }]
+    };
+    rc = AudioHardwareCreateAggregateDevice((__bridge CFDictionaryRef)composition, &_device);
+    if (rc != noErr || !_device) return;
+    AudioObjectPropertyAddress address = { kAudioDevicePropertyStreamFormat,
+        kAudioObjectPropertyScopeInput, kAudioObjectPropertyElementMain };
+    AudioStreamBasicDescription format = {0};
+    UInt32 size = sizeof(format);
+    if (AudioObjectGetPropertyData(_device, &address, 0, NULL, &size, &format) != noErr) return;
+    self.rate = OGInputRate(format);
+    if (!self.rate) { self.status = -3; return; }
+    OGTapBuffer *ring = [OGTapBuffer new];
+    self.ring = ring;
+    rc = AudioDeviceCreateIOProcIDWithBlock(&_io, _device, NULL,
+        ^(const AudioTimeStamp *now, const AudioBufferList *input, const AudioTimeStamp *inputTime,
+          AudioBufferList *output, const AudioTimeStamp *outputTime) {
+            OGWriteTap(ring, input);
+        });
+    if (rc != noErr || !_io) return;
+    if (AudioDeviceStart(_device, _io) == noErr) self.status = 1;
+}
+
+- (void)startExcludingSelf:(BOOL)exclude {
+    if (@available(macOS 14.2, *)) {
+        NSArray<NSNumber *> *excluded = @[];
+        if (exclude) {
+            pid_t pid = getpid();
+            AudioObjectID process = kAudioObjectUnknown;
+            UInt32 size = sizeof(process);
+            AudioObjectPropertyAddress address = { kAudioHardwarePropertyTranslatePIDToProcessObject,
+                kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain };
+            if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &address, sizeof(pid), &pid,
+                                           &size, &process) != noErr || !process) {
+                self.status = -4;
+                return;
+            }
+            excluded = @[@(process)];
+        }
+        [self startTap:[[CATapDescription alloc] initMonoGlobalTapButExcludeProcesses:excluded]];
+    } else {
+        [self startLegacyStream:exclude];
+    }
+}
 @end
 
 void *og_audio_open(bool exclude) {
@@ -133,12 +249,29 @@ void *og_audio_open(bool exclude) {
     }
 }
 
+UInt32 og_audio_rate(void *handle) {
+    return ((__bridge OGSystemAudio *)handle).rate;
+}
+
 // Zero means starting, one means ready. Negative codes are terminal.
 int og_audio_poll(void *handle, float *out, size_t cap, size_t *count, uint64_t *drops) {
     @autoreleasepool {
         OGSystemAudio *audio = (__bridge OGSystemAudio *)handle;
         @synchronized(audio) {
             *count = 0;
+            OGTapBuffer *ring = audio.ring;
+            if (ring) {
+                *drops = atomic_load(&ring->lost);
+                if (atomic_load(&ring->invalid)) return -3;
+                if (!out || audio.status != 1) return audio.status;
+                uint64_t read = atomic_load(&ring->consumed);
+                size_t available = atomic_load(&ring->written) - read;
+                size_t n = MIN(cap, available);
+                for (size_t i = 0; i < n; i++) out[i] = ring->samples[(read + i) % OGTapCapacity];
+                *count = n;
+                atomic_store(&ring->consumed, read + n);
+                return 1;
+            }
             *drops = audio.drops;
             if (!out || audio.status != 1 || audio.queue.count == 0) return audio.status;
             NSData *chunk = audio.queue.firstObject;
@@ -160,6 +293,14 @@ void og_audio_close(void *handle) {
             stream = audio.stream;
             audio.stream = nil;
             [audio.queue removeAllObjects];
+        }
+        if (@available(macOS 14.2, *)) {
+            if (audio.io) {
+                AudioDeviceStop(audio.device, audio.io);
+                AudioDeviceDestroyIOProcID(audio.device, audio.io);
+            }
+            if (audio.device) AudioHardwareDestroyAggregateDevice(audio.device);
+            if (audio.tap) AudioHardwareDestroyProcessTap(audio.tap);
         }
         if (stream) {
             [stream removeStreamOutput:audio type:SCStreamOutputTypeAudio error:NULL];

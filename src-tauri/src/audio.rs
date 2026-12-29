@@ -190,13 +190,13 @@ pub fn start_session_capture(app: AppHandle, state: Arc<AppState>, expected_sess
                 let channel = "system_audio";
                 #[cfg(target_os = "macos")]
                 let error = {
-                    use crate::platform::system_audio::{Stream, RATE};
+                    use crate::platform::system_audio::Stream;
                     match Stream::open(exclude_process, &sys_stop) {
                         Ok(mut stream) => {
                             let drops = Arc::new(AtomicU64::new(0));
                             let count = drops.clone();
                             process_pcm(app, state_clone, rt, channel, expected_session_id,
-                                sys_stop, RATE, drops, move || stream.next(&count));
+                                sys_stop, stream.rate, drops, move || stream.next(&count));
                             return;
                         }
                         Err(code) => code,
@@ -432,6 +432,16 @@ fn should_flush_speech(chunk_ms: u64, silence_ms: u64, local_auto: bool) -> bool
     chunk_ms >= MAX_CHUNK_MS || (chunk_ms >= MIN_CHUNK_MS && silence_ms >= pause)
 }
 
+fn signal_status(elapsed: Duration, heard_audio: bool) -> ChannelStatus {
+    if elapsed > Duration::from_secs(6) {
+        ChannelStatus::NoSignal
+    } else if heard_audio {
+        ChannelStatus::Active
+    } else {
+        ChannelStatus::Starting
+    }
+}
+
 fn process_pcm(
     app: AppHandle, state: Arc<AppState>, rt: tokio::runtime::Handle, channel: &'static str,
     expected_session_id: String, stop_flag: Arc<AtomicBool>, input_rate: u32, drops: Arc<AtomicU64>,
@@ -468,7 +478,9 @@ fn process_pcm(
             }
         });
     };
-    let mut reported = ChannelStatus::Active;
+    // A successful device start alone does not mean the tap can hear playback.
+    let mut heard_audio = channel != "system_audio";
+    let mut reported = signal_status(Duration::ZERO, heard_audio);
     if !set_input_status(&mut state.inner.blocking_lock(), channel, &expected_session_id, &stop_flag, reported.clone()) {
         return;
     }
@@ -491,6 +503,7 @@ fn process_pcm(
                     peak_rms = rms;
                 }
                 if rms > 0.002 {
+                    heard_audio = true;
                     last_signal_at = Instant::now();
                 }
                 if rms >= VAD_RMS_THRESHOLD {
@@ -525,11 +538,7 @@ fn process_pcm(
         }
 
         if last_emit.elapsed() >= Duration::from_millis(120) && !stop_flag.load(Ordering::Relaxed) {
-            let status = if last_signal_at.elapsed() > Duration::from_secs(6) {
-                ChannelStatus::NoSignal
-            } else {
-                ChannelStatus::Active
-            };
+            let status = signal_status(last_signal_at.elapsed(), heard_audio);
             if status != reported {
                 if !set_input_status(&mut state.inner.blocking_lock(), channel, &expected_session_id, &stop_flag, status.clone()) {
                     break;
@@ -791,6 +800,18 @@ mod tests {
         for auto in [false, true] {
             assert!(should_flush_speech(1_000, 900, auto));
             assert!(should_flush_speech(MAX_CHUNK_MS, 0, auto));
+        }
+    }
+
+    #[test]
+    fn silent_start_never_claims_an_active_tap_and_playback_recovers() {
+        assert_eq!(signal_status(Duration::ZERO, false), ChannelStatus::Starting);
+        assert_eq!(signal_status(Duration::from_secs(7), false), ChannelStatus::NoSignal);
+        assert_eq!(signal_status(Duration::ZERO, true), ChannelStatus::Active);
+        assert_eq!(signal_status(Duration::from_secs(7), true), ChannelStatus::NoSignal);
+        for rate in [44_100, 48_000] {
+            let wav = encode_wav_16k_mono(&vec![0.25; rate as usize], rate);
+            assert_eq!(wav.len(), 44 + 2 * 16_000);
         }
     }
 

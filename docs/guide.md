@@ -4,9 +4,15 @@
 
 ## System audio on macOS
 
-In Models & Audio, select the native macOS system audio source and save the settings. Open Permissions to check Screen Recording access. Returning from System Settings refreshes the check. If macOS asks for a restart, finish or save any active meeting first.
+In **Models & Audio**, select native macOS system audio and save. Start or resume a meeting to capture playback. Other apps may be audible. Get consent before recording and check the configured speech service.
 
-Native capture starts only when you start or resume a meeting. The stream attaches only an audio output. It never provides screen frames to the app. A snapshot is a separate action with a preview. Microphone permission is independent. If native capture fails, check the system channel and pause and resume to retry. You can also select a virtual input device between meetings.
+- **macOS 14.2 or later** uses a private Core Audio tap. Allow system audio when macOS asks. The Screen Recording badge refers to snapshots and can stay off. A failed tap never switches to screen capture.
+- **macOS 13 through 14.1** uses the audio output of ScreenCaptureKit. Check Screen Recording access under Permissions. Finish or save an active meeting before restarting the app.
+- **Microphone** access is separate. A meeting that needs only system playback can run without it. A window snapshot always requires a separate action and preview.
+
+The system meter waits for actual playback before showing an active signal. Six seconds without a signal can mean silence, muted playback or missing access. Play a known sound, check Privacy & Security and the output device, then pause and resume. A virtual loopback input can be selected between meetings.
+
+To verify audio-only capture, use a test Mac on 14.2 or later with screen access off. Start a system-only meeting and play a fictional phrase from a second process. Check that the system meter reacts and the system transcript contains the phrase. Pause, resume and repeat. Confirm that the microphone is inactive and that screen access remains off. Record the OS, outcome and any gaps on [issue #31](https://github.com/andrewdeng318/OpenGlance/issues/31). Do not attach recordings or device identifiers.
 
 ## Mouse interaction
 
@@ -81,7 +87,7 @@ Set the meeting start time and optionally choose a series. **Save as new** requi
 ## Stack
 
 - **Desktop shell & native layer**: Tauri 2 + Rust (`edition = "2024"`)
-- **macOS native APIs**: `objc2-app-kit` (`NSPanel`, `NSWindowSharingNone` best-effort request), `screencapturekit` (system audio, macOS 13+), `cpal` (microphone)
+- **macOS native APIs**: `objc2-app-kit` (`NSPanel`, `NSWindowSharingNone` best-effort request), Core Audio taps (system audio, macOS 14.2+), ScreenCaptureKit (legacy audio and snapshots), `cpal` (microphone)
 - **STT / translation / LLM**: Local speech recognition and language models, with optional cloud endpoints and origin-scoped credentials in Keychain
 - **UI**: Web frontend (design preview must be approved before application UI code; see [AGENTS.md](../AGENTS.md))
 
