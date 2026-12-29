@@ -6,7 +6,7 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     path::Path,
     sync::Arc,
 };
@@ -37,7 +37,12 @@ pub(super) struct View {
 }
 
 impl Edition {
-    pub(super) fn view(&self, data: &Evidence, focus: Option<Uuid>) -> Option<View> {
+    pub(super) fn view(
+        &self,
+        data: &Evidence,
+        focus: Option<Uuid>,
+        agenda_keys: Option<&BTreeSet<String>>,
+    ) -> Option<View> {
         let source_ids: Vec<_> = data
             .sources
             .iter()
@@ -62,6 +67,7 @@ impl Edition {
             });
         }
         let mut has_open_item = false;
+        let mut included = 0;
         for (label, zh, en) in [
             (Label::Current, "当前决定", "Current decisions"),
             (Label::Open, "待办与待确认问题", "Open work and questions"),
@@ -69,7 +75,8 @@ impl Edition {
         ] {
             let mut lines = Vec::new();
             for item in &data.items {
-                if self.labels.get(&item.key) != Some(&label) {
+                if self.labels.get(&item.key) != Some(&label)
+                    || agenda_keys.is_some_and(|keys| !keys.contains(&item.key)) {
                     continue;
                 }
                 // Never restore a retired decision or import another meeting's backlog.
@@ -89,6 +96,7 @@ impl Edition {
                     return None;
                 }
                 lines.push(format!("- {} {}", item.text, refs.join(" ")));
+                included += 1;
             }
             if !lines.is_empty() {
                 let title = if self.language == Language::Zh {
@@ -99,12 +107,17 @@ impl Edition {
                 blocks.push(format!("## {title}\n{}", lines.join("\n")));
             }
         }
-        if focus.is_some() && !has_open_item {
+        // Reject a partial match rather than silently changing the user's selection.
+        if (focus.is_some() && !has_open_item)
+            || agenda_keys.is_some_and(|keys| keys.is_empty() || keys.len() != included) {
             return None;
         }
         let text = blocks.join("\n\n");
         Some(View {
-            version: digest(&(self, &text)),
+            version: match agenda_keys {
+                Some(keys) => digest(&(self, &text, keys, focus)),
+                None => digest(&(self, &text)),
+            },
             estimated_tokens: context::estimate_tokens(&text),
             text,
             source_ids,
@@ -144,7 +157,7 @@ fn confirm(dir: &Path, request: Approval, language: Language) -> Result<String, 
         labels: request.labels,
         language,
     };
-    let view = edition.view(&data, None).ok_or("stale")?;
+    let view = edition.view(&data, None, None).ok_or("stale")?;
     if view.source_ids.is_empty() {
         return Err("empty".into());
     }
@@ -208,6 +221,8 @@ pub struct Selection {
     pub id: Uuid,
     pub version: Option<String>,
     pub focus_id: Option<Uuid>,
+    pub agenda_keys: Option<BTreeSet<String>>,
+    pub vocabulary_version: Option<String>,
     #[serde(default)]
     pub cloud_confirmed: bool,
 }
@@ -224,8 +239,12 @@ impl Selection {
             return Err("invalid".into());
         }
         let title = lib.series.get(&self.id).ok_or("stale")?.clone();
+        // Corrected words may be included in questions even without a mounted brief.
+        if cloud && !self.cloud_confirmed && (self.vocabulary_version.is_some() || self.version.is_some()) {
+            return Err("consent".into());
+        }
         let Some(version) = &self.version else {
-            if self.focus_id.is_some() {
+            if self.focus_id.is_some() || self.agenda_keys.is_some() {
                 return Err("invalid".into());
             }
             return Ok(None);
@@ -233,10 +252,7 @@ impl Selection {
         if !enabled {
             return Err("disabled".into());
         }
-        if cloud && !self.cloud_confirmed {
-            return Err("consent".into());
-        }
-        let view = super::scoped_evidence(dir, self.id, self.focus_id)?
+        let view = super::scoped_evidence(dir, self.id, self.focus_id, self.agenda_keys.as_ref())?
             .approved
             .ok_or("stale")?;
         if &view.version != version
@@ -319,7 +335,7 @@ mod tests {
             Language::En,
         )
         .unwrap();
-        let preview = super::super::scoped_evidence(&root, id, Some(earlier))
+        let preview = super::super::scoped_evidence(&root, id, Some(earlier), None)
             .unwrap()
             .approved
             .unwrap();
@@ -327,6 +343,8 @@ mod tests {
         let mut selection = Selection {
             id,
             focus_id: Some(earlier),
+            agenda_keys: None,
+            vocabulary_version: None,
             title: String::new(),
             version: Some(preview.version),
             cloud_confirmed: false,
@@ -339,6 +357,34 @@ mod tests {
             pack.content.contains("Confirm dates") && pack.content.contains("Retention unresolved")
         );
         assert!(!pack.content.contains("One team") && !pack.content.contains("Check budget"));
+        let key = |text: &str| data.items.iter().find(|item| item.text == text).unwrap().key.clone();
+        let selected = BTreeSet::from([key("Check budget"), key("Confirm dates")]);
+        let agenda = super::super::scoped_evidence(&root, id, None, Some(&selected))
+            .unwrap().approved.unwrap();
+        assert_eq!(agenda.text, "## Open work and questions\n- Confirm dates [M1]\n- Check budget [M2]");
+        assert_ne!(agenda.version, full);
+        let mut choice = Selection {
+            id,
+            focus_id: None,
+            agenda_keys: Some(selected),
+            vocabulary_version: None,
+            title: String::new(),
+            version: Some(agenda.version),
+            cloud_confirmed: false,
+        };
+        assert!(choice.resolve(&root, true, true).is_err());
+        assert_eq!(choice.resolve(&root, false, true).unwrap().unwrap().0.content, agenda.text);
+        choice.cloud_confirmed = true;
+        choice.focus_id = Some(earlier);
+        assert!(choice.resolve(&root, true, true).is_err());
+        choice.focus_id = None;
+        for keys in [vec![], vec![key("One team")], vec![key("Confirm dates")], vec!["missing".into()]] {
+            choice.agenda_keys = Some(keys.into_iter().collect());
+            assert!(choice.resolve(&root, true, true).is_err());
+        }
+        choice.agenda_keys = None;
+        assert!(choice.resolve(&root, true, true).is_err());
+        assert_eq!(evidence(&root, id).unwrap().approved.unwrap().version, full);
         selection.focus_id = Some(latest);
         assert!(selection.resolve(&root, false, true).is_err());
         selection.focus_id = Some(Uuid::new_v4());

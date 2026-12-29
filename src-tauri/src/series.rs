@@ -1,7 +1,8 @@
-//! Private series membership and user-entered metadata. No transcript or consent is copied.
+//! Private series membership, approved briefs and spelling rules. Consent is never persisted here.
 pub(crate) mod actions;
 pub(crate) mod brief;
 pub(crate) mod edition;
+pub(crate) mod vocabulary;
 use crate::{archive, context, review, state::AppState};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -21,6 +22,8 @@ const FILE: &str = ".meeting-series";
 pub struct Library {
     revision: Option<Uuid>,
     series: BTreeMap<Uuid, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    vocabulary: BTreeMap<Uuid, Vec<vocabulary::Term>>,
     members: BTreeMap<Uuid, Uuid>,
     #[serde(default)]
     titles: BTreeMap<Uuid, String>,
@@ -150,6 +153,7 @@ fn update(dir: &Path, expected: Option<Uuid>, change: Option<Change>) -> Result<
             lib.series.remove(&id).ok_or("invalid")?;
             lib.actions.remove(&id);
             lib.members.retain(|_, parent| *parent != id);
+            lib.vocabulary.remove(&id);
             lib.briefs.remove(&id);
             lib.titles.retain(|id, _| lib.members.contains_key(id));
         }
@@ -241,10 +245,15 @@ fn digest(data: &impl Serialize) -> String {
 }
 
 fn evidence(dir: &Path, series_id: Uuid) -> Result<Evidence, String> {
-    scoped_evidence(dir, series_id, None)
+    scoped_evidence(dir, series_id, None, None)
 }
 
-fn scoped_evidence(dir: &Path, series_id: Uuid, focus: Option<Uuid>) -> Result<Evidence, String> {
+fn scoped_evidence(
+    dir: &Path,
+    series_id: Uuid,
+    focus: Option<Uuid>,
+    agenda_keys: Option<&BTreeSet<String>>,
+) -> Result<Evidence, String> {
     let lib = load(dir)?;
     if !lib.series.contains_key(&series_id) {
         return Err("invalid".into());
@@ -333,12 +342,12 @@ fn scoped_evidence(dir: &Path, series_id: Uuid, focus: Option<Uuid>) -> Result<E
         previous: None,
     };
     if let Some(history) = lib.briefs.get(&series_id) {
-        data.approved = history.current.view(&data, focus);
-        if focus.is_none() {
-            data.previous = history.previous.as_ref().and_then(|p| p.view(&data, None));
+        data.approved = history.current.view(&data, focus, agenda_keys);
+        if focus.is_none() && agenda_keys.is_none() {
+            data.previous = history.previous.as_ref().and_then(|p| p.view(&data, None, None));
         }
     }
-    if focus.is_some() && data.approved.is_none() {
+    if (focus.is_some() || agenda_keys.is_some()) && data.approved.is_none() {
         return Err("stale".into());
     }
     Ok(data)
@@ -386,6 +395,9 @@ pub async fn meeting_series(
 ) -> Result<Library, String> {
     crate::require_main_window(&window)?;
     let _lock = state.archive_lock.lock().await;
+    if let Some(Change::Delete { id }) = &change {
+        ensure_inactive(&state, *id).await?;
+    }
     let changed = match &change {
         Some(Change::Delete { id } | Change::Rename { id, .. }) => Some(*id),
         Some(Change::Assign { from, .. }) => *from,
@@ -395,12 +407,22 @@ pub async fn meeting_series(
     let mut result = tauri::async_runtime::spawn_blocking(move || update(&dir, revision, change))
         .await
         .map_err(|_| "storage")??;
+    // Only the scoped vocabulary command returns the terms for one series.
+    result.vocabulary.clear();
     // Only the scoped actions command may disclose action titles and ownership.
     result.actions.clear();
     if let Some(id) = changed {
         edition::invalidate(&app, &state, &format!("series:{id}")).await;
     }
     Ok(result)
+}
+
+// The archive lock serializes this check with session start and end.
+async fn ensure_inactive(state: &AppState, id: Uuid) -> Result<(), String> {
+    if state.inner.lock().await.series_link.as_ref().is_some_and(|(active, _)| *active == id) {
+        return Err("busy".into());
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -410,6 +432,7 @@ pub async fn series_evidence(
     state: State<'_, Arc<AppState>>,
     series_id: Uuid,
     focus_id: Option<Uuid>,
+    agenda_keys: Option<BTreeSet<String>>,
 ) -> Result<Evidence, String> {
     crate::require_main_window(&window)?;
     let _lock = state.archive_lock.lock().await;
@@ -417,7 +440,7 @@ pub async fn series_evidence(
         return Err("disabled".into());
     }
     tauri::async_runtime::spawn_blocking(move || {
-        scoped_evidence(&archive::sessions_dir(&app)?, series_id, focus_id)
+        scoped_evidence(&archive::sessions_dir(&app)?, series_id, focus_id, agenda_keys.as_ref())
     })
     .await
     .map_err(|_| "storage")?

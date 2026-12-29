@@ -1,5 +1,5 @@
 import { esc } from './dom';
-import { briefChanges, followUpIds, seriesApi, type Book, type Edition, type Evidence, type Label } from './series-api';
+import { briefChanges, followUpIds, seriesApi, type Agenda, type Book, type Edition, type Evidence, type Label } from './series-api';
 
 export interface SeriesChoice {
   id: string;
@@ -7,20 +7,26 @@ export interface SeriesChoice {
   title: string;
   brief: Edition | null;
   focusId?: string;
+  agenda?: Agenda;
+  vocabularyVersion?: string;
 }
 
 type Translate = (zh: string, en: string) => string;
 
 export async function prepareBrief(
   popup: HTMLDialogElement, book: Book, data: Evidence | null, id: string,
-  current: SeriesChoice | undefined, initialFocus: string | undefined, tr: Translate
+  current: SeriesChoice | undefined, initialFocus: string | Agenda | undefined, tr: Translate
 ) {
   const root = popup.querySelector<HTMLElement>('#meeting-brief')!;
   const apply = popup.querySelector<HTMLButtonElement>('[data-do="use-series"]')!;
   const full = data?.approved?.text ? data.approved : null;
   const eligible = followUpIds(data);
   const same = current?.id === id;
-  const focus = initialFocus ?? (same ? current.focusId : undefined);
+  const scope = initialFocus ?? (same ? current.agenda ?? current.focusId : undefined);
+  const focus = typeof scope === 'string' ? scope : undefined;
+  const agenda = typeof scope === 'object' ? scope : undefined;
+  if (agenda && agenda.version !== full?.version) throw new Error('stale');
+  const glossary = await seriesApi.vocabulary(id);
   const dates = new Map(data?.sources.map(s=>[s.sessionId,s.startedAt]));
   const source = (key:string) => {
     const time = dates.get(key);
@@ -35,6 +41,7 @@ export async function prepareBrief(
       <div class="group" role="group" aria-label="${tr('上下文承接方式','Context scope')}">
         <button id="whole" type="button">${tr('接续整个系列','Entire series')}</button>
         <button id="follow" type="button">${tr('跟进某一场','Follow up')}</button>
+        ${agenda?`<button id="agenda" type="button">${tr('所选议程','Agenda')}</button>`:''}
       </div>
       <label><input type="checkbox" id="link-only" ${!full||same&&!current.brief?'checked':''} ${!full?'disabled':''}>
         ${tr('仅关联不带入','Link only')}</label>
@@ -42,15 +49,22 @@ export async function prepareBrief(
     <select id="follow-meeting" aria-label="${tr('选择要跟进的会议','Meeting to follow up')}" hidden>
       ${eligible.map(key=>`<option value="${esc(key)}" ${key===focus?'selected':''}>${source(key)}</option>`).join('')}
     </select>
+    ${glossary.terms.length?`<div class="glossary">
+      <label><input type="checkbox" id="correct-terms" ${same && current.vocabularyVersion===glossary.version?'checked':''}>
+        ${tr('本场转写使用系列术语纠错','Correct this meeting’s transcripts')} · ${glossary.terms.length}</label>
+      <details><summary>${tr('查看术语','View glossary')}</summary>
+        ${glossary.terms.map(t=>`<p>${esc(t.aliases.join(', '))} → <b>${esc(t.name)}</b></p>`).join('')}</details></div>`:''}
     <div class="prep-scroll" aria-live="polite"></div>`;
   const title = root.querySelector<HTMLInputElement>('#series-title')!;
   const whole = root.querySelector<HTMLButtonElement>('#whole')!;
   const follow = root.querySelector<HTMLButtonElement>('#follow')!;
+  const chosen = root.querySelector<HTMLButtonElement>('#agenda');
+  const correct = root.querySelector<HTMLInputElement>('#correct-terms');
   const only = root.querySelector<HTMLInputElement>('#link-only')!;
   const meeting = root.querySelector<HTMLSelectElement>('#follow-meeting')!;
   const panel = root.querySelector<HTMLElement>('.prep-scroll')!;
 
-  function draw(brief:Edition, focusId?:string) {
+  function draw(brief:Edition, focusId?:string, subset?:Agenda) {
     const numbers = new Map(brief.sourceIds.map((key,i)=>[key,i+1]));
     const previous = data?.previous;
     const changes = previous ? briefChanges(data!.items, brief, previous, tr) : null;
@@ -62,7 +76,7 @@ export async function prepareBrief(
     };
     const order:Label[]=focusId?['open','conflicting','current']:['current','open','conflicting'];
     const sections=order.map(label=>{
-      const items=data!.items.filter(i=>brief.labels[i.key]===label && (!focusId||label==='current'||i.sources.includes(focusId)));
+      const items=data!.items.filter(i=>brief.labels[i.key]===label && (!subset||subset.keys.includes(i.key)) && (!focusId||label==='current'||i.sources.includes(focusId)));
       if(!items.length)return '';
       if(changes)items.sort((a,b)=>Number(changes.has(b.key))-Number(changes.has(a.key)));
       const rows=items.map(item=>{
@@ -77,11 +91,11 @@ export async function prepareBrief(
         label==='conflicting'?tr('本次以哪个方案为准？','Which option should we adopt?'):'';
       return `<h3>${names[label]} · ${items.length}${prompt?' · '+prompt:''}</h3><ul>${rows}</ul>`;
     }).join('');
-    const closed=previous&&!focusId?data!.items.filter(i=>brief.labels[i.key]==='retired'&&
+    const closed=previous&&!focusId&&!subset?data!.items.filter(i=>brief.labels[i.key]==='retired'&&
       ['current','open','conflicting'].includes(previous.labels[i.key])):[];
     const missing=data!.sources.length-brief.sourceIds.length;
     panel.innerHTML=`<p class="sub">${focusId?tr('只跟进这场未决事项，保留系列最新决定。','Only unresolved work from this meeting, with current decisions.'):
-      tr('已确认的整合简报','Approved brief')} · ${brief.estimatedTokens} tokens
+      subset?tr('只带入已勾选的议程','Selected agenda only'):tr('已确认的整合简报','Approved brief')} · ${brief.estimatedTokens} tokens
       ${missing?' · '+tr(`${missing} 场未纳入`,`${missing} meetings excluded`):''}</p>
       <section class="prep-card">${sections}</section>
       ${closed.length?`<details><summary>${tr('较上版已完成或替代，不带入','Closed since previous approval, excluded')} · ${closed.length}</summary>
@@ -104,7 +118,7 @@ export async function prepareBrief(
     });
   }
 
-  async function update(focused:boolean) {
+  async function update(focused:boolean, subset?:Agenda) {
     const step=++generation;
     const linked=only.checked;
     const focusId=focused&&!linked?meeting.value:undefined;
@@ -112,15 +126,19 @@ export async function prepareBrief(
     apply.disabled=true;
     whole.disabled=linked;
     follow.disabled=linked||!eligible.length;
-    whole.setAttribute('aria-pressed',String(!focused&&!linked));
+    whole.setAttribute('aria-pressed',String(!focused&&!linked&&!subset));
+    if(chosen) {
+      chosen.disabled=linked;
+      chosen.setAttribute('aria-pressed',String(!!subset&&!linked));
+    }
     follow.setAttribute('aria-pressed',String(focused&&!linked));
     meeting.hidden=!focused||linked;
     panel.scrollTop=0;
     panel.textContent=tr('正在读取简报…','Loading brief…');
     let brief=linked?null:full;
-    if(focusId) {
+    if(focusId || subset) {
       try {
-        const scoped=await seriesApi.evidence(id,focusId);
+        const scoped=await seriesApi.evidence(id,focusId,subset?.keys);
         if(step!==generation||!root.isConnected)return;
         if(!scoped.approved||scoped.revision!==data?.revision)throw new Error('stale');
         brief=scoped.approved;
@@ -129,16 +147,17 @@ export async function prepareBrief(
         return;
       }
     }
-    if(brief)draw(brief,focusId);
+    if(brief)draw(brief,focusId,subset);
     else panel.innerHTML=`<p>${full?tr('保存并结束后归入系列，不带入任何历史简报。','Save and end to link this meeting without prior context.'):
       tr('尚无可用的已确认简报。本场只关联，稍后可在系列中整理。','No approved brief. Link now and organize the series later.')}</p>`;
-    selected={id,name:book.series[id],title:'',brief,focusId};
+    selected={id,name:book.series[id],title:'',brief,focusId,agenda:subset};
     apply.disabled=false;
   }
   whole.onclick=()=>void update(false);
   follow.onclick=meeting.onchange=()=>void update(true);
-  only.onchange=()=>void update(false);
+  if(chosen)chosen.onclick=()=>void update(false,agenda);
+  only.onchange=()=>void update(false,only.checked?undefined:agenda);
   if(focus&&!eligible.includes(focus))throw new Error('stale');
-  await update(!!focus);
-  return () => selected ? {...selected,title:title.value.trim()} : undefined;
+  await update(!!focus,agenda);
+  return () => selected ? {...selected,title:title.value.trim(),vocabularyVersion:correct?.checked?glossary.version:undefined} : undefined;
 }

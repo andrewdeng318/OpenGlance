@@ -55,6 +55,10 @@ dialog:has(> #meeting-brief) { width:min(580px,94vw); padding:19px 22px }
 .prep-controls, .prep-controls label { display:flex; align-items:center; gap:6px }
 .prep-controls { justify-content:space-between; flex-wrap:wrap; margin:14px 0 8px; font-size:12px }
 .prep-controls input { accent-color:var(--accent) }
+.glossary { display:flex; align-items:baseline; flex-wrap:wrap; gap:8px; margin:8px 0; font-size:12px }
+.glossary input { accent-color:var(--accent) }
+.glossary summary { color:var(--accent); cursor:pointer }
+.glossary details[open] { width:100%; max-height:96px; overflow:auto; overflow-wrap:anywhere }
 #follow-meeting { width:100%; min-width:0; font-size:12px; text-overflow:ellipsis }
 .prep-scroll { overflow:auto; max-height:clamp(170px,calc(92vh - 255px),400px); user-select:text; padding-right:3px }
 .prep-scroll p { margin:7px 0; font-size:12px }

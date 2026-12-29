@@ -6,13 +6,15 @@ import { reviewDraft } from './series-comparison';
 import { mountSearch } from './series-search';
 import { seriesActions, type ActionBoard } from './series-actions';
 import { mountActions } from './series-tasks';
+import { mountAgenda } from './series-agenda';
+import type { Agenda } from './series-api';
 import { esc } from './dom';
 import { ICON, logoSvg } from './icons';
 
 interface Options {
   sessionId?: string;
   open: (id: string) => void;
-  continue: (id: string, focusId?: string) => void;
+  continue: (id: string, scope?: string | Agenda) => void;
 }
 
 const button = (action: string, text: string, css = '', disabled = false) =>
@@ -44,7 +46,9 @@ export async function openSeries(options: Options) {
   let data: Evidence | undefined;
   let labels: Record<string,Label> = {};
   let draftItems: Evidence['items'] = [];
-  let page: 'brief' | 'records' | 'search' | 'tasks' = 'brief';
+  let page: 'brief' | 'records' | 'search' | 'tasks' | 'agenda' = 'brief';
+  let agenda: ReturnType<typeof mountAgenda> | undefined;
+  let vocabulary: Awaited<ReturnType<typeof seriesApi.vocabulary>>;
   let tasks: ActionBoard | undefined;
   let disposePanel: (() => void) | undefined;
   let busy = false, message = '', requestId = '';
@@ -133,6 +137,7 @@ export async function openSeries(options: Options) {
   function render() {
     disposePanel?.();
     disposePanel = undefined;
+    agenda = undefined;
     if(!id) {
       board.innerHTML=navigation()+`<main class="workspace">${empty(tr('把相关会议整理到一起','Bring related meetings together'),
         tr('为一个项目、客户或主题建立系列。加入已有会议后，下次只需选择一个系列。','Group a project, customer or topic, then choose one series for your next meeting.'),
@@ -152,21 +157,26 @@ export async function openSeries(options: Options) {
       <div class="header-top"><div class="title-block"><h1 class="ws-title">${esc(book.series[id])}</h1>
       <div class="ws-status">${status} ${newCount?`<span class="scope-pill">${tr(`${newCount} 场待整理`,`${newCount} new`)}</span>`:''}</div></div>
       <div class="header-actions">${button('add','＋ '+tr('归入历史会议','Add meetings')+`<span class="btn-count">${available().length}</span>`)}
-      ${button('continue',ICON.play(13)+tr('接续系列','Continue series'),'btn-primary',startBlocked)}</div></div>
+      ${page==='agenda'?'':button('continue',ICON.play(13)+tr('接续系列','Continue series'),'btn-primary',startBlocked)}</div></div>
       <div class="tabs"><button class="tab-btn" aria-selected="${page==='brief'}" data-do="brief">${tr('系列简报','Brief')}</button>
       <button class="tab-btn" aria-selected="${page==='records'}" data-do="records">${tr('会议记录','Meetings')} (${total})</button>
       <button class="tab-btn" aria-selected="${page==='search'}" data-do="search" ${data?'':'disabled'}>${tr('搜索与提问','Search & ask')}</button>
       <button class="tab-btn" aria-selected="${page==='tasks'}" data-do="tasks" ${data?'':'disabled'}>${tr('待办','Actions')}</button>
+      <button class="tab-btn" aria-selected="${page==='agenda'}" data-do="agenda" ${data?.approved?.text?'':'disabled'}>${tr('会前议程','Agenda')}</button>
+      <button class="tab-btn" data-do="vocabulary">${tr('术语表','Glossary')}</button>
       <button class="tab-btn" data-do="manage">${tr('管理系列','Manage')}</button></div></header>
       <div class="ws-body"><div role="status">${message?`<p class="notice-bar">${esc(message)}</p>`:''}</div>
       ${focus?`<div class="notice-bar">${heading(focusId)}${button('add',tr('将这场会议归入本系列','Add this meeting'),'compact')}</div>`:''}
       ${hint?`<p class="quiet warn">${hint} ${page!=='records'&&total?button('records',tr('查看记录','View meetings'),'compact'):''}</p>`:''}
       ${!total?empty(tr('先加入相关会议','Add related meetings'),tr('可一次选择多场。原始记录保留在归档中。','Select several at once. Original records stay in your archive.'),'add',tr('归入历史会议','Add meetings')):
-        page==='records'?list():page==='search'||page==='tasks'?'':data?.items.length?brief(data):empty(tr('还没有可整理的纪要','No notes to consolidate'),
+        page==='records'?list():page!=='brief'?'':data?.items.length?brief(data):empty(tr('还没有可整理的纪要','No notes to consolidate'),
           tr('打开已有会议生成纪要，再返回这里更新简报。','Prepare notes for a saved meeting, then return to update this brief.'),'records',tr('查看会议记录','View meetings'))}
       </div></main>`;
     if (page === 'search' && data) {
       disposePanel = mountSearch(board.querySelector<HTMLElement>('.ws-body')!, { id, data, local, tr, names, heading });
+    }
+    if (page === 'agenda' && data?.approved && tasks) {
+      agenda = mountAgenda(board.querySelector<HTMLElement>('.ws-body')!, id, data, tasks, book.series[id], startBlocked, tr);
     }
     if (page === 'tasks' && data && tasks) {
       mountActions(board.querySelector<HTMLElement>('.ws-body')!, tasks, {
@@ -210,20 +220,53 @@ export async function openSeries(options: Options) {
       ${rows}<p class="quiet">${tr('确认后可在新会议中选择带入。本次操作不会发给模型。','Approval makes the brief available for future meetings. Nothing is sent to a model.')}</p>`,
       'approve',tr('确认更新','Approve brief'));
   }
+  function showVocabulary() {
+    const terms = vocabulary.terms;
+    sheet(tr('系列术语表','Series glossary'),`<p>${esc(book.series[id])} · ${terms.length} / 100</p>
+      <p class="quiet">${tr('仅保存在本机。新会议可选择使用，原始记录不变。','Stored locally. Opt in for each new meeting. Saved notes stay unchanged.')}</p>
+      <label class="field-label" for="canonical">${tr('标准写法','Preferred spelling')}</label>
+      <input class="text-input" id="canonical" maxlength="80" placeholder="OpenGlance">
+      <label class="field-label" for="aliases">${tr('常见误写（用逗号分隔）','Variants (comma-separated)')}</label>
+      <input class="text-input" id="aliases" placeholder="Open Glance, OpenGlans">
+      ${terms.map((term,i)=>`<div class="entry"><div><strong>${esc(term.name)}</strong><div class="quiet">${esc(term.aliases.join(', '))}</div></div>
+        ${button('remove-term:'+i,tr('移除','Remove'),'compact')}</div>`).join('')}`,
+      'add-term',tr('添加术语','Add term'));
+  }
   async function run(action:string, key:string) {
     message='';
     switch(action) {
       case 'exit':close();return;
       case 'dismiss':pop.close();return;
       case 'continue':close();options.continue(id);return;
+      case 'prepare':{
+        const selection=await agenda?.();
+        if(!selection?.keys.length)return;
+        close();options.continue(id,selection);return;
+      }
+      case 'vocabulary':
+        vocabulary=await seriesApi.vocabulary(id);
+        showVocabulary();return;
+      case 'add-term':case 'remove-term':{
+        const terms = vocabulary.terms.slice();
+        if(action==='add-term') {
+          const name=pop.querySelector<HTMLInputElement>('#canonical')!.value.trim();
+          const aliases=pop.querySelector<HTMLInputElement>('#aliases')!.value.split(/[,，]/).map(s=>s.trim()).filter(Boolean);
+          if(!name || aliases.length>10 || terms.length>=100 || terms.some(t=>t.name===name)) throw new Error('terms');
+          terms.push({name,aliases});
+        } else terms.splice(Number(key),1);
+        try { vocabulary=await seriesApi.vocabulary(id,vocabulary.version,terms); }
+        catch (e) { if(['invalid','large','duplicate'].includes(String(e))) throw new Error('terms'); throw e; }
+        book.revision=vocabulary.revision;
+        showVocabulary();return;
+      }
       case 'follow':close();options.continue(id,key);return;
       case 'open':close();options.open(key);return;
       case 'series':if(id===key)return;await load(key);break;
       case 'brief':case 'records':case 'search':page=action;break;
-      case 'tasks':
+      case 'agenda':case 'tasks':
         if (!data) return;
         tasks = await seriesActions(id, data.revision);
-        page='tasks';
+        page=action;
         break;
       case 'create':case 'manage':{
         const edit=action==='manage';
@@ -240,7 +283,7 @@ export async function openSeries(options: Options) {
       }
       case 'delete':
         sheet(tr('删除系列？','Delete series?'),`<p>${esc(book.series[id])} · ${count(members(id).length)}</p>
-          <p>${tr('将移除系列简报、标题和关联，保留原始会议及纪要。','Removes the brief, titles and links. Original meetings and notes are kept.')}</p>`,'remove',tr('删除系列','Delete series'));
+          <p>${tr('将移除系列简报、待办、术语、标题和关联，保留原始会议及纪要。','Removes the brief, actions, glossary, titles and links. Original meetings and notes are kept.')}</p>`,'remove',tr('删除系列','Delete series'));
         return;
       case 'remove':return change({kind:'delete',id});
       case 'add':add();return;
@@ -319,6 +362,7 @@ export async function openSeries(options: Options) {
         stale:tr('资料已变化，请重新打开系列再试。','Records changed. Reopen this series.'),
         duplicate:tr('系列名称已存在。','Series name already exists.'),
         name:tr('请输入系列名称。','Enter a series name.'),
+        terms:tr('请核对写法，避免重复或敏感内容。每条最多 10 个误写，每种写法最多 80 个字符。','Check for duplicate or sensitive terms. Use up to 10 variants and 80 characters per spelling.'),
         selection:tr('请至少选择一场会议。','Select at least one meeting.'),
         large:tr('超出 4,000 个 token。请将无需带入的条目标为已完成或需核对。','Over 4,000 tokens. Mark less relevant items as closed or to verify.'),
         cancelled:tr('整理已停止，原草稿保留。','Stopped. Your draft was kept.'),
