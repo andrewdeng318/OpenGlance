@@ -7,8 +7,8 @@ A series groups related conversations across dates and meeting templates. A temp
 ## Organize existing meetings once
 
 1. Open **Meeting series** and choose **New series**. Use a project, customer or topic as the name.
-2. In **Add meetings**, select the completed meetings that belong together. If a meeting already belongs to another series, use **Move** in its current series.
-3. Check the meeting list for missing or outdated notes. Open those meetings to prepare their notes. Missing notes stay out of the brief.
+2. In **Add meetings**, select the completed meetings that belong together. For a meeting in another series, use **Unlink or move** in its current series.
+3. For a single meeting with missing or outdated notes, choose **Open meeting to prepare notes**. If several need attention, open the flagged records under **Meetings**. Review the destination and choose whether to generate notes. Opening a record does not call a model. Return to the series to review the updated brief.
 4. Review the grouped items. Numbered links show where a statement came from. You can classify items manually or ask the configured local model for suggestions. Confirm the destination before using the model.
 5. Choose **Review changes** and **Approve brief**. Check that older proposals are marked closed or superseded. Unverified and closed items remain available for inspection and are excluded from future prompts.
 
@@ -51,9 +51,17 @@ Editing a linked pack excludes it from automatic selection until you compare the
 
 Open **Meeting series → Materials → Ask materials**. The left column lists the current approved revisions in this series. Select a title to read its full text. A numbered citation opens the matching excerpt and its revision date. Hover over the date for the exact revision timestamp.
 
-**Search** finds matching English words and adjacent Chinese characters on this device. **Ask model** appears when a local loopback model is configured and saving answers is enabled. Submitting then sends the question and up to eight matching passages to that local endpoint. No cloud model is used. Questions and results stay out of the OpenGlance archive. Switching series clears the panel.
+**Search** finds matching English words and adjacent Chinese characters on this device. For a general question such as “What did we discuss?”, OpenGlance samples the approved sources in order, taking one excerpt from each before returning to longer documents. Search shows up to four verbatim excerpts. A question about a specific topic still needs matching text.
+
+**Ask model** appears when a local loopback model is configured and saving answers is enabled. Submitting sends the question and up to eight excerpts of at most 420 characters each to that local endpoint. The answer may not cover every document or the end of a long note. No cloud model is used. Questions and results stay out of the OpenGlance archive. Switching series clears the panel.
 
 If no model is available or its response cannot be validated, check the matching passages directly. The app validates each reference against the selected revision. It cannot guarantee that the model interpreted the excerpt correctly. Keywords may miss synonyms or another language. Review the source before relying on a claim.
+
+## Correct a meeting assignment
+
+Choose **Meetings → Unlink or move**. Keep the first option to remove the link, or select another series. Confirm the change. The original record and notes remain in **Archive & Privacy**. Review the original brief again and check actions with missing sources. The destination keeps its existing approved content until you approve the new notes.
+
+Use **Delete** in **Archive & Privacy** only to permanently remove the local record, its saved screenshots, notes and follow-ups. This also removes its series link. Check separate exports and mirror copies independently.
 
 ## After the meeting
 

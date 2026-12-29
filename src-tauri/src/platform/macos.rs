@@ -290,3 +290,32 @@ mod tests {
         assert_eq!(screen_recording_label(false), "not_granted");
     }
 }
+
+pub(crate) fn call_activity(allowed: u32) -> Option<(u32, u32)> {
+    unsafe extern "C" {
+        fn og_call_activity(allowed: u32, mic: *mut u32, playback: *mut u32) -> bool;
+    }
+    let (mut mic, mut playback) = (0, 0);
+    // SAFETY: The synchronous probe writes only to the two provided integers.
+    unsafe { og_call_activity(allowed, &mut mic, &mut playback) }.then_some((mic, playback))
+}
+
+pub(crate) fn call_panel(
+    app: u32, zh: bool, theme: u32, live_only: bool, paused: bool, on_choice: impl Fn(bool) + 'static,
+) {
+    unsafe extern "C" {
+        fn og_call_panel(
+            app: u32, zh: bool, theme: u32, live_only: bool, paused: bool,
+            callback: &block2::DynBlock<dyn Fn(Bool)>,
+        );
+    }
+    let callback = RcBlock::new(move |accepted: Bool| on_choice(accepted.as_bool()));
+    // SAFETY: AppKit copies the callback, invokes it on main and releases it on dismissal.
+    unsafe { og_call_panel(app, zh, theme, live_only, paused, &callback) };
+}
+
+pub(crate) fn hide_call_panel() {
+    unsafe extern "C" { fn og_hide_call_panel(); }
+    // SAFETY: Called only on the AppKit main thread.
+    unsafe { og_hide_call_panel() };
+}

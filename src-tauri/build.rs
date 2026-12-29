@@ -10,11 +10,12 @@ fn main() {
         println!("cargo:rerun-if-changed=src/platform/system_audio.m");
         println!("cargo:rerun-if-changed=src/platform/quit.m");
         println!("cargo:rerun-if-changed=src/platform/interaction.m");
+        println!("cargo:rerun-if-changed=src/platform/call_activity.m");
         let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR not set"));
         let mut objects = Vec::new();
         let lib_path = out_dir.join("libog_capture.a");
 
-        for name in ["capture", "system_audio", "quit", "interaction", "import"] {
+        for name in ["capture", "system_audio", "quit", "interaction", "import", "call_activity"] {
             let obj_path = out_dir.join(format!("og_{name}.o"));
             let status = Command::new("clang")
                 .args([
@@ -45,6 +46,7 @@ fn main() {
         println!("cargo:rustc-link-lib=static=og_capture");
         for fw in [
             "AudioToolbox",
+            "CoreAudio",
             "ScreenCaptureKit",
             "CoreMedia",
             "CoreVideo",
