@@ -21,6 +21,24 @@ function load(name, imports = {}) {
 const dom = load('dom');
 const i18n = load('i18n');
 
+test('brief review keeps the last decision when a conflict is declined and excludes unchanged claims', () => {
+  const { briefUpdates, reviewedUpdate } = load('brief-updates');
+  const data = { items:['original','conflict','task','unchanged','uncertain'].map(key=>({key})),
+    approved:{labels:{original:'current',unchanged:'current'}} };
+  const labels = {original:'conflicting',conflict:'conflicting',task:'open',unchanged:'current',uncertain:'check'};
+  const comparisons = {conflict:{primary:'original',mode:'disputed'}};
+  const original = structuredClone({data, labels, comparisons});
+  const proposals = briefUpdates(data, labels, comparisons);
+  assert.deepEqual(Array.from(proposals, group=>Array.from(group, i=>i.key)), [['original','conflict'],['task']]);
+  const decision = reviewedUpdate(data, labels, comparisons, new Set(['original','conflict']));
+  assert.equal(decision.labels.original, 'current');
+  assert.equal(decision.labels.conflict, 'check');
+  assert.equal(decision.labels.task, 'open');
+  assert.deepEqual(Object.keys(decision.comparisons), []);
+  assert.deepEqual({data, labels, comparisons}, original);
+  assert.equal(briefUpdates({...data, approved:decision},decision.labels,decision.comparisons).length, 0);
+});
+
 test('the series draft groups changed values without changing source order or approval', () => {
   const { reviewDraft } = load('series-comparison');
   const items = [

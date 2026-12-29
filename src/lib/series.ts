@@ -1,7 +1,8 @@
 /// <reference types="vite/client" />
 import styles from '../styles/series.css?inline';
 import { api } from './api';
-import { briefChanges, briefItems, seriesApi, followUpIds, type Comparisons, type Evidence, type Label } from './series-api';
+import { briefItems, seriesApi, followUpIds, type Comparisons, type Evidence, type Label } from './series-api';
+import { briefUpdates, reviewedUpdate } from './brief-updates';
 import { decisionPairs, reviewDraft } from './series-comparison';
 import { mountSearch } from './series-search';
 import { mountMaterials } from './material-qa';
@@ -278,21 +279,42 @@ export async function openSeries(options: Options) {
   }
   function preview() {
     if(!data)return;
-    const sourceIds=data.sources.filter(s=>s.status==='ready').map(s=>s.sessionId);
-    const refs=(ids:string[])=>sourceIds.map((id,n)=>ids.includes(id)?`[M${n+1}]`:'').filter(Boolean).join(' ');
-    const changes=briefChanges(data.items,{sourceIds,labels,comparisons},data.approved,tr);
-    const projected=briefItems(draftItems,comparisons);
-    const changed=changes.size;
-    const rows=categories.map(k=>{
-      const items=projected.filter(i=>labels[i.key]===k);
-      if(!items.length)return '';
-      return `<h3>${names[k]} ${k==='check'||k==='retired'?`<span class="badge">${tr('不带入','Excluded')}</span>`:''}</h3>
-      ${items.map(i=>`<p>${esc(i.text)} <span class="quiet">${refs(i.sources)}</span> ${changes.has(i.key)?`<span class="badge badge-accent">${changes.get(i.key)}</span>`:''}</p>`).join('')}`;
+    const { approved, sources } = data;
+    const updates = briefUpdates(data, labels, comparisons);
+    const rows = updates.map((items, index) => {
+      const disputed = items.some(i => labels[i.key] === 'conflicting');
+      const content = items.map(({ key, text, sources: ids }) => {
+        const old = approved?.labels[key];
+        const before = old ? names[old] : tr('新增','New');
+        const refs = ids.map(s => {
+          const source = sources.find(item => item.sessionId === s);
+          return `${heading(s)} · ${date(source?.startedAt)}`;
+        });
+        const choice = comparisons[key]?.mode;
+        const action = choice === 'merged' ? tr('合并来源','Merge sources') :
+          choice === 'separate' ? tr('保持独立','Keep separate') : '';
+        return `<span class="quiet">${before} → ${names[labels[key]]} ${action}</span>
+          <strong>${esc(text)}</strong><small>${refs.join(' · ')}</small>`;
+      }).join('');
+      return `<section class="update-row ${disputed?'disputed':''}">
+        <label><input type="checkbox" name="proposal" value="${index}" ${disputed?'':'checked'}>
+        <span>${content}</span></label>
+        <details><summary>${tr('核对原文','Check source')}</summary>
+        ${items.map(i=>`<p>${esc(i.heading)} · ${esc(i.text)}</p>${i.sources.map(s=>button('verify:'+esc(s),heading(s),'compact')).join(' ')}`).join('')}
+        <div class="note" hidden></div></details>
+      </section>`;
     }).join('');
-    sheet(tr('预览系列简报','Review series brief'),`<p>${esc(book.series[id])} · ${tr(`${changed} 项新增或调整`,`${changed} new or changed`)}</p>
-      ${data.approved?`<details><summary>${tr('当前已确认版本','Current approved version')}</summary><div class="note">${esc(data.approved.text)}</div></details>`:''}
-      ${rows}<p class="quiet">${tr('确认后可在新会议中选择带入。本次操作不会发给模型。','Approval makes the brief available for future meetings. Nothing is sent to a model.')}</p>`,
-      'approve',tr('确认更新','Approve brief'));
+    sheet(tr('更新项目简报','Update project brief'),`<p>${esc(book.series[id])} · ${tr(`${updates.length} 项变更`,`${updates.length} changes`)}</p>
+      <p class="quiet">${updates.length ? tr('只应用勾选项。冲突默认不勾选。已完成和需核对的内容不带入会议。','Only checked updates apply. Disputes start unchecked. Closed and unverified items stay out of meetings.') :
+      tr('没有需要更新的决定、待办或分歧。','No changes to decisions, actions or conflicts.')}</p>
+      ${rows}${approved?`<details><summary>${tr('当前已确认版本','Current approved version')}</summary><div class="note">${esc(approved.text)}</div></details>`:''}`,
+      updates.length?'approve':'',tr('确认更新','Approve brief'));
+    const confirm = pop.querySelector<HTMLButtonElement>('[data-do="approve"]');
+    if (confirm) {
+      const toggle = () => { confirm.disabled = !pop.querySelector('[name=proposal]:checked'); };
+      for (const box of pop.querySelectorAll('input')) box.addEventListener('change', toggle);
+      toggle();
+    }
   }
   function showVocabulary() {
     const terms = vocabulary.terms;
@@ -317,7 +339,7 @@ export async function openSeries(options: Options) {
       if(labels[other]!==needed || labels[choice.primary]!==needed) delete comparisons[other];
     }
   }
-  async function run(action:string, key:string) {
+  async function run(action:string, key:string, control?: HTMLButtonElement) {
     message='';
     switch(action) {
       case 'exit':close();return;
@@ -413,10 +435,15 @@ export async function openSeries(options: Options) {
           <p class="quiet">${tr('原始记录和纪要保留。原系列简报需重新确认。只关联本场的待办会移除，其余待办请核对来源。转入新系列后，需确认简报才会带入新内容。','The recording archive and notes stay on this device. Reapprove the original brief. Actions with no remaining sources are removed. Check partial links. A destination series needs approval before using the new notes.')}</p>`,
           'transfer:'+esc(key),tr('确认更改','Confirm change'));return;
       case 'transfer':return change({kind:'assign',from:id,to:pop.querySelector<HTMLSelectElement>('#to')!.value||null,sessions:[key]});
-      case 'cite':{
+      case 'verify':case 'cite':{
         const source=await api.readSavedSession(key);
         const text=source.review?.summary;
         if(!text||(source.review?.summaryFingerprint??source.review?.sourceFingerprint)!==source.fingerprint)throw new Error('stale');
+        if (action==='verify') {
+          const output = control?.closest('details')?.querySelector<HTMLElement>('.note');
+          if (output) { output.hidden=false; output.textContent=text; }
+          return;
+        }
         sheet(tr('来源会议','Source meeting'),`<p>${heading(key)}</p><div class="note">${esc(text)}</div>`,
           'open:'+esc(key),tr('打开完整记录','Open meeting'),true);return;
       }
@@ -445,13 +472,21 @@ export async function openSeries(options: Options) {
         pairs=decisionPairs(data!,labels,comparisons);
         pop.close();break;
       case 'preview':preview();return;
-      case 'approve':
-        await seriesApi.approve(id,data!,labels,comparisons);
+      case 'approve': {
+        if (!data || !pop.querySelector('[name=proposal]:checked')) return;
+        const updates = briefUpdates(data, labels, comparisons);
+        const rejected = new Set<string>();
+        for (const box of pop.querySelectorAll<HTMLInputElement>('[name=proposal]:not(:checked)')) {
+          for (const item of updates[Number(box.value)]) rejected.add(item.key);
+        }
+        const next = reviewedUpdate(data, labels, comparisons, rejected);
+        await seriesApi.approve(id,data,next.labels,next.comparisons);
         book=await seriesApi.book();
         await load(id);
         message=data?.approved?.text?tr('已确认。下次会议只需选择这个系列。','Approved. Choose this series at your next meeting.'):
           tr('已保存分类，暂时没有可带入的要点。','Saved. No items selected for carry-over.');
         pop.close();break;
+      }
       default:return;
     }
     render();
@@ -469,15 +504,15 @@ export async function openSeries(options: Options) {
     const control=(event.target as HTMLElement).closest<HTMLButtonElement>('button[data-do]');
     if(!control || control.disabled)return;
     const [action,key]=control.dataset.do!.split(':');
-    void execute(action,key);
+    void execute(action,key,control);
   });
-  async function execute(action:string,key:string) {
+  async function execute(action:string,key:string,control?: HTMLButtonElement) {
     if(action==='stop'){cancel();return;}
     if(busy)return;
     busy=true;
     board.inert=true;
     board.setAttribute('aria-busy','true');
-    try{ await run(action,key); }
+    try{ await run(action,key,control); }
     catch(e) {
       const errors:Record<string,string>={
         stale:tr('资料已变化，请重新打开系列再试。','Records changed. Reopen this series.'),
@@ -500,5 +535,6 @@ export async function openSeries(options: Options) {
     await load(id);
     render();
     dialog.showModal();
+    if (focusId && book.members[focusId] === id && data?.items.length) preview();
   } catch(e) { dialog.remove();throw e; }
 }
