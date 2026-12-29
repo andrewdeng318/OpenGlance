@@ -31,6 +31,23 @@ test('contact references stay in the supplied project and respect literal name b
   assert.equal(mentions([{text:'周工复核'}], {name:'周明',alias:'周工'}).length, 1);
 });
 
+test('provider changes keep custom IDs separate and project lookup never selects a hosted fallback', () => {
+  const { switchProvider, searchReason } = load('model-selection');
+  const s = { cloudProvider: 'custom', cloudModel: 'team/version-9', cloudDisclosureAccepted: true };
+  const drafts = new Map();
+  switchProvider(s, 'openai', drafts);
+  assert.equal(s.cloudModel, '');
+  assert.equal(s.cloudDisclosureAccepted, false);
+  s.cloudModel = 'explicit-choice';
+  switchProvider(s, 'custom', drafts);
+  assert.equal(s.cloudModel, 'team/version-9');
+  const en = (_, value) => value;
+  assert.match(searchReason(undefined, en), /Save answers is off/);
+  assert.match(searchReason({ configured: true, isCloud: true }, en), /No cloud fallback/);
+  assert.match(searchReason({ configured: false }, zh => zh), /请配置本机模型/);
+  assert.equal(searchReason({ configured: true, isCloud: false }, en), '');
+});
+
 test('meeting titles suggest one literal project without guessing between customers', () => {
   const { projectMatch } = load('project-match');
   const projects = {a:'North', b:'北辰', c:'AC+'};
