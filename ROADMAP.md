@@ -14,6 +14,8 @@ Try a call with synthetic audio on a Mac. Can you record both sides without shar
 
 ## Call reminders
 
+[#43](https://github.com/andrewdeng318/OpenGlance/issues/43) · [Review live speakers](docs/guide.md#live-speakers) on a shared input. Optional local suggestions stay out of the archive until confirmed.
+
 [#38](https://github.com/andrewdeng318/OpenGlance/issues/38) · [Use the in-call shortcuts](docs/live-catch-up.md) for a five-minute recap, a suggested question or open actions with separate call and project excerpts.
 
 [Prepare a meeting #32](https://github.com/andrewdeng318/OpenGlance/issues/32) and [protect a recording #33](https://github.com/andrewdeng318/OpenGlance/issues/33) share one [opt-in setting](docs/guide.md#call-reminders). A local activity check offers a choice at each end of a call. Recording and saving always require a user action. See the issues for verification and supported apps.

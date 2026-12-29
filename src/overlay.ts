@@ -989,6 +989,46 @@ function showCaptionOptions(anchor: HTMLElement, snap: AppSnapshot) {
   menu.style.top = Math.max(4, Math.min(bounds.bottom + 3, innerHeight - menu.offsetHeight - 5))+'px';
 }
 
+function editSpeaker(snap: AppSnapshot, id: string, time: string) {
+  const session = snap.sessionId;
+  if (!session) return;
+  const zh = snap.settings.language === 'zh';
+  const selected = Number(snap.speakerNames[id]?.split(' ')[1]) || snap.speakerHints[id] || 0;
+  const menu = document.createElement('dialog');
+  menu.className = 'caption-menu speaker-menu';
+  menu.setAttribute('aria-labelledby', 'speaker-title');
+  menu.innerHTML = `<form method="dialog">
+    <strong id="speaker-title">${zh ? '校正本段发言人' : 'Label this turn'} · ${esc(time)}</strong>
+    <small>${zh ? '建议编号仅在同一音频片段内有效，跨片段可能重排。请核对后再保存。' :
+      'Suggestions can restart with each audio clip. Confirm the number for this meeting.'}</small>
+    <div class="speaker-choices">${[1,2,3,0].map(n => `<button type="button" data-speaker="${n}">
+      ${n ? (zh ? '发言人 ' : 'Speaker ') + n : zh ? '不标注' : 'Unlabeled'}</button>`).join('')}</div>
+    <select aria-label="${zh ? '其他编号' : 'Other number'}"><option value="">${zh ? '其他编号' : 'Other number'}</option>
+      ${Array.from({length:13}, (_,i) => `<option value="${i+4}">${zh ? '发言人' : 'Speaker'} ${i+4}</option>`).join('')}</select>
+    <small>${zh ? '不识别身份，不推断负责人。' : 'No identity or assignment is inferred.'}</small>
+    <div class="speaker-choices"><button value="cancel">${zh ? '取消' : 'Cancel'}</button>
+      <button class="apply" value="apply">${zh ? '应用编号' : 'Apply label'}</button></div></form>`;
+  const more = menu.querySelector('select')!;
+  const buttons = menu.querySelectorAll<HTMLButtonElement>('[data-speaker]');
+  let number = selected;
+  function choose(n: number) {
+    number = n;
+    buttons.forEach(b => b.setAttribute('aria-pressed', String(Number(b.dataset.speaker) === n)));
+    more.value = n > 3 ? String(n) : '';
+  }
+  buttons.forEach(b => b.onclick = () => choose(Number(b.dataset.speaker)));
+  more.onchange = () => choose(Number(more.value));
+  choose(selected);
+  menu.onclose = async () => {
+    menu.remove();
+    if (menu.returnValue !== 'apply' || session !== state.snapshot?.sessionId) return;
+    try { await api.liveSpeaker(session, null, id, number || null); }
+    catch { setNotice(zh ? '未能更新本段编号。' : 'Could not update this label.', 'amber'); render(); }
+  };
+  document.body.appendChild(menu);
+  menu.showModal();
+}
+
 function renderTranscriptRows(restoreScrollTop?: number, append = false): void {
   const pane = document.getElementById('ov-transcript');
   const rows = document.getElementById('ov-transcript-rows');
@@ -1010,10 +1050,20 @@ function renderTranscriptRows(restoreScrollTop?: number, append = false): void {
   for (const seg of incremental ? state.segments.slice(-1) : state.segments) {
     const row = document.createElement('div');
     row.className = 'tx-row';
-    const ch = document.createElement('span');
+    const snap = state.snapshot;
+    const zh = snap.settings.language === 'zh';
+    const name = snap.speakerNames?.[seg.segmentId];
+    const hint = snap.speakerMode && snap.speakerHints?.[seg.segmentId];
+    const ch = document.createElement('button');
+    ch.type = 'button';
     ch.className = 'tx-channel';
-    ch.textContent = seg.channel === 'system_audio' ? d.ovSys : d.ovMic;
-    ch.title = seg.channel === 'system_audio' ? d.chSys : d.chMic;
+    ch.textContent = name ? (zh ? name.replace(/^Speaker /, '发言人 ') : name) :
+      hint ? (zh ? '发言人 ' : 'Speaker ') + hint + '?' : seg.channel === 'system_audio' ? d.ovSys : d.ovMic;
+    if (name || hint) ch.classList.add(name ? 'confirmed' : 'suggested');
+    ch.title = (seg.channel === 'system_audio' ? d.chSys : d.chMic) + (zh ? ' · 校正发言人' : ' · Edit speaker');
+    ch.disabled = !['active','paused'].includes(snap.sessionPhase);
+    ch.setAttribute('aria-haspopup', 'dialog');
+    ch.onclick = () => editSpeaker(snap, seg.segmentId, ch.querySelector('time')?.textContent ?? '');
     if (seg.timestamp) {
       const time = document.createElement('time');
       time.textContent = new Date(seg.timestamp).toLocaleTimeString('en-GB', { hour12: false });
@@ -1199,6 +1249,8 @@ function render(): void {
       <div class="overlay-split">
         <section id="ov-transcript" class="transcript-pane" aria-label="${esc(d.ovTranscriptLabel)}">
           <div class="tx-heading"><span>${esc(d.ovTranscriptLabel)}</span>
+          ${(isActive || isPaused) && snap.localSpeech && !tpl?.manual ? `<button type="button" class="btn btn-xs" id="ov-speakers"
+            aria-pressed="${snap.speakerMode}">${zh ? '区分发言人' : 'Speakers'} · ${snap.speakerMode ? zh ? '开' : 'On' : zh ? '关' : 'Off'}</button>` : ''}
           ${isActive && !tpl?.manual ? `<button type="button" class="btn btn-xs" id="ov-captions" aria-haspopup="dialog"
             aria-pressed="${!!captionStream}" ${captionPending ? 'disabled' : ''}>
             ${zh ? '本地双语' : 'Local captions'} · ${captionStream ? {auto:'中 ⇄ EN',chinese:'→ 中',english:'→ EN'}[captionStream.mode] : zh ? '关' : 'Off'} ▾</button>` : ''}</div>
@@ -1262,6 +1314,15 @@ function render(): void {
     </div>
   `;
 
+  document.getElementById('ov-speakers')?.addEventListener('click', async () => {
+    if (!snap.sessionId) return;
+    try {
+      await api.liveSpeaker(snap.sessionId, !snap.speakerMode, null, null);
+      if (!snap.speakerMode) setNotice(zh ? '本地服务支持时显示临时编号。点击每段左侧可核对，跨片段编号可能变化。' :
+        'Local speech support required. Click a label to review it. Numbers may restart per clip.');
+    } catch { setNotice(zh ? '未能切换发言人区分。' : 'Could not switch speaker suggestions.', 'amber'); }
+    if (snap.sessionId === state.snapshot?.sessionId) render();
+  });
   document.getElementById('ov-captions')?.addEventListener('click', e => showCaptionOptions(e.currentTarget as HTMLElement, snap));
   const splitEl = root.querySelector('.overlay-split') as HTMLElement | null;
   const splitterEl = document.getElementById('ov-split');
@@ -1687,8 +1748,9 @@ async function boot(): Promise<void> {
     const pane = document.getElementById('ov-transcript');
     if (pane && state.autoScrollTx) setScrollTopSafe(pane, pane.scrollHeight, 'tx');
   });
-  await api.onTranscriptSegment((seg, sessionId) => {
+  await api.onTranscriptSegment((seg, sessionId, hint) => {
     if (!sessionId || state.snapshot?.sessionId !== sessionId || state.segments.some(s => s.segmentId === seg.segmentId)) return;
+    if (hint && state.snapshot.speakerMode) state.snapshot.speakerHints[seg.segmentId] = hint;
     const last = state.segments.at(-1);
     const append = !last || Date.parse(seg.timestamp) >= Date.parse(last.timestamp);
     if (append) {
@@ -1764,6 +1826,7 @@ function syncFromSnapshot(snap: AppSnapshot): void {
   }
   clockSync = performance.now();
   const sessionChanged = state.snapshot?.sessionId !== snap.sessionId;
+  if (sessionChanged || !['active','paused'].includes(snap.sessionPhase)) document.querySelector<HTMLDialogElement>('.speaker-menu')?.close();
   if (!['active','paused'].includes(snap.sessionPhase) || sessionChanged || snap.pendingSnapshotId ||
       snap.aiStatus==='queued' || snap.aiStatus==='streaming' ||
       JSON.stringify(state.snapshot?.questionScope)!==JSON.stringify(snap.questionScope)) clearCues();

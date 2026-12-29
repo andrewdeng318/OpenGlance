@@ -12,12 +12,13 @@ mod platform;
 mod meeting;
 mod review;
 mod series;
+mod speakers;
 mod state;
 
 use crate::state::{
     AiRequestStatus, AnswerRecord, AppSnapshot, AppState, ArchiveOutcome, ArchiveStatus,
     AudioDeviceInfo, CloudProvider, ConnectionTestResult, ContextPack, ContextPreview,
-    CredentialStatus, MountedContext, MountedContextMeta, PendingSnapshot, PendingSnapshotPreview,
+    CredentialStatus, ModelMode, MountedContext, MountedContextMeta, PendingSnapshot, PendingSnapshotPreview,
     PermissionReport, ProtectionStatus, SaveContextPackInput, SessionPhase, SessionRecord,
     SessionSummary, Settings, ShortcutConfig, ShortcutRegistration,
 };
@@ -135,6 +136,10 @@ async fn build_snapshot(app: &AppHandle, state: &Arc<AppState>) -> AppSnapshot {
     let mut local = guard.settings.clone();
     local.model_mode = state::ModelMode::Local;
     AppSnapshot {
+        local_speech: guard.live().model_mode != ModelMode::Cloud,
+        speaker_mode: guard.current_session.as_ref().is_some_and(|s|s.live_speakers.enabled),
+        speaker_hints: guard.current_session.as_ref().map(|s|s.live_speakers.hints.clone()).unwrap_or_default(),
+        speaker_names: guard.current_session.as_ref().map(|s|s.speaker_names.clone()).unwrap_or_default(),
         caption_epoch: guard.caption_epoch,
         question_scope: ai::QuestionScope::current(&guard),
         local_destination: context::current_llm_destination(&local),
@@ -1547,6 +1552,7 @@ pub fn run() {
             resume_session,
             end_session,
             captions::set_live_captions,
+            speakers::live_speaker,
             ask_question,
             live_cues,
             capture_snapshot,

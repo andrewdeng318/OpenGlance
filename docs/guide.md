@@ -30,6 +30,12 @@ Click the pointer icon in the macOS overlay toolbar to let clicks reach the wind
 
 The blue **Hide Overlay** button in Preferences and the crossed-eye icon in the expanded or compact overlay hide the window. The meeting keeps running. Choose **Open Overlay** or press the registered toggle shortcut (Command-Shift-O by default) to restore it.
 
+## Live speakers
+
+Click a transcript source to label or correct that turn, even when paused or using a speech service without speaker support. Choose **Unlabeled** to clear it. Only confirmed numbers follow the transcript into saved records. They do not assign tasks or identify people.
+
+For a local transcription endpoint that supports `diarized_json`, turn **Speakers** on for this meeting. Suggestions carry a question mark. A number is only meaningful within one audio clip and can restart on the next clip. Review each turn before applying a meeting number. Overlapping or low-confidence speech stays unnamed. Turning suggestions off clears hints and keeps manual corrections. A service rejecting those options can still return a plain transcript.
+
 ## Speech language
 
 In Models & Audio, choose automatic detection for speakers who switch languages between turns. Local and hybrid modes request detection on every segment, even when whisper.cpp starts with a fixed default. If a local service rejects the language field with a validation error, OpenGlance can retry once without it on the same loopback endpoint. Cloud detection omits the language field. For local automatic detection, a pause of 550 ms after at least 1.5 seconds of speech can start a new segment. Set English or Chinese explicitly for short utterances or a single-language meeting. Detection does not translate speech and may miss language switches within a sentence.
