@@ -62,7 +62,7 @@ New archives use the full meeting ID. Older short filenames still open without m
 
 In Local Only mode, configure an OpenAI-compatible loopback model to generate notes automatically after a successful Save & End. Disable this in Archive & Privacy if preferred. Creating notes and follow-ups requires saving AI questions and answers. Opening history never starts inference. Cloud and Hybrid requests require a separate confirmation for each review action.
 
-For a local summary over 60,000 input characters, OpenGlance groups speech and saved answers into up to 12 ordered sections, then combines their drafts into one record. Each request must fit the configured model. Cancelling or failing a section leaves earlier notes intact. Section drafts stay in memory. Cloud requests and follow-up questions retain the single-request limit.
+For local notes or follow-ups over 60,000 input characters, OpenGlance groups the selected evidence into up to 12 ordered sections. A follow-up looks for evidence relevant to the same question in each section, then combines the results into a single answer. Each request must fit the configured model. Section drafts stay in memory. Cancelling or failing a section leaves the existing notes and answers intact. Cloud requests retain the single-request limit.
 
 Choose notes only, transcript only, or the available meeting text for a follow-up. The model receives no image files or audio. Markdown-only archives support transcript extraction from standard OpenGlance entries. Review results live beside the local archive in a private `.review` file and stay out of the optional mirror. Removing the local record also removes its review. A separate context pack you saved from that record remains in your library.
 
