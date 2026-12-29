@@ -56,7 +56,7 @@ pub(super) struct View {
     pub(super) labels: BTreeMap<String, Label>,
     open_sources: BTreeMap<String, Vec<Uuid>>,
     comparisons: Comparisons,
-    text: String,
+    pub(super) text: String,
     estimated_tokens: usize,
     source_ids: Vec<Uuid>,
 }
@@ -325,6 +325,7 @@ pub(super) fn confirm(dir: &Path, request: Approval, language: Language) -> Resu
 }
 
 pub async fn invalidate(app: &AppHandle, state: &Arc<AppState>, key: &str) {
+    super::access::revalidate(app);
     if state.inner.lock().await.context_source_changed(key, None) {
         crate::broadcast_snapshot(app, state);
     }

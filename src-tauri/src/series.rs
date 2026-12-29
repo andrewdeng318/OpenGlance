@@ -1,4 +1,5 @@
 //! Private series membership, approved briefs and spelling rules. Consent is never persisted here.
+pub(crate) mod access;
 pub(crate) mod actions;
 pub(crate) mod brief;
 pub(crate) mod contacts;

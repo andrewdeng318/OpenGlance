@@ -124,6 +124,14 @@ The standard path sends 25-second chunks. **Group speakers** sends the whole rec
 
 Set the meeting start time and optionally choose a series. **Save as new** requires transcript saving and JSON export. It creates a separate local record with your reviewed names and leaves the source file untouched. The mirror folder is skipped. To compare another pass with the saved version, change the model and transcribe again before closing. Leaving the workspace discards unsaved revisions.
 
+## Local agent access
+
+Open a project, then choose **Manage → Local agent access**. Check the exact text, remove sensitive details from the source before approving, name the client and choose **Authorize**. The preview uses the same local redaction as context packs. Redaction cannot recognize every secret. The label is for your reference. The key is a bearer credential, so use a trusted client and clear the clipboard after copying.
+
+Set `OPENGLANCE_GRANT` in that client's private environment. Launch the executable inside the app bundle with `--mcp` using MCP stdio (2025-11-25). List resources and read `openglance://project/brief` for the approved Markdown and inline [M1] citations. There are no meeting, transcript, draft, credential or write tools. Running the helper does not start the desktop app or capture audio.
+
+Keep the desktop app running. Each read checks the grant, current approved revision and saving preference through a private Unix socket. No network port is opened. Changes to the approved text require a new grant. Reissuing replaces the single active key for the project. **Revoke access** blocks subsequent reads, including on an existing client. Quitting ends all grants. A client may retain text it has already read.
+
 ## Stack
 
 - **Desktop shell & native layer**: Tauri 2 + Rust (`edition = "2024"`)
