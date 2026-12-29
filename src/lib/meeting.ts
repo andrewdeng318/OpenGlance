@@ -5,6 +5,7 @@ import { esc } from './dom';
 import { ICON } from './icons';
 import { seriesApi } from './series-api';
 import { prepareBrief, type SeriesChoice } from './meeting-brief';
+import type { Agenda } from './series-api';
 import type { MeetingTemplate, MeetingStart, ContextPack } from './types';
 
 type Rule = Pick<MeetingTemplate,'id'|'name'|'source'|'trigger'|'sections'> & { instruction: string };
@@ -22,7 +23,7 @@ function readRules(): Rule[] {
     && sources.includes(r.source) && triggers.includes(r.trigger) && Array.isArray(r.sections) && r.sections.every((s:unknown)=>typeof s==='string'));
 }
 
-export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: MeetingTemplate, initialSeries?: string, initialFocus?: string) {
+export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: MeetingTemplate, initialSeries?: string, initialFocus?: string | Agenda) {
   const snap = await api.getSnapshot();
   if (!['idle','ended'].includes(snap.sessionPhase) || document.querySelector('.meeting-picker')) return;
   const s = snap.settings;
@@ -138,7 +139,7 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
           ${docs.map(d=>`<span class="chip"><span>${esc(d.title)}</span></span>`).join('')||`<span class="sub">${tr('未选择，不沿用上一场资料','None selected. No carry-over.')}</span>`}</div>
           ${button('materials',tr('选择资料','Select materials'),'link')}</div>
           <div class="row"><span>${seriesLabel}</span><span class="sub">${ephemeral?tr('仅会中模式不关联系列','Unavailable in live-only mode'):
-            series?esc(series.name)+' · '+(series.brief?(series.focusId?tr('跟进单场','Follow-up'):tr('已确认的简报','Approved brief'))+' · '+tokens()+' tokens':linkOnly):tr('独立会议','Standalone meeting')}</span>
+            series?esc(series.name)+' · '+(series.brief?(series.agenda?tr('会前议程','Agenda'):series.focusId?tr('跟进单场','Follow-up'):tr('已确认的简报','Approved brief'))+' · '+tokens()+' tokens':linkOnly)+(series.vocabularyVersion?tr(' · 术语纠错',' · Glossary'):''):tr('独立会议','Standalone meeting')}</span>
             ${button('series',series?tr('查看或更改','Review or change'):tr('选择系列','Choose series'),'link',ephemeral)}</div>
           <div class="row"><span>${storage}</span>${group(storage,[['private',tr('仅会中','Live only')],['notes',s.saveAnswers?tr('生成纪要','Notes'):tr('仅留档','Archive')]],ephemeral?'private':'notes')}
           <span class="sub">${ephemeral?tr('结束后清空，不写入本地归档','Cleared on end. No local archive.'):archiveNote}</span></div>
@@ -154,14 +155,14 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
       <div class="actions">${button('close',action?tr('取消','Cancel'):tr('关闭','Close'),'outline')}${action?button(action,ok,'solid'):''}</div>`;
     if (!pop.open) pop.showModal();
   }
-  async function pickSeries(id?: string, focusId?: string) {
+  async function pickSeries(id?: string, focusId?: string | Agenda) {
     if(busy)return;
     busy=true;
     app.inert=pop.inert=true;
     try { await showSeries(id,focusId); }
     finally { app.inert=pop.inert=busy=false; }
   }
-  async function showSeries(id?: string, focusId?: string) {
+  async function showSeries(id?: string, focusId?: string | Agenda) {
     const book = await seriesApi.book();
     if (!dialog.open) return;
     if (!id) {
@@ -236,7 +237,8 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
     const {instruction,...fields}=rule;
     return {template:{...fields,manual,cloud,ephemeral},instruction:rule.id==='custom'?instruction:'',
       series: series && !ephemeral ? {id:series.id,title:series.title,version:series.brief?.version??null,
-        focusId:series.focusId,cloudConfirmed:cloud&&confirmed} : undefined,
+        focusId:series.focusId,agendaKeys:series.agenda?.keys,vocabularyVersion:series.vocabularyVersion,
+        cloudConfirmed:cloud&&confirmed} : undefined,
       packs:docs.map(({id,updatedAt})=>({id,updatedAt})),destinationKey:destination().key,
       enableSystem,expectedSystemMode:enableSystem?'screen_capture_kit':s.systemAudioMode};
   }
@@ -299,6 +301,7 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
             <p>${automatic()?tr('自动发送匹配的发言，以及手动问题和所选上下文。','Send matching utterances automatically, manual questions and chosen context.'):tr('只在提问时发送问题和所选上下文。','Send questions and selected context on demand.')}</p>
             <p>${tr('本次资料','Materials')} · ${esc(docs.map(d=>d.title).join(' · ')||tr('无','None'))}</p>
             ${series?.brief?`<p>${tr('以下系列简报将随问题发送','This brief will accompany questions')} · ${esc(series.name)} · ${tokens()} tokens</p><pre>${esc(series.brief.text)}</pre>`:''}
+            ${series?.vocabularyVersion?`<p>${tr('已启用术语纠错。发送的转写可能包含纠正后的术语。','Glossary enabled. Shared transcripts may include corrected terms.')}</p>`:''}
             ${rule.id==='custom'?`<p>${esc(rule.instruction)}</p>`:''}
             <p>${tr('手动提问默认不附带转写。勾选「附带转写」后，普通问题会附上最近 18 条转写。','Manual questions exclude transcripts by default. Enabling Transcript attaches up to 18 recent turns to ordinary questions.')}</p>
             <p>${tr('语音在本地转写。系统音频可能包含其他应用。会后云端总结另行确认。','Speech is transcribed locally. System audio may include other apps. Confirm cloud recaps separately.')}</p>`,

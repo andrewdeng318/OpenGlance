@@ -14,6 +14,7 @@ pub struct Term {
 
 #[derive(Serialize)]
 pub struct Vocabulary {
+    revision: Uuid,
     version: String,
     terms: Vec<Term>,
 }
@@ -113,6 +114,7 @@ fn update(
     }
     let terms = lib.vocabulary.remove(&id).unwrap_or_default();
     Ok(Vocabulary {
+        revision: lib.revision.ok_or("stale")?,
         version: digest(&(id, &terms)),
         terms,
     })

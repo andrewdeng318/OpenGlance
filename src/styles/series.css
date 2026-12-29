@@ -206,7 +206,12 @@ dialog [role=alert]:not(:empty) { color: var(--warn-text); padding: 8px 16px; }
 .es-ask [role=status]:empty { display: none; }
 .es-ask .btn:disabled { opacity: .55; cursor: default; }
 .tab-btn[aria-selected=true] { color: var(--accent-text); }
-.tabs { overflow-x: auto; }
+.tabs { overflow-x: auto; flex-wrap: wrap; row-gap: 0; }
+.agenda-tools { flex-wrap: wrap; }
+.agenda h3 { margin: 14px 0 0; font-size: 13px; }
+.agenda .entry label { display: flex; align-items: baseline; gap: 8px; flex: 1; min-width: 0; cursor: pointer; }
+.agenda .entry .agenda-refs { display: flex; gap: 4px; flex-wrap: wrap; max-width: 32%; flex: none; justify-content: flex-end; }
+.agenda-refs button { font: inherit; font-size: 11px; cursor: pointer; }
 .ws-body.task-board { display: flex; flex-direction: column; padding: 0; font-size: 12px; }
 .task-toolbar, .task-filters, .task-meta, .task-detail footer { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; }
 .task-toolbar { padding: 8px 12px; border-bottom: 1px solid var(--border); }
