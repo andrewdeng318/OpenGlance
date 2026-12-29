@@ -139,13 +139,13 @@ async fn answer(
     job: &CancelHandle,
 ) -> Result<Answer, String> {
     let target = &req.target;
-    let data = snapshot(dir, state, target).await?;
     let packs = if req.files.is_empty() {
         Vec::new()
     } else {
         let _io = state.context_lock.lock().await;
         context::approved_materials(library, target.series_id)?
     };
+    let data = snapshot(dir, state, target).await?;
     let (body, allowed) = input(&data, req, &packs)?;
     let settings = local(state.inner.lock().await.settings.clone(), target)?;
     let language = if settings.language == Language::Zh {
@@ -204,9 +204,7 @@ pub async fn ask_series(
     let dir = archive::sessions_dir(&app)?;
     let library = context::context_packs_path(&app)?;
     run_job(&state, &request.target, async |job| {
-        if request.files.is_empty() {
-            return answer(&dir, &library, &state, &request, job).await;
-        }
+        // A membership change can invalidate notes even when no files are selected.
         let changed = state.material_change.notified();
         let _lease = state.material_access.read().await;
         tokio::select! {

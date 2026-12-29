@@ -1153,6 +1153,7 @@ async fn delete_saved_session(
     session_id: String,
 ) -> Result<bool, String> {
     require_main_window(&window)?;
+    let _edit = state.edit_materials().await;
     let _archive_guard = state.archive_lock.lock().await;
     if let Some((_, job)) = state.review_jobs.lock().await.active.get(&session_id) {
         job.cancel();
