@@ -1,0 +1,153 @@
+import { api } from './api';
+import { esc } from './dom';
+import { searchNotes, seriesApi, type Evidence, type Label, type SeriesAnswer } from './series-api';
+import type { LlmDestination } from './types';
+
+interface Options {
+  id: string;
+  data: Evidence;
+  local: LlmDestination;
+  tr: (zh: string, en: string) => string;
+  names: Record<Label, string>;
+  heading: (id: string) => string;
+}
+
+export function mountSearch(root: HTMLElement, { id, data, local, tr, names, heading }: Options) {
+  const chosen = new Set<number>();
+  const ready = data.sources.filter(s => s.status === 'ready').length;
+  const available = local.configured && !local.isCloud;
+  let pending = '';
+  let answer: SeriesAnswer | undefined;
+  const tags = [...new Set(data.items.map(i => i.heading).filter(Boolean))].slice(0, 4);
+  root.classList.add('evidence-search');
+  root.innerHTML = `<div class="es-filters">
+    <input class="text-input" type="search" maxlength="120" aria-label="${tr('搜索本系列','Search this series')}"
+      placeholder="${tr('搜索决策、日期、待办…','Search decisions, dates, actions…')}">
+    <div class="es-row"><span>${tr('只检索本系列的已保存纪要','Saved notes in this series')} · ${ready}/${data.sources.length}
+    ${ready < data.sources.length ? `<button data-do="records" class="es-link">${tr('查看缺失','Review gaps')}</button>` : ''}</span>
+    <span class="es-tags">${tags.map(tag => `<button class="es-tag" data-tag="${esc(tag)}">${esc(tag)}</button>`).join('')}</span></div>
+    </div><div class="es-tools es-row"></div><section class="es-results"></section>
+    <form class="es-ask">
+    <div class="es-row"><label for="es-question">${tr('向本地模型提问','Ask locally')} <span class="es-count"></span></label>
+    <span class="es-selection"></span></div>
+    <div class="es-row"><input class="text-input" id="es-question" maxlength="1500"
+      placeholder="${tr('这个决定后来有什么变化？','What changed since the original decision?')}">
+    <button type="submit" class="btn btn-primary"></button></div>
+    <small>${available ? esc(local.model)+' · '+esc(local.endpoint)+' · '+tr('仅发送问题和勾选的摘录','Question and selected excerpts only')
+      : tr('仅搜索。请先配置本地模型。','Search only. Configure a local model to ask questions.')}</small>
+    <div role="status"></div></form>`;
+  const query = root.querySelector<HTMLInputElement>('[type=search]')!;
+  const question = root.querySelector<HTMLInputElement>('#es-question')!;
+  const results = root.querySelector<HTMLElement>('.es-results')!;
+  const tools = root.querySelector<HTMLElement>('.es-tools')!;
+  const status = root.querySelector<HTMLElement>('[role=status]')!;
+  const submit = root.querySelector<HTMLButtonElement>('[type=submit]')!;
+  const selection = root.querySelector<HTMLElement>('.es-selection')!;
+  const chip = (n: number) => `<button type="button" class="es-tag" data-ref="${n}">E${n}</button>`;
+  const sources = (n: number) => data.items[n - 1].sources.map(s =>
+    `<button type="button" class="es-link" data-do="cite:${esc(s)}">M${data.sources.findIndex(i => i.sessionId === s) + 1} · ${heading(s)}</button>`).join(' ');
+
+  function controls() {
+    root.querySelector('.es-count')!.textContent = `${chosen.size} / 8`;
+    selection.innerHTML = [...chosen].map(chip).join('');
+    submit.textContent = pending ? tr('停止','Stop') : tr('询问本地模型','Ask locally');
+    submit.disabled = !pending && (!available || !chosen.size || !question.value.trim());
+    query.disabled = question.disabled = !!pending;
+    tools.inert = selection.inert = results.inert = !!pending;
+    root.querySelector<HTMLElement>('.es-tags')!.inert = !!pending;
+  }
+
+  function list() {
+    answer = undefined;
+    const matches = searchNotes(data, query.value);
+    const terms = query.value.trim().split(/\s+/).filter(Boolean).map(s => s.replace(/[.*+?^\x24{}()|[\]\\]/g, '\\$&'));
+    const mark = (text: string) => terms.length
+      ? text.split(new RegExp('('+terms.join('|')+')','ig')).map((s,i) => i%2 ? `<mark>${esc(s)}</mark>` : esc(s)).join('') : esc(text);
+    tools.innerHTML = `<span>${tr('匹配','Matches')} ${matches.length}</span><div>
+      <button class="es-link" data-clear>${tr('清空已选','Clear')}</button>
+      <button class="es-link" data-all>${tr('选取匹配项（最多 8 条）','Select matches (up to 8)')}</button></div>`;
+    results.innerHTML = matches.map(item => `<article data-number="${item.number}">
+      <label><input type="checkbox" value="${item.number}"><strong>E${item.number}</strong><span>${mark(item.text)}</span></label>
+      <div class="es-source">${sources(item.number)} ${item.label ? `<span>${names[item.label]}</span>` : ''}</div>
+      </article>`).join('') || `<p class="quiet">${tr('没有匹配的纪要，请换个关键词。','No matching notes. Try different words.')}</p>`;
+    tools.querySelector('[data-clear]')!.addEventListener('click', () => { chosen.clear(); update(); });
+    tools.querySelector('[data-all]')!.addEventListener('click', () => {
+      for (const m of matches) { if (chosen.size === 8) break; chosen.add(m.number); }
+      update();
+    });
+    update();
+  }
+
+  function update() {
+    for (const box of results.querySelectorAll<HTMLInputElement>('input')) {
+      box.checked = chosen.has(Number(box.value));
+      box.disabled = !box.checked && chosen.size >= 8;
+    }
+    status.textContent = '';
+    controls();
+  }
+
+  function showAnswer(result: SeriesAnswer, prompt: string) {
+    answer = result;
+    tools.innerHTML = `<button class="es-link" data-back>‹ ${tr('返回搜索结果','Back to results')}</button>
+      <span>${esc(result.model)} · ${chosen.size} ${tr('条已选摘录','selected excerpts')}</span>`;
+    tools.querySelector('[data-back]')!.addEventListener('click', list);
+    const text = result.text.split(/(\[E\d+\])/).map((s,i) => i%2 ? chip(Number(s.slice(2,-1))) : esc(s)).join('');
+    results.innerHTML = `<div class="es-answer"><b>${esc(prompt)}</b><p>${text}</p>
+      ${result.citations.map(n => `<div>${chip(n)} ${sources(n)}</div>`).join('')}</div>`;
+    results.scrollTop = 0;
+  }
+  root.addEventListener('click', event => {
+    const button = (event.target as HTMLElement).closest('button');
+    if (!button || pending) return;
+    if (button.dataset.tag) { query.value = button.dataset.tag; list(); }
+    if (button.dataset.ref) {
+      const ref = Number(button.dataset.ref);
+      if (!Number.isInteger(ref) || !chosen.has(ref)) return;
+      if (!results.querySelector(`[data-number="${ref}"]`)) { query.value = ''; list(); }
+      const box = results.querySelector<HTMLInputElement>(`[data-number="${ref}"] input`);
+      box?.scrollIntoView({block:'center'});
+      box?.focus();
+    }
+  });
+  query.oninput = list;
+  question.oninput = () => { if (answer) list(); else controls(); };
+  results.onchange = e => {
+    const box = e.target as HTMLInputElement;
+    if (box.checked && chosen.size < 8) chosen.add(Number(box.value));
+    else chosen.delete(Number(box.value));
+    update();
+  };
+  function cancel() {
+    if (pending) void api.cancelReview('series:'+id,pending).catch(() => {});
+    pending = '';
+  }
+  root.querySelector('form')!.onsubmit = async e => {
+    e.preventDefault();
+    if (pending) { cancel(); controls(); status.textContent = tr('已停止','Stopped'); return; }
+    if (submit.disabled) return;
+    const prompt = question.value.trim();
+    const request = pending = crypto.randomUUID();
+    controls();
+    status.textContent = tr('正在核对已选摘录…','Checking the selected excerpts…');
+    try {
+      const result = await seriesApi.ask(id, data, request, local.key, [...chosen].map(n => data.items[n-1].key), prompt);
+      if (pending !== request) return;
+      showAnswer(result, prompt);
+      status.textContent = tr('回答已生成，点击编号核对原文。','Answer ready. Select a citation to check its source.');
+    } catch (err) {
+      if (pending !== request) return;
+      const errors: Record<string,string> = {
+        citation:tr('回答缺少有效引用，请重试。','No valid citations. Try again.'),
+        large:tr('所选内容过长，请减少摘录。','Choose fewer excerpts.'),
+        stale:tr('纪要有更新，请重新打开系列。','Notes changed. Reopen this series.'),
+        destination:tr('模型已变更，请重新打开系列。','Model changed. Reopen this series.'),
+      };
+      status.textContent = errors[String(err)] ?? tr('未能回答，请检查本地模型。','Check your local model and try again.');
+    } finally {
+      if (pending === request) { pending = ''; controls(); }
+    }
+  };
+  list();
+  return cancel;
+}

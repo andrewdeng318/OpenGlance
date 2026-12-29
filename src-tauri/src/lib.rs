@@ -1505,6 +1505,7 @@ pub fn run() {
             series::actions::series_actions,
             series::series_evidence,
             series::brief::draft_series_brief,
+            series::brief::ask::ask_series,
             series::edition::approve_series_brief,
             delete_saved_session,
             list_context_packs,
