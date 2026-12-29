@@ -22,7 +22,7 @@ export interface MeetingTemplate {
 }
 
 export interface MeetingStart {
-  series?: {id: string; title: string; version: string | null; cloudConfirmed: boolean};
+  series?: {id: string; title: string; version: string | null; focusId?: string; cloudConfirmed: boolean};
   template: MeetingTemplate;
   instruction: string;
   packs: Pick<ContextPack, 'id' | 'updatedAt'>[];

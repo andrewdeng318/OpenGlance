@@ -49,3 +49,22 @@ pre { font:inherit; user-select:text; white-space:pre-wrap; overflow-wrap:anywhe
 .preview p { white-space:pre-line; color:var(--tx) }
 @media(max-width:820px) { #app{grid-template-columns:164px minmax(0,1fr)} .content,.bar,.bottom{padding-inline:14px} .row{gap:7px} .group button{padding-inline:8px} }
 button[data-do^="link-"] { white-space: normal; overflow-wrap: anywhere; text-align: left }
+dialog:has(> #meeting-brief) { width:min(580px,94vw); padding:19px 22px }
+#meeting-brief .field { display:flex; align-items:center; gap:12px; white-space:nowrap }
+#meeting-brief .field input { flex:1 }
+.prep-controls, .prep-controls label { display:flex; align-items:center; gap:6px }
+.prep-controls { justify-content:space-between; flex-wrap:wrap; margin:14px 0 8px; font-size:12px }
+.prep-controls input { accent-color:var(--accent) }
+#follow-meeting { width:100%; min-width:0; font-size:12px; text-overflow:ellipsis }
+.prep-scroll { overflow:auto; max-height:clamp(170px,calc(92vh - 255px),400px); user-select:text; padding-right:3px }
+.prep-scroll p { margin:7px 0; font-size:12px }
+.prep-card { border:1px solid var(--line); background:var(--bg); padding:12px 14px; border-radius:10px }
+.prep-card h3 { font-size:12px; font-weight:600; color:var(--sub) }
+.prep-card h3:not(:first-child) { padding-top:10px; border-top:1px solid var(--line); margin-top:10px }
+.prep-scroll ul { padding:0; margin:0; list-style:none }
+.prep-scroll li { margin-top:6px }
+.prep-tag, .prep-links button { font-size:11px; padding:2px 5px; border-radius:5px; background:var(--tint); color:var(--accent) }
+.prep-tag { margin-right:6px }
+.prep-links button { margin-left:3px; font-variant-numeric:tabular-nums }
+.prep-scroll summary { color:var(--accent); font-size:12px; cursor:pointer; padding-top:10px }
+.prep-scroll pre { max-height:none }

@@ -233,6 +233,10 @@ fn digest(data: &impl Serialize) -> String {
 }
 
 fn evidence(dir: &Path, series_id: Uuid) -> Result<Evidence, String> {
+    scoped_evidence(dir, series_id, None)
+}
+
+fn scoped_evidence(dir: &Path, series_id: Uuid, focus: Option<Uuid>) -> Result<Evidence, String> {
     let lib = load(dir)?;
     if !lib.series.contains_key(&series_id) {
         return Err("invalid".into());
@@ -321,8 +325,13 @@ fn evidence(dir: &Path, series_id: Uuid) -> Result<Evidence, String> {
         previous: None,
     };
     if let Some(history) = lib.briefs.get(&series_id) {
-        data.approved = history.current.view(&data);
-        data.previous = history.previous.as_ref().and_then(|p| p.view(&data));
+        data.approved = history.current.view(&data, focus);
+        if focus.is_none() {
+            data.previous = history.previous.as_ref().and_then(|p| p.view(&data, None));
+        }
+    }
+    if focus.is_some() && data.approved.is_none() {
+        return Err("stale".into());
     }
     Ok(data)
 }
@@ -390,15 +399,18 @@ pub async fn series_evidence(
     window: WebviewWindow,
     state: State<'_, Arc<AppState>>,
     series_id: Uuid,
+    focus_id: Option<Uuid>,
 ) -> Result<Evidence, String> {
     crate::require_main_window(&window)?;
     let _lock = state.archive_lock.lock().await;
     if !state.inner.lock().await.settings.save_answers {
         return Err("disabled".into());
     }
-    tauri::async_runtime::spawn_blocking(move || evidence(&archive::sessions_dir(&app)?, series_id))
-        .await
-        .map_err(|_| "storage")?
+    tauri::async_runtime::spawn_blocking(move || {
+        scoped_evidence(&archive::sessions_dir(&app)?, series_id, focus_id)
+    })
+    .await
+    .map_err(|_| "storage")?
 }
 
 #[cfg(test)]

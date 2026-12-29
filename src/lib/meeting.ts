@@ -3,7 +3,8 @@ import styles from '../styles/meeting.css?inline';
 import { api } from './api';
 import { esc } from './dom';
 import { ICON } from './icons';
-import { seriesApi, type Edition } from './series-api';
+import { seriesApi } from './series-api';
+import { prepareBrief, type SeriesChoice } from './meeting-brief';
 import type { MeetingTemplate, MeetingStart, ContextPack } from './types';
 
 type Rule = Pick<MeetingTemplate,'id'|'name'|'source'|'trigger'|'sections'> & { instruction: string };
@@ -21,7 +22,7 @@ function readRules(): Rule[] {
     && sources.includes(r.source) && triggers.includes(r.trigger) && Array.isArray(r.sections) && r.sections.every((s:unknown)=>typeof s==='string'));
 }
 
-export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: MeetingTemplate, initialSeries?: string) {
+export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: MeetingTemplate, initialSeries?: string, initialFocus?: string) {
   const snap = await api.getSnapshot();
   if (!['idle','ended'].includes(snap.sessionPhase) || document.querySelector('.meeting-picker')) return;
   const s = snap.settings;
@@ -62,9 +63,8 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
   if (reuse && !initial) throw new Error(tr('此自定义模板已移除，请从新建会议中选择其他模板。','This template was removed. Choose another from New meeting.'));
   let rule = initial ?? builtins[0];
   let docs: ContextPack[] = [];
-  type Choice = {id: string; name: string; title: string; brief: Edition | null};
-  let series: Choice | undefined;
-  let pending: Choice | undefined;
+  let series: SeriesChoice | undefined;
+  let pending: (() => SeriesChoice | undefined) | undefined;
   const linkOnly = tr('仅关联，不带入内容','Link only, no context');
   const seriesLabel = tr('会议系列','Meeting series');
   const tokens = () => series?.brief?.estimatedTokens ?? 0;
@@ -138,7 +138,7 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
           ${docs.map(d=>`<span class="chip"><span>${esc(d.title)}</span></span>`).join('')||`<span class="sub">${tr('未选择，不沿用上一场资料','None selected. No carry-over.')}</span>`}</div>
           ${button('materials',tr('选择资料','Select materials'),'link')}</div>
           <div class="row"><span>${seriesLabel}</span><span class="sub">${ephemeral?tr('仅会中模式不关联系列','Unavailable in live-only mode'):
-            series?esc(series.name)+' · '+(series.brief?tr('已确认的简报','Approved brief')+' · '+tokens()+' tokens':linkOnly):tr('独立会议','Standalone meeting')}</span>
+            series?esc(series.name)+' · '+(series.brief?(series.focusId?tr('跟进单场','Follow-up'):tr('已确认的简报','Approved brief'))+' · '+tokens()+' tokens':linkOnly):tr('独立会议','Standalone meeting')}</span>
             ${button('series',series?tr('查看或更改','Review or change'):tr('选择系列','Choose series'),'link',ephemeral)}</div>
           <div class="row"><span>${storage}</span>${group(storage,[['private',tr('仅会中','Live only')],['notes',s.saveAnswers?tr('生成纪要','Notes'):tr('仅留档','Archive')]],ephemeral?'private':'notes')}
           <span class="sub">${ephemeral?tr('结束后清空，不写入本地归档','Cleared on end. No local archive.'):archiveNote}</span></div>
@@ -154,14 +154,14 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
       <div class="actions">${button('close',action?tr('取消','Cancel'):tr('关闭','Close'),'outline')}${action?button(action,ok,'solid'):''}</div>`;
     if (!pop.open) pop.showModal();
   }
-  async function pickSeries(id?: string) {
+  async function pickSeries(id?: string, focusId?: string) {
     if(busy)return;
     busy=true;
     app.inert=pop.inert=true;
-    try { await showSeries(id); }
+    try { await showSeries(id,focusId); }
     finally { app.inert=pop.inert=busy=false; }
   }
-  async function showSeries(id?: string) {
+  async function showSeries(id?: string, focusId?: string) {
     const book = await seriesApi.book();
     if (!dialog.open) return;
     if (!id) {
@@ -174,16 +174,9 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
     if (!book.series[id]) throw new Error('stale');
     const data = s.saveAnswers ? await seriesApi.evidence(id) : null;
     if (!dialog.open) return;
-    const brief = data?.approved?.text ? data.approved : null;
-    const title = series?.id === id ? series.title : '';
-    pending = {id, name:book.series[id], title, brief};
-    const carry = !!brief && (series?.id !== id || !!series.brief);
-    sheet(esc(pending.name), `<label class="field">${tr('本场标题（可选）','Meeting title (optional)')}<input id="series-title" type="text" maxlength="120" value="${esc(title)}"></label>
-      ${brief?`<label class="row"><input type="radio" name="mode" id="carry" ${carry?'checked':''}>${tr('带入已确认的整合简报','Use approved brief')} · ${brief.sourceIds.length}/${data!.sources.length} ${tr('场','meetings')} · ${brief.estimatedTokens} tokens</label>
-        <pre>${esc(brief.text)}</pre>`:`<p>${tr('尚无可带入的已确认简报。可先关联，稍后在系列中整理。','No approved brief available. Link now and prepare one later.')}</p>`}
-      <label class="row"><input type="radio" name="mode" ${carry?'':'checked'}>${linkOnly}</label>
-      <p>${tr('保存并结束后自动归入此系列。切换系列会清空已选资料。','Save and end to link this meeting. Switching clears selected materials.')}</p>`,
+    sheet(esc(book.series[id]), '<div id="meeting-brief"></div>',
       'use-series',tr('确认选择','Apply'));
+    pending=await prepareBrief(pop,book,data,id,series,focusId,tr);
   }
   function edit(copy:boolean) {
     const r=copy ? rule : builtins[0];
@@ -242,7 +235,8 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
   function request(confirmed=false):MeetingStart {
     const {instruction,...fields}=rule;
     return {template:{...fields,manual,cloud,ephemeral},instruction:rule.id==='custom'?instruction:'',
-      series: series && !ephemeral ? {id:series.id,title:series.title,version:series.brief?.version??null,cloudConfirmed:cloud&&confirmed} : undefined,
+      series: series && !ephemeral ? {id:series.id,title:series.title,version:series.brief?.version??null,
+        focusId:series.focusId,cloudConfirmed:cloud&&confirmed} : undefined,
       packs:docs.map(({id,updatedAt})=>({id,updatedAt})),destinationKey:destination().key,
       enableSystem,expectedSystemMode:enableSystem?'screen_capture_kit':s.systemAudioMode};
   }
@@ -277,10 +271,10 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
       case 'series':await pickSeries();return;
       case 'standalone':if(series)docs=[];series=undefined;pop.close();break;
       case 'use-series':{
-        if(!pending || ephemeral)return;
-        if(series?.id!==pending.id)docs=[];
-        series={...pending,title:pop.querySelector<HTMLInputElement>('#series-title')!.value.trim(),
-          brief:pop.querySelector<HTMLInputElement>('#carry')?.checked ? pending.brief : null};
+        const choice=pending?.();
+        if(!choice || ephemeral)return;
+        if(series?.id!==choice.id)docs=[];
+        series=choice;
         pending=undefined;pop.close();break;
       }
       case 'materials':await materials();return;
@@ -335,7 +329,7 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
   render();
   dialog.showModal();
   if(initialSeries) {
-    try { await pickSeries(initialSeries); }
+    try { await pickSeries(initialSeries,initialFocus); }
     catch(e) { dialog.close(); throw e; }
   }
 }

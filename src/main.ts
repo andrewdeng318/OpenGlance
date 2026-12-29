@@ -2206,7 +2206,7 @@ root.addEventListener('click', async (event) => {
     case 'open-series':
       try {
         await openSeries({sessionId:target.dataset.id, open:id=>{state.tab='archive';void openSavedSession(id);},
-          continue:id=>void newMeeting(undefined,id)});
+          continue:(id,focusId)=>void newMeeting(undefined,id,focusId)});
       } catch { showToast(s.language==='zh'?'无法读取会议系列，请检查本地归档。':'Could not load meeting series. Check your archive.'); }
       break;
     case 'reuse-template':
@@ -2395,13 +2395,13 @@ window.matchMedia('(prefers-color-scheme: light)').addEventListener('change', ()
   }
 });
 
-async function newMeeting(reuse?: import('./lib/types').MeetingTemplate, seriesId?:string): Promise<void> {
+async function newMeeting(reuse?: import('./lib/types').MeetingTemplate, seriesId?:string, focusId?:string): Promise<void> {
   if (isSessionOpen() || document.querySelector('.meeting-picker')) return;
   if (isOnboarding()) { showToast(state.draft?.language === 'zh' ? '请先完成初始设置。' : 'Complete setup first.'); return; }
   try {
     await chooseMeeting(tab => {
       root.querySelector<HTMLButtonElement>(`[data-action="set-tab"][data-tab="${tab}"]`)?.click();
-    }, reuse, seriesId);
+    }, reuse, seriesId, focusId);
   } catch (e) { showToast(String(e)); }
 }
 

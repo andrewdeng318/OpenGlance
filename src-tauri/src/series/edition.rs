@@ -37,7 +37,7 @@ pub(super) struct View {
 }
 
 impl Edition {
-    pub(super) fn view(&self, data: &Evidence) -> Option<View> {
+    pub(super) fn view(&self, data: &Evidence, focus: Option<Uuid>) -> Option<View> {
         let source_ids: Vec<_> = data
             .sources
             .iter()
@@ -53,6 +53,15 @@ impl Edition {
             .map(|(i, id)| (*id, i + 1))
             .collect();
         let mut blocks = Vec::new();
+        if let Some(id) = focus {
+            let number = numbers.get(&id)?;
+            blocks.push(if self.language == Language::Zh {
+                format!("跟进 [M{number}] 的未决事项。以系列当前决定为准。")
+            } else {
+                format!("Follow up on unresolved items from [M{number}]. Keep current series decisions in effect.")
+            });
+        }
+        let mut has_open_item = false;
         for (label, zh, en) in [
             (Label::Current, "当前决定", "Current decisions"),
             (Label::Open, "待办与待确认问题", "Open work and questions"),
@@ -62,6 +71,13 @@ impl Edition {
             for item in &data.items {
                 if self.labels.get(&item.key) != Some(&label) {
                     continue;
+                }
+                // Never restore a retired decision or import another meeting's backlog.
+                if label != Label::Current {
+                    if focus.is_some_and(|id| !item.sources.contains(&id)) {
+                        continue;
+                    }
+                    has_open_item = true;
                 }
                 let refs = item
                     .sources
@@ -82,6 +98,9 @@ impl Edition {
                 };
                 blocks.push(format!("## {title}\n{}", lines.join("\n")));
             }
+        }
+        if focus.is_some() && !has_open_item {
+            return None;
         }
         let text = blocks.join("\n\n");
         Some(View {
@@ -125,7 +144,7 @@ fn confirm(dir: &Path, request: Approval, language: Language) -> Result<String, 
         labels: request.labels,
         language,
     };
-    let view = edition.view(&data).ok_or("stale")?;
+    let view = edition.view(&data, None).ok_or("stale")?;
     if view.source_ids.is_empty() {
         return Err("empty".into());
     }
@@ -188,6 +207,7 @@ pub struct Selection {
     pub title: String,
     pub id: Uuid,
     pub version: Option<String>,
+    pub focus_id: Option<Uuid>,
     #[serde(default)]
     pub cloud_confirmed: bool,
 }
@@ -205,6 +225,9 @@ impl Selection {
         }
         let title = lib.series.get(&self.id).ok_or("stale")?.clone();
         let Some(version) = &self.version else {
+            if self.focus_id.is_some() {
+                return Err("invalid".into());
+            }
             return Ok(None);
         };
         if !enabled {
@@ -213,7 +236,9 @@ impl Selection {
         if cloud && !self.cloud_confirmed {
             return Err("consent".into());
         }
-        let view = evidence(dir, self.id)?.approved.ok_or("stale")?;
+        let view = super::scoped_evidence(dir, self.id, self.focus_id)?
+            .approved
+            .ok_or("stale")?;
         if &view.version != version
             || view.text.is_empty()
             || view.estimated_tokens > context::CONTEXT_TOKEN_BUDGET
@@ -246,6 +271,83 @@ mod tests {
         state::Settings,
     };
     use serde_json::json;
+
+    #[test]
+    fn follow_up_keeps_current_decisions_and_only_the_requested_open_work() {
+        let root = std::env::temp_dir().join(format!("series-{}", Uuid::new_v4()));
+        std::fs::create_dir(&root).unwrap();
+        let library = update(
+            &root,
+            None,
+            Some(Change::Create {
+                name: "Project".into(),
+            }),
+        )
+        .unwrap();
+        let id = *library.series.keys().next().unwrap();
+        let earlier = add(
+            &root,
+            9,
+            "## Scope\n- One team\n- Confirm dates\n- Retention unresolved",
+        );
+        let latest = add(&root, 1, "## Scope\n- Two teams\n- Check budget");
+        for session in [earlier, latest] {
+            link_saved(&root, id, &session.to_string(), "Review").unwrap();
+        }
+        let data = evidence(&root, id).unwrap();
+        let labels = data
+            .items
+            .iter()
+            .map(|item| {
+                let label = match item.text.as_str() {
+                    "One team" => Label::Retired,
+                    "Two teams" => Label::Current,
+                    "Retention unresolved" => Label::Conflicting,
+                    _ => Label::Open,
+                };
+                (item.key.clone(), label)
+            })
+            .collect();
+        let full = confirm(
+            &root,
+            Approval {
+                series_id: id,
+                revision: data.revision,
+                expected: None,
+                labels,
+            },
+            Language::En,
+        )
+        .unwrap();
+        let preview = super::super::scoped_evidence(&root, id, Some(earlier))
+            .unwrap()
+            .approved
+            .unwrap();
+        assert_ne!(preview.version, full);
+        let mut selection = Selection {
+            id,
+            focus_id: Some(earlier),
+            title: String::new(),
+            version: Some(preview.version),
+            cloud_confirmed: false,
+        };
+        assert!(selection.resolve(&root, true, true).is_err());
+        let (pack, _) = selection.resolve(&root, false, true).unwrap().unwrap();
+        assert_eq!(pack.content, preview.text);
+        assert!(pack.content.contains("Two teams [M2]"));
+        assert!(
+            pack.content.contains("Confirm dates") && pack.content.contains("Retention unresolved")
+        );
+        assert!(!pack.content.contains("One team") && !pack.content.contains("Check budget"));
+        selection.focus_id = Some(latest);
+        assert!(selection.resolve(&root, false, true).is_err());
+        selection.focus_id = Some(Uuid::new_v4());
+        assert!(selection.resolve(&root, false, true).is_err());
+        let whole = evidence(&root, id).unwrap().approved.unwrap();
+        assert_eq!(whole.version, full);
+        assert!(whole.text.contains("Check budget"));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 
     #[test]
     fn confirm_once_carry_forward_a_reviewed_version_and_revoke_after_removal() {

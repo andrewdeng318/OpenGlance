@@ -1,14 +1,14 @@
 /// <reference types="vite/client" />
 import styles from '../styles/series.css?inline';
 import { api } from './api';
-import { seriesApi, type Evidence, type Label } from './series-api';
+import { seriesApi, followUpIds, type Evidence, type Label } from './series-api';
 import { esc } from './dom';
 import { ICON, logoSvg } from './icons';
 
 interface Options {
   sessionId?: string;
   open: (id: string) => void;
-  continue: (id: string) => void;
+  continue: (id: string, focusId?: string) => void;
 }
 
 const button = (action: string, text: string, css = '', disabled = false) =>
@@ -113,12 +113,14 @@ export async function openSeries(options: Options) {
       <p class="quiet">${tr('按原纪要合并相同要点。核对分类并确认后，才能在下次会议带入。','Identical notes are combined. Review and approve before using the brief in a meeting.')}</p>${groups}`;
   }
   function list() {
+    const eligible = new Set(followUpIds(data));
     const rows = data?.sources ?? members(id).map(sessionId=>({sessionId,status:null,startedAt:complete.find(s=>s.sessionId===sessionId)?.startedAt}));
     return [...rows].reverse().map(({sessionId:s,status,startedAt},i)=>`<div class="entry">
       <span class="badge">#${String(rows.length-i).padStart(2,'0')}</span>
       <button class="record" data-do="open:${esc(s)}" ${startedAt?'':'disabled'}>${heading(s)}
       ${book.titles[s]?`<div class="quiet">${date(startedAt)}</div>`:''}</button>
       ${status?`<span class="badge ${status==='ready'?'badge-ok':'badge-warn'}">${statuses[status]}</span>`:''}
+      ${eligible.has(s)&&['idle','ended'].includes(snap.sessionPhase)?button('follow:'+esc(s),tr('跟进这场','Follow up'),'compact'):''}
       ${button('move:'+esc(s),tr('调整归属','Move'),'compact')}</div>`).join('');
   }
   function empty(title:string,copy:string,action:string,label:string) {
@@ -195,6 +197,7 @@ export async function openSeries(options: Options) {
       case 'exit':close();return;
       case 'dismiss':pop.close();return;
       case 'continue':close();options.continue(id);return;
+      case 'follow':close();options.continue(id,key);return;
       case 'open':close();options.open(key);return;
       case 'series':if(id===key)return;await load(key);break;
       case 'brief':case 'records':records=action==='records';break;
