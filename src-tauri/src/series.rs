@@ -433,7 +433,7 @@ pub async fn meeting_series(
     change: Option<Change>,
 ) -> Result<Library, String> {
     crate::require_main_window(&window)?;
-    let _edit = if matches!(&change, Some(Change::Delete { .. })) {
+    let _edit = if matches!(&change, Some(Change::Delete { .. } | Change::Assign { .. })) {
         Some(state.edit_materials().await)
     } else {
         None

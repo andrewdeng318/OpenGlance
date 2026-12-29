@@ -16,6 +16,8 @@ Try a call with synthetic audio on a Mac. Can you record both sides without shar
 
 [#37](https://github.com/andrewdeng318/OpenGlance/issues/37) · [Prepare from a meeting title](docs/meeting-series.md#choose-what-the-next-meeting-needs). Confirm a suggested project, inspect dated changes and open a citation when needed.
 
+[#36](https://github.com/andrewdeng318/OpenGlance/issues/36) · [Review a saved recap](docs/meeting-series.md#review-a-saved-recap) before applying changes to a project brief. Disputed updates require explicit selection.
+
 [#34](https://github.com/andrewdeng318/OpenGlance/issues/34) · [Prepare the next meeting](docs/meeting-series.md#organize-existing-meetings-once) with the approved brief and selected materials. Open a flagged record to prepare missing notes.
 
 [#52](https://github.com/andrewdeng318/OpenGlance/issues/52) · [Correct an assignment](docs/meeting-series.md#correct-a-meeting-assignment) without deleting the local record. Permanent deletion stays in the archive.
@@ -41,9 +43,9 @@ Each link opens a public issue with a user scenario, acceptance criteria and dat
 
 For v1.0, the aim is a stable installation and upgrade path, dependable capture and clear user documentation. Longer-term ideas include cross-device sync, shared team spaces, enterprise controls and role-specific interview practice. These ideas have no assigned release.
 
-## Project questions in progress
+## Project questions
 
-- **[Cross-source answers #35](https://github.com/andrewdeng318/OpenGlance/issues/35)** [Material overviews #30](https://github.com/andrewdeng318/OpenGlance/pull/30) cover general questions about [selected files](docs/meeting-series.md). Combining meeting dates and file revisions in one answer still needs verification.
+- **[Cross-source answers #35](https://github.com/andrewdeng318/OpenGlance/issues/35)** [Compare meeting notes and files](docs/meeting-series.md#compare-meeting-notes-and-files) using selected excerpts, dated meetings and approved file revisions. [Material overviews #30](https://github.com/andrewdeng318/OpenGlance/pull/30) also support general questions about files.
 
 ## How to read progress
 

@@ -22,6 +22,8 @@ pub(super) struct History {
 #[derive(Serialize, Deserialize, PartialEq)]
 pub(super) struct Edition {
     sources: BTreeMap<Uuid, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    deferred: Deferred,
     labels: BTreeMap<String, Label>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     comparisons: Comparisons,
@@ -30,6 +32,7 @@ pub(super) struct Edition {
 
 // A choice refers to two original item IDs. No model-generated text is stored.
 type Comparisons = BTreeMap<String, Comparison>;
+type Deferred = BTreeMap<String, BTreeSet<Uuid>>;
 
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
 struct Comparison {
@@ -49,6 +52,7 @@ enum Mode {
 #[serde(rename_all = "camelCase")]
 pub(super) struct View {
     pub(super) version: String,
+    deferred: Deferred,
     pub(super) labels: BTreeMap<String, Label>,
     open_sources: BTreeMap<String, Vec<Uuid>>,
     comparisons: Comparisons,
@@ -87,7 +91,8 @@ impl Edition {
                 item.sources.clone_from(ids);
                 return true;
             }
-            item.sources.retain(|id| approved_ids.contains(id));
+            let deferred = view.deferred.get(&item.key);
+            item.sources.retain(|id| approved_ids.contains(id) && !deferred.is_some_and(|ids| ids.contains(id)));
             let closed = view.labels.get(&item.key) == Some(&Label::Retired)
                 && matches!(data.previous.as_ref().and_then(|v| v.labels.get(&item.key)),
                     Some(Label::Current | Label::Open | Label::Conflicting));
@@ -96,6 +101,13 @@ impl Edition {
             ))
         });
         Ok(())
+    }
+
+    fn mentions<'a>(&'a self, item: &'a super::Item) -> impl Iterator<Item = &'a Uuid> {
+        let deferred = self.deferred.get(&item.key);
+        item.sources.iter().filter(move |id| {
+            self.sources.contains_key(id) && !deferred.is_some_and(|ids| ids.contains(id))
+        })
     }
 
     fn merged_sources(&self, data: &Evidence) -> Option<HashMap<String, BTreeSet<Uuid>>> {
@@ -112,8 +124,7 @@ impl Edition {
                 || primary.heading != other.heading
                 || !self.labels.contains_key(key)
                 || !self.labels.contains_key(&choice.primary)
-                || primary.sources.iter().chain(&other.sources)
-                    .filter(|id| self.sources.contains_key(id)).collect::<BTreeSet<_>>().len() < 2 {
+                || self.mentions(primary).chain(self.mentions(other)).collect::<BTreeSet<_>>().len() < 2 {
                 return None;
             }
             let required = match choice.mode {
@@ -126,7 +137,7 @@ impl Edition {
             }
             if choice.mode == Mode::Merged {
                 let ids = grouped.entry(choice.primary.clone()).or_default();
-                ids.extend(primary.sources.iter().chain(&other.sources).copied());
+                ids.extend(self.mentions(primary).chain(self.mentions(other)).copied());
             }
         }
         Some(grouped)
@@ -177,9 +188,10 @@ impl Edition {
                     || agenda_keys.is_some_and(|keys| !keys.contains(&item.key)) {
                     continue;
                 }
+                let mentions: Vec<_> = self.mentions(item).copied().collect();
                 let sources = if label == Label::Open {
                     let closed = data.closed_sources.get(&item.key);
-                    let remaining: Vec<_> = item.sources.iter().copied()
+                    let remaining: Vec<_> = mentions.iter().copied()
                         .filter(|id| numbers.contains_key(id) && !closed.is_some_and(|ids| ids.contains(id)))
                         .collect();
                     if remaining.is_empty() {
@@ -187,7 +199,7 @@ impl Edition {
                     }
                     open_sources.entry(item.key.clone()).or_insert(remaining)
                 } else {
-                    &item.sources
+                    &mentions
                 };
                 // Never restore a retired decision or import another meeting's backlog.
                 if label != Label::Current {
@@ -233,6 +245,7 @@ impl Edition {
             estimated_tokens: context::estimate_tokens(&text),
             text,
             source_ids,
+            deferred: self.deferred.clone(),
             open_sources,
             labels: self.labels.clone(),
             comparisons: self.comparisons.clone(),
@@ -243,6 +256,8 @@ impl Edition {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Approval {
+    #[serde(default)]
+    deferred: Deferred,
     series_id: Uuid,
     revision: String,
     expected: Option<String>,
@@ -264,7 +279,15 @@ fn confirm(dir: &Path, request: Approval, language: Language) -> Result<String, 
     {
         return Err("invalid".into());
     }
+    for (key, deferred) in &request.deferred {
+        let item = data.items.iter().find(|i| i.key == *key).ok_or("invalid")?;
+        if deferred.is_empty() || deferred.len() >= item.sources.len()
+            || !deferred.iter().all(|id| item.sources.contains(id)) {
+            return Err("invalid".into());
+        }
+    }
     let edition = Edition {
+        deferred: request.deferred,
         sources: data
             .sources
             .iter()
@@ -406,6 +429,40 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn deferring_a_repeated_decision_does_not_exclude_an_accepted_action() {
+        let root = std::env::temp_dir().join(format!("repeat-{}", Uuid::new_v4()));
+        std::fs::create_dir(&root).unwrap();
+        let lib = update(&root, None, Some(Change::Create { name: "Pilot".into() })).unwrap();
+        let id = *lib.series.keys().next().unwrap();
+        let first = add(&root, 2, "## Decisions\n- Blue");
+        let second = add(&root, 1, "## Decisions\n- Blue\n## Actions\n- Demo");
+        for session in [first, second] {
+            link_saved(&root, id, &session.to_string(), "Pilot").unwrap();
+        }
+        let data = evidence(&root, id).unwrap();
+        let decision = data.items[0].key.clone();
+        let action = data.items[1].key.clone();
+        let approval = || Approval {
+            series_id: id,
+            deferred: BTreeMap::from([(decision.clone(), BTreeSet::from([second]))]),
+            labels: BTreeMap::from([(decision.clone(), Label::Current), (action.clone(), Label::Open)]),
+            revision: data.revision.clone(),
+            comparisons: Comparisons::new(),
+            expected: None,
+        };
+        let confirm_once = || confirm(&root, approval(), Language::En).unwrap();
+        assert_eq!(confirm_once(), confirm_once());
+        let mut prep = evidence(&root, id).unwrap();
+        Edition::preparation(&mut prep, None).unwrap();
+        assert_eq!(prep.items[0].sources, vec![first]);
+        assert_eq!(prep.items[1].sources, vec![second]);
+        let view = evidence(&root, id).unwrap().approved.unwrap();
+        assert!(view.text.lines().any(|line| line == "- Blue [M1]"));
+        assert!(view.text.lines().any(|line| line == "- Demo [M2]"));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn closed_work_drops_out_of_existing_selections_without_closing_later_mentions() {
         use crate::series::{actions, scoped_evidence};
         let root = std::env::temp_dir().join(format!("commitment-{}", Uuid::new_v4()));
@@ -424,6 +481,7 @@ mod tests {
         let approve = || {
             let data = evidence(&root, id).unwrap();
             confirm(&root, Approval {
+                deferred: Deferred::new(),
                 series_id: id,
                 comparisons: BTreeMap::new(),
                 revision: data.revision,
@@ -514,6 +572,7 @@ mod tests {
         let a = data.items[0].key.clone();
         let b = data.items[1].key.clone();
         let approval = |primary: &str, mode: Mode, expected| Approval {
+            deferred: Deferred::new(),
             series_id: id,
             revision: data.revision.clone(),
             expected,
@@ -581,6 +640,7 @@ mod tests {
         let full = confirm(
             &root,
             Approval {
+                deferred: Deferred::new(),
                 series_id: id,
                 comparisons: BTreeMap::new(),
                 revision: data.revision,
@@ -664,6 +724,7 @@ mod tests {
         let approve = |id| {
             let data = evidence(&root, id).unwrap();
             confirm(&root, Approval {
+                deferred: Deferred::new(),
                 series_id: id, revision: data.revision, expected: None,
                 labels: data.items.iter().map(|i| (i.key.clone(), Label::Current)).collect(),
                 comparisons: BTreeMap::new(),
@@ -728,6 +789,7 @@ mod tests {
         link_saved(&root, id, &first.to_string(), "First").unwrap();
         let data = evidence(&root, id).unwrap();
         let approval = || Approval {
+            deferred: Deferred::new(),
             series_id: id,
             comparisons: BTreeMap::new(),
             revision: data.revision.clone(),
@@ -781,6 +843,7 @@ mod tests {
         let revision = confirm(
             &root,
             Approval {
+                deferred: Deferred::new(),
                 series_id: id,
                 comparisons: BTreeMap::new(),
                 revision: updated.revision,

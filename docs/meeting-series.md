@@ -12,6 +12,14 @@ A series groups related conversations across dates and meeting templates. A temp
 4. Review the grouped items. Numbered links show where a statement came from. You can classify items manually or ask the configured local model for suggestions. Confirm the destination before using the model.
 5. Choose **Review changes** and **Approve brief**. Check that older proposals are marked closed or superseded. Unverified and closed items remain available for inspection and are excluded from future prompts.
 
+### Review a saved recap
+
+From a saved meeting in a series, choose **Update series brief**. The review shows new or reclassified decisions, actions and conflicts. Expand a source and choose its meeting to check the original notes. Related merge or dispute choices stay together. Conflicts start unchecked.
+
+Approval applies only checked changes. Unchecked existing items keep their previous classification. New unchecked items remain unverified. When a later meeting repeats a decision, **New source** lets you review the extra citation separately from other changes in that meeting. Leave it unchecked to keep the original citations until a later review.
+
+Cancel to leave the previous brief untouched. Reviewing a recap does not request a new summary or send notes to a model. To reconsider an unverified item, change its category in the series brief.
+
 When otherwise matching decisions or action items cite different headcounts, dates, amounts, percentages or durations across meetings, look under **Disputed**. For example, if “Invite 20 desktop users” changes to “Invite 30 desktop users,” open both source links to see which figure the team agreed on. Mark the old plan as superseded and the agreed plan as current. A separate mobile pilot stays in its own group.
 
 The comparison runs locally when a draft opens and after local organization. It checks explicit values in matching text under the same heading. Different wording or units can still require manual comparison. A suggestion never changes an approved brief on its own.
@@ -52,6 +60,12 @@ Classify the source notes as open work and approve the brief to carry them forwa
 Open **Meeting series → Materials → Link from library**. Review a context pack and link it to this series. When preparing a meeting, the approved brief and current linked packs are selected together. Uncheck individual packs for this meeting, or choose **Link only** to skip the brief, recurring packs and glossary. Additional packs selected under **Meeting materials** apply only to this meeting.
 
 Editing a linked pack excludes it from automatic selection until you compare the revisions in **Materials** and approve the new one for this series. The local library retains the redacted text of an older revision only while a series references it. Unlinking keeps the original pack. Deleting the pack removes its links and retained revisions.
+
+### Compare meeting notes and files
+
+In **Search & ask**, filter by meeting notes or approved files. Both filters start on. Select up to eight excerpts, check the local model and endpoint, then ask what changed. Only checked excerpts are sent. Hiding a source clears its selection. A file must belong to this project and its current revision must be approved.
+
+Select an E number to inspect the exact text. Meeting links show the date even for renamed meetings. File rows show the revision date with the exact timestamp on hover. A changed source invalidates the request. If no local model is configured, search still shows original excerpts. This lookup never uses a cloud fallback.
 
 ### Ask your materials
 

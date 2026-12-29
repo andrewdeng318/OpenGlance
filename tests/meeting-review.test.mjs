@@ -33,6 +33,44 @@ test('meeting titles suggest one literal project without guessing between custom
   assert.equal(projectMatch('',projects), undefined);
 });
 
+test('brief review keeps the last decision when a conflict is declined and excludes unchanged claims', () => {
+  const { briefUpdates, reviewedUpdate } = load('brief-updates');
+  const data = { items:['original','conflict','task','unchanged','uncertain'].map(key=>({key,sources:[]})),
+    approved:{sourceIds:[], labels:{original:'current',unchanged:'current'}} };
+  const labels = {original:'conflicting',conflict:'conflicting',task:'open',unchanged:'current',uncertain:'check'};
+  const comparisons = {conflict:{primary:'original',mode:'disputed'}};
+  const original = structuredClone({data, labels, comparisons});
+  const proposals = briefUpdates(data, labels, comparisons);
+  assert.deepEqual(Array.from(proposals, group=>Array.from(group, i=>i.key)), [['original','conflict'],['task']]);
+  const decision = reviewedUpdate(data, labels, comparisons, new Set(['original','conflict']));
+  assert.equal(decision.labels.original, 'current');
+  assert.equal(decision.labels.conflict, 'check');
+  assert.equal(decision.labels.task, 'open');
+  assert.deepEqual(Object.keys(decision.comparisons), []);
+  assert.deepEqual({data, labels, comparisons}, original);
+  assert.equal(briefUpdates({...data, approved:decision},decision.labels,decision.comparisons).length, 0);
+});
+
+test('review a repeated source separately from another action in the same meeting', () => {
+  const { briefUpdates, reviewedUpdate } = load('brief-updates');
+  const { approvedItems } = load('series-api');
+  const items = [{key:'a',sources:['first','second']},{key:'b',sources:['second']}];
+  const labels = {a:'current',b:'open'};
+  const data = {items,approved:{sourceIds:['first'],labels:{a:'current'}}};
+  assert.equal(briefUpdates(data, labels, {}).length, 2);
+  const approved = {...reviewedUpdate(data,labels,{},new Set(['a'])),sourceIds:['first','second']};
+  assert.deepEqual(Array.from(approvedItems(items,approved), i=>i.sources.join()), ['first','second']);
+  assert.equal(briefUpdates({items,approved},labels,{}).length,1);
+  assert.equal(briefUpdates({items,approved:{...approved,deferred:{}}},labels,{}).length,0);
+  assert.equal(briefUpdates({...data, closedSources:{b:['second']}},labels,{}).length,1);
+  const open = {a:'open',b:'open'};
+  const closed = {items,approved:{...approved,labels:open},closedSources:{a:['first','second']}};
+  assert.equal(briefUpdates(closed,open,{}).length,0);
+  const after = reviewedUpdate(closed,open,{},new Set());
+  assert.deepEqual([...after.deferred.a], ['second']);
+  assert.equal(briefUpdates({items,approved:{...approved,...after}},open,{}).length,1);
+});
+
 test('the series draft groups changed values without changing source order or approval', () => {
   const { reviewDraft } = load('series-comparison');
   const items = [
@@ -252,4 +290,26 @@ test('filtering saved notes stays local and sends only selected keys on ask', as
   assert.equal(calls[0].request.target.revision, 'r1');
   assert.deepEqual(calls[0].request.keys, ['b']);
   assert.doesNotMatch(JSON.stringify(calls), /Private amount|规模|m1/);
+});
+
+test('joint search numbers approved excerpts after notes and preserves exact file revisions', async () => {
+  const { projectEvidence, searchNotes, seriesApi } = load('series-api', {
+    '@tauri-apps/api/core': { invoke: (_, payload) => payload.request },
+  });
+  const notes = { items: ['first', 'second'].map(key => ({key, heading:'Review', text:key, sources:[key]})) };
+  const current = {id:'plan', title:'Plan', updatedAt:'r3', content:'😀'.repeat(500) + 'Ship on Friday.'};
+  const data = projectEvidence(notes, [
+    { current, approved: current },
+    { current: {...current,id:'other'}, approved: null },
+    { current, approved: {...current,updatedAt:'r2'} },
+    { current: {...current,overBudget:true}, approved: current },
+  ]);
+  assert.equal(notes.items.length, 2);
+  assert.equal(data.items.length, 4);
+  const [item] = searchNotes(data, 'Friday');
+  assert.equal(item.number, 4);
+  const req = await seriesApi.ask('a', data, 'q', 'local', ['first','second'], 'When?', [item.file]);
+  assert.equal(req.files[0].updatedAt, 'r3');
+  assert.equal(req.files[0].quote, 'Ship on Friday.');
+  assert.doesNotMatch(JSON.stringify(req), /😀|other|r2/);
 });

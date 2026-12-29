@@ -22,22 +22,40 @@ export interface Book {
   titles: Record<string, string>;
 }
 export interface Edition {
+  deferred?: Record<string, string[]>;
   version: string; text: string; labels: Record<string, Label>;
   openSources: Record<string, string[]>;
   comparisons?: Comparisons;
   estimatedTokens: number; sourceIds: string[];
 }
+interface FileExcerpt { id: string; updatedAt: string; number: number; quote: string }
 export interface Evidence {
   revision: string;
   closedSources: Record<string, string[]>;
   sources: {sessionId: string; startedAt: string | null; status: 'ready' | 'pending' | 'stale' | 'unavailable'}[];
-  items: {key: string; heading: string; text: string; sources: string[]}[];
+  items: {key: string; heading: string; text: string; sources: string[]; file?: FileExcerpt}[];
   approved: Edition | null; previous: Edition | null;
 }
 export interface SeriesAnswer {
   model: string;
   text: string;
   citations: number[];
+}
+
+// Keep file rows out of the saved brief and preserve every meeting citation number.
+export function projectEvidence(notes: Evidence, refs: Reference[]): Evidence {
+  const items = [...notes.items];
+  for (const ref of refs.filter(upToDate)) {
+    const { id, updatedAt, title, content } = ref.current;
+    for (const chunk of content.match(/.{1,500}/gsu) ?? []) {
+      const quote = chunk.trim();
+      if (!quote) continue;
+      const number = items.length + 1;
+      items.push({ key: 'file:' + number, heading: title, text: quote, sources: [],
+        file: { id, updatedAt, number, quote } });
+    }
+  }
+  return { ...notes, items };
 }
 
 // Number before filtering so a citation always refers to the same excerpt in this revision.
@@ -71,15 +89,15 @@ export const seriesApi = {
   preparation: (seriesId:string, focusId?:string, agendaKeys?:string[], inspect?:string) =>
     invoke<Evidence>('series_evidence', {seriesId, focusId:focusId ?? null, agendaKeys:agendaKeys ?? null,
       preparation:true, inspect:inspect ?? null}),
-  ask: (seriesId: string, data: Evidence, requestId: string, destinationKey: string, keys: string[], question: string) =>
+  ask: (seriesId: string, data: Evidence, requestId: string, destinationKey: string, keys: string[], question: string, files: FileExcerpt[] = []) =>
     invoke<SeriesAnswer>('ask_series', {request: {
       target: {seriesId, revision: data.revision, requestId, destinationKey},
-      version: data.approved?.version ?? null, keys, question,
+      version: data.approved?.version ?? null, keys, files, question,
     }}),
   suggest: (seriesId: string, revision: string, requestId: string, destinationKey: string) =>
     invoke<{labels: Label[]; batchCount: number; similar: number[][]}>('draft_series_brief', {request: {seriesId, revision, requestId, destinationKey}}),
-  approve: (seriesId: string, data: Evidence, labels: Record<string, Label>, comparisons: Comparisons) =>
-    invoke<string>('approve_series_brief', {request: {seriesId, revision: data.revision, expected: data.approved?.version ?? null, labels, comparisons}}),
+  approve: (seriesId: string, data: Evidence, labels: Record<string, Label>, comparisons: Comparisons, deferred: Record<string, string[]>) =>
+    invoke<string>('approve_series_brief', {request: {seriesId, revision: data.revision, expected: data.approved?.version ?? null, labels, comparisons, deferred}}),
 };
 
 // Combine citations in the brief only. Search and source drawers keep both original excerpts.
@@ -98,6 +116,12 @@ export function briefItems(items: Evidence['items'], comparisons: Comparisons = 
   });
 }
 
+export function approvedItems(items: Evidence['items'], edition: Pick<Edition,'deferred'|'sourceIds'|'comparisons'>) {
+  const ids = new Set(edition.sourceIds);
+  return briefItems(items.map(item => ({...item, sources:item.sources.filter(id =>
+    ids.has(id) && !edition.deferred?.[item.key]?.includes(id))})), edition.comparisons);
+}
+
 // A draft may include newly linked mentions outside the last approved edition.
 export function approvalItems(items: Evidence['items'], labels: Edition['labels'],
   comparisons: Comparisons, closed: Evidence['closedSources']) {
@@ -110,9 +134,9 @@ export function approvalItems(items: Evidence['items'], labels: Edition['labels'
 
 // Keep the preview, agenda and follow-up picker on the same approved mentions.
 export function carryItems(items: Evidence['items'], edition: Edition) {
-  return briefItems(items, edition.comparisons).flatMap(item => {
+  return approvedItems(items, edition).flatMap(item => {
     if (edition.labels[item.key] !== 'open') return [item];
-    const sources = edition.openSources[item.key];
+    const sources = edition.openSources?.[item.key];
     return sources?.length ? [{...item, sources}] : [];
   });
 }
@@ -130,7 +154,7 @@ export function followUpIds(data?: Evidence | null): string[] {
 // A note can recur in a newly linked meeting before its inclusion is approved.
 // Compare citations by stable ID, never by their position in the current series.
 export function briefChanges(
-  items: Evidence['items'], edition: Pick<Edition, 'sourceIds' | 'labels' | 'comparisons'>, previous: Edition | null,
+  items: Evidence['items'], edition: Pick<Edition, 'sourceIds' | 'labels' | 'comparisons' | 'deferred'>, previous: Edition | null,
   tr: (zh: string, en: string) => string
 ) {
   const included = new Set(edition.sourceIds);
@@ -145,7 +169,7 @@ export function briefChanges(
     if (choice.mode === 'merged') changes.set(choice.primary, tr('已合并来源', 'Sources merged'));
     else if (choice.mode === 'separate') changes.set(key, tr('保持独立', 'Kept separate'));
   }
-  for (const item of briefItems(items, edition.comparisons)) {
+  for (const item of approvedItems(items, edition)) {
     const label = edition.labels[item.key];
     if (!label || changes.has(item.key)) continue;
     const before = previous?.labels[item.key];
@@ -154,7 +178,7 @@ export function briefChanges(
       changes.set(item.key, reopened ? tr('重新跟进', 'Reopened') : tr('分类已更新', 'Reclassified'));
       continue;
     }
-    const added = item.sources.filter(id => included.has(id) && !prior.has(id));
+    const added = item.sources.filter(id => included.has(id) && (!prior.has(id) || previous?.deferred?.[item.key]?.includes(id)));
     if (!added.length) continue;
     if (added.every(id => historical.has(id))) {
       changes.set(item.key, tr('补入历史来源', 'Earlier evidence added'));
