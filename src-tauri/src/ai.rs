@@ -959,7 +959,8 @@ fn try_reserve_request_locked(
         // A delayed caption can arrive after a fast manual reply. Only automatic
         // requests consult this window, so explicit retries remain available.
         if snapshot_req.is_none() && recap_prompt.is_none() && !agenda && in_session && guard.live().auto_answer {
-            suppress_echo(guard, question_key(trimmed_q), now);
+            let key = question_key(&guard.vocabulary.correct(trimmed_q.to_owned()));
+            suppress_echo(guard, key, now);
         }
     }
 
@@ -2175,6 +2176,8 @@ mod tests {
         seg.text = "Why wait?".into();
         assert!(!queue_auto_answer(&mut guard, &seg, &sid, flag.clone()));
         assert_eq!(guard.pending_auto.as_ref().unwrap().question, "When is delivery?");
+        let term = serde_json::from_str(r#"{"name":"project delivery","aliases":["delivery"]}"#).unwrap();
+        guard.vocabulary = crate::series::vocabulary::Rules::compile(&[term]).unwrap();
         let res = try_reserve_request_locked(&mut guard, "When is delivery?", false, None, None, Instant::now());
         assert!(matches!(res, ReserveResult::Reserved(_)));
         assert!(guard.pending_auto.is_none());
@@ -2183,6 +2186,8 @@ mod tests {
         assert!(guard.pending_auto.is_none());
         guard.ai_status = AiRequestStatus::Completed;
         seg.text = "WHEN  is delivery？".into();
+        assert!(!queue_auto_answer(&mut guard, &seg, &sid, flag.clone()));
+        seg.text = "When is project delivery?".into();
         assert!(!queue_auto_answer(&mut guard, &seg, &sid, flag.clone()));
         assert!(guard.pending_auto.is_none());
         seg.text = "What changed?".into();
