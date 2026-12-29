@@ -184,6 +184,406 @@ function renderSnapshotCard(d: ReturnType<typeof getDict>, isBusy: boolean): str
 
 const root = document.getElementById('overlay-root') as HTMLElement;
 
+const SPLIT_DEFAULT_TX = 108;
+const SPLIT_MIN_TX = 72;
+const SPLIT_MIN_ANSWER = 96;
+const SPLIT_BAR_FALLBACK = 10;
+const SPLIT_KEY_STEP = 8;
+const SPLIT_KEY_SHIFT_STEP = 32;
+const SCROLL_PIN_THRESHOLD = 24;
+
+interface SplitMetrics {
+  tx: number;
+  answer: number;
+  min: number;
+  max: number;
+  disabled: boolean;
+}
+
+interface ScrollIntent {
+  txAuto: boolean;
+  txTop: number;
+  ansBottom: boolean;
+  ansTop: number;
+}
+
+interface ActiveDragState {
+  pointerId: number;
+  startY: number;
+  lastY: number;
+  startTx: number;
+  scrollIntent: ScrollIntent;
+}
+
+let transcriptRatio: number | null = null;
+let disposeSplit: (() => void) | null = null;
+let lastTxScrollTop = 0;
+let txExpectedScrollTop: number | null = null;
+let lastAnswerViewKey = '';
+let lastAnswerScrollTop = 0;
+let answerPinnedBottom = true;
+let answerExpectedScrollTop: number | null = null;
+
+function resolveSplit(available: number, ratio: number | null): SplitMetrics {
+  const safeAvailable = Number.isFinite(available) && available > 0 ? available : 0;
+  const clampedRatio = ratio !== null && Number.isFinite(ratio) ? Math.min(1, Math.max(0, ratio)) : null;
+  if (safeAvailable >= SPLIT_MIN_TX + SPLIT_MIN_ANSWER) {
+    const min = SPLIT_MIN_TX;
+    const max = safeAvailable - SPLIT_MIN_ANSWER;
+    const target = clampedRatio === null ? SPLIT_DEFAULT_TX : clampedRatio * safeAvailable;
+    const tx = Math.min(max, Math.max(min, target));
+    return { tx, answer: safeAvailable - tx, min, max, disabled: max - min < 1 };
+  }
+  const half = safeAvailable / 2;
+  return { tx: half, answer: half, min: half, max: half, disabled: true };
+}
+
+function isNearBottom(el: HTMLElement): boolean {
+  return el.scrollHeight - el.scrollTop - el.clientHeight < SCROLL_PIN_THRESHOLD;
+}
+
+function maxScrollTop(el: HTMLElement): number {
+  return Math.max(0, el.scrollHeight - el.clientHeight);
+}
+
+function setScrollTopSafe(el: HTMLElement, target: number, pane: 'tx' | 'answer'): void {
+  const clamped = Math.min(maxScrollTop(el), Math.max(0, target));
+  const changed = Math.abs(el.scrollTop - clamped) > 0.5;
+  if (changed) {
+    el.scrollTop = clamped;
+  }
+  const actual = el.scrollTop;
+  if (pane === 'tx') {
+    lastTxScrollTop = actual;
+    if (changed) txExpectedScrollTop = actual;
+  } else {
+    lastAnswerScrollTop = actual;
+    if (changed) answerExpectedScrollTop = actual;
+  }
+}
+
+function captureScrollIntent(
+  txPane: HTMLElement | null,
+  ansPane: HTMLElement | null,
+  useTracked = false
+): ScrollIntent {
+  if (useTracked) {
+    return {
+      txAuto: state.autoScrollTx,
+      txTop: lastTxScrollTop,
+      ansBottom: answerPinnedBottom,
+      ansTop: lastAnswerScrollTop,
+    };
+  }
+  return {
+    txAuto: state.autoScrollTx,
+    txTop: txPane ? txPane.scrollTop : lastTxScrollTop,
+    ansBottom: ansPane ? isNearBottom(ansPane) : answerPinnedBottom,
+    ansTop: ansPane ? ansPane.scrollTop : lastAnswerScrollTop,
+  };
+}
+
+function applyScrollIntent(
+  txPane: HTMLElement | null,
+  ansPane: HTMLElement | null,
+  intent: ScrollIntent
+): void {
+  if (txPane) {
+    setScrollTopSafe(txPane, intent.txAuto ? txPane.scrollHeight : intent.txTop, 'tx');
+  }
+  if (ansPane) {
+    setScrollTopSafe(ansPane, intent.ansBottom ? ansPane.scrollHeight : intent.ansTop, 'answer');
+  }
+}
+
+function answerViewKey(): string {
+  if (state.aiStatus === 'streaming') return `stream:${state.activeRequestId ?? ''}`;
+  if (state.aiStatus === 'queued') return `queued:${state.activeRequestId ?? ''}`;
+  const ans = currentAnswer();
+  return ans ? `ans:${ans.answerId}` : `empty:${state.streamingError ?? ''}`;
+}
+
+function updateJumpLatestButton(): void {
+  const btn = document.getElementById('ov-jump-latest') as HTMLButtonElement | null;
+  if (!btn) return;
+  const shouldHide = !state.txHiddenBelow || state.segments.length === 0;
+  if (btn.hidden === shouldHide) return;
+  const txPane = document.getElementById('ov-transcript');
+  const prevTop = txPane ? txPane.scrollTop : lastTxScrollTop;
+  btn.hidden = shouldHide;
+  if (txPane && !state.autoScrollTx) {
+    setScrollTopSafe(txPane, prevTop, 'tx');
+  }
+}
+
+function clearActiveSplit(): void {
+  txExpectedScrollTop = null;
+  answerExpectedScrollTop = null;
+  if (disposeSplit) {
+    const cleanup = disposeSplit;
+    disposeSplit = null;
+    cleanup();
+  }
+}
+
+function bindSplit(
+  splitEl: HTMLElement,
+  splitterEl: HTMLElement,
+  txPane: HTMLElement,
+  ansPane: HTMLElement,
+  d: ReturnType<typeof getDict>
+): () => void {
+  let disposed = false;
+  let rafId: number | null = null;
+  let pendingY: number | null = null;
+  let lastAppliedTx: number | null = null;
+  let lastAppliedDisabled: boolean | null = null;
+  let lastAppliedPercent: number | null = null;
+  let activeDrag: ActiveDragState | null = null;
+
+  const measureAvailable = (): number | null => {
+    if (disposed || !splitEl.isConnected || !splitterEl.isConnected) return null;
+    const trackHeight = splitEl.clientHeight;
+    if (!Number.isFinite(trackHeight)) return null;
+    const measuredBar = splitterEl.getBoundingClientRect().height;
+    const barHeight = Number.isFinite(measuredBar) && measuredBar > 0 ? measuredBar : SPLIT_BAR_FALLBACK;
+    return Math.max(0, trackHeight - barHeight);
+  };
+
+  const applySplit = (scrollIntent?: ScrollIntent): { available: number; metrics: SplitMetrics } | null => {
+    const available = measureAvailable();
+    if (available === null) return null;
+    const metrics = resolveSplit(available, transcriptRatio);
+    const percent = available > 0 ? Math.min(100, Math.max(0, Math.round((metrics.tx / available) * 100))) : 0;
+
+    if (lastAppliedTx === null || Math.abs(metrics.tx - lastAppliedTx) >= 0.01) {
+      splitEl.style.setProperty('--ov-tx-height', `${metrics.tx}px`);
+      lastAppliedTx = metrics.tx;
+    }
+    splitEl.classList.toggle(
+      'is-compact',
+      available < SPLIT_MIN_TX + SPLIT_MIN_ANSWER && (metrics.tx < 48 || metrics.answer < 48)
+    );
+    if (lastAppliedDisabled !== metrics.disabled) {
+      if (metrics.disabled) splitterEl.setAttribute('aria-disabled', 'true');
+      else splitterEl.removeAttribute('aria-disabled');
+      lastAppliedDisabled = metrics.disabled;
+    }
+    if (lastAppliedPercent !== percent) {
+      splitterEl.setAttribute('aria-valuenow', String(percent));
+      splitterEl.setAttribute('aria-valuetext', d.ovSplitValue(percent));
+      lastAppliedPercent = percent;
+    }
+    if (scrollIntent) {
+      applyScrollIntent(txPane, ansPane, scrollIntent);
+    }
+    return { available, metrics };
+  };
+
+  const adjustSplit = (targetPx: number, scrollIntent: ScrollIntent, forceReset = false): boolean => {
+    const available = measureAvailable();
+    if (available === null || available <= 0) return false;
+    const current = resolveSplit(available, transcriptRatio);
+    if (current.disabled) return false;
+    if (forceReset) {
+      transcriptRatio = null;
+      applySplit(scrollIntent);
+      return true;
+    }
+    const clamped = Math.min(current.max, Math.max(current.min, targetPx));
+    if (!Number.isFinite(clamped) || Math.abs(clamped - current.tx) < 0.01) return false;
+    transcriptRatio = Math.min(1, Math.max(0, clamped / available));
+    applySplit(scrollIntent);
+    return true;
+  };
+
+  const cancelPendingFrame = (): void => {
+    if (rafId !== null) {
+      window.cancelAnimationFrame(rafId);
+      rafId = null;
+    }
+  };
+
+  const endDrag = (): void => {
+    cancelPendingFrame();
+    pendingY = null;
+    if (!activeDrag) return;
+    const pointerId = activeDrag.pointerId;
+    activeDrag = null;
+    splitterEl.classList.remove('is-dragging');
+    try {
+      if (splitterEl.hasPointerCapture(pointerId)) {
+        splitterEl.releasePointerCapture(pointerId);
+      }
+    } catch {
+      // Ignore capture errors when pointer is already released or element detached.
+    }
+  };
+
+  const flushDragMove = (): void => {
+    if (!activeDrag || pendingY === null) return;
+    const targetPx = activeDrag.startTx + (pendingY - activeDrag.startY);
+    pendingY = null;
+    adjustSplit(targetPx, activeDrag.scrollIntent);
+  };
+
+  const onPointerDown = (event: PointerEvent): void => {
+    if (disposed || !event.isPrimary || event.button !== 0 || activeDrag) return;
+    const available = measureAvailable();
+    if (available === null) return;
+    const current = resolveSplit(available, transcriptRatio);
+    if (current.disabled) return;
+    try {
+      splitterEl.setPointerCapture(event.pointerId);
+    } catch {
+      return;
+    }
+    event.preventDefault();
+    activeDrag = {
+      pointerId: event.pointerId,
+      startY: event.clientY,
+      lastY: event.clientY,
+      startTx: current.tx,
+      scrollIntent: captureScrollIntent(txPane, ansPane),
+    };
+    splitterEl.classList.add('is-dragging');
+  };
+
+  const onPointerMove = (event: PointerEvent): void => {
+    if (!activeDrag || event.pointerId !== activeDrag.pointerId) return;
+    activeDrag.lastY = event.clientY;
+    pendingY = event.clientY;
+    if (rafId === null) {
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        flushDragMove();
+      });
+    }
+  };
+
+  const onPointerUp = (event: PointerEvent): void => {
+    if (!activeDrag || event.pointerId !== activeDrag.pointerId) return;
+    activeDrag.lastY = event.clientY;
+    pendingY = event.clientY;
+    cancelPendingFrame();
+    flushDragMove();
+    endDrag();
+  };
+
+  const onPointerCancel = (event: PointerEvent): void => {
+    if (!activeDrag || event.pointerId !== activeDrag.pointerId) return;
+    endDrag();
+  };
+
+  const onLostPointerCapture = (event: PointerEvent): void => {
+    if (!activeDrag || event.pointerId !== activeDrag.pointerId) return;
+    endDrag();
+  };
+
+  const onWindowBlur = (): void => {
+    endDrag();
+  };
+
+  const onKeyDown = (event: KeyboardEvent): void => {
+    if (event.isComposing) return;
+    const step = event.shiftKey ? SPLIT_KEY_SHIFT_STEP : SPLIT_KEY_STEP;
+    let delta: number | null = null;
+    let edge: 'min' | 'max' | null = null;
+    if (event.key === 'ArrowUp') delta = step;
+    else if (event.key === 'ArrowDown') delta = -step;
+    else if (event.key === 'Home') edge = 'min';
+    else if (event.key === 'End') edge = 'max';
+    else return;
+
+    event.preventDefault();
+    const available = measureAvailable();
+    if (available === null) return;
+    const current = resolveSplit(available, transcriptRatio);
+    if (current.disabled) return;
+    const targetPx = edge === 'min' ? current.min : edge === 'max' ? current.max : current.tx + (delta ?? 0);
+    adjustSplit(targetPx, captureScrollIntent(txPane, ansPane));
+  };
+
+  const onDblClick = (): void => {
+    adjustSplit(SPLIT_DEFAULT_TX, captureScrollIntent(txPane, ansPane), true);
+  };
+
+  const onTxScroll = (): void => {
+    if (txExpectedScrollTop !== null) {
+      const matched = Math.abs(txPane.scrollTop - txExpectedScrollTop) <= 1;
+      txExpectedScrollTop = null;
+      if (matched) return;
+    }
+    lastTxScrollTop = txPane.scrollTop;
+    const nearBottom = isNearBottom(txPane);
+    state.autoScrollTx = nearBottom;
+    if (nearBottom && state.txHiddenBelow) {
+      state.txHiddenBelow = false;
+      updateJumpLatestButton();
+    }
+  };
+
+  const onAnsScroll = (): void => {
+    if (answerExpectedScrollTop !== null) {
+      const matched = Math.abs(ansPane.scrollTop - answerExpectedScrollTop) <= 1;
+      answerExpectedScrollTop = null;
+      if (matched) return;
+    }
+    lastAnswerScrollTop = ansPane.scrollTop;
+    answerPinnedBottom = isNearBottom(ansPane);
+  };
+
+  splitterEl.addEventListener('pointerdown', onPointerDown);
+  splitterEl.addEventListener('pointermove', onPointerMove);
+  splitterEl.addEventListener('pointerup', onPointerUp);
+  splitterEl.addEventListener('pointercancel', onPointerCancel);
+  splitterEl.addEventListener('lostpointercapture', onLostPointerCapture);
+  splitterEl.addEventListener('keydown', onKeyDown);
+  splitterEl.addEventListener('dblclick', onDblClick);
+  txPane.addEventListener('scroll', onTxScroll);
+  ansPane.addEventListener('scroll', onAnsScroll);
+  window.addEventListener('blur', onWindowBlur);
+
+  const observer =
+    typeof ResizeObserver !== 'undefined'
+      ? new ResizeObserver(() => {
+          if (disposed) return;
+          const intent = activeDrag ? activeDrag.scrollIntent : captureScrollIntent(txPane, ansPane, true);
+          const result = applySplit(intent);
+          if (activeDrag && result) {
+            if (result.metrics.disabled) {
+              endDrag();
+            } else {
+              cancelPendingFrame();
+              pendingY = null;
+              activeDrag.startTx = result.metrics.tx;
+              activeDrag.startY = activeDrag.lastY;
+            }
+          }
+        })
+      : null;
+  observer?.observe(splitEl);
+
+  applySplit();
+
+  return () => {
+    if (disposed) return;
+    disposed = true;
+    endDrag();
+    observer?.disconnect();
+    splitterEl.removeEventListener('pointerdown', onPointerDown);
+    splitterEl.removeEventListener('pointermove', onPointerMove);
+    splitterEl.removeEventListener('pointerup', onPointerUp);
+    splitterEl.removeEventListener('pointercancel', onPointerCancel);
+    splitterEl.removeEventListener('lostpointercapture', onLostPointerCapture);
+    splitterEl.removeEventListener('keydown', onKeyDown);
+    splitterEl.removeEventListener('dblclick', onDblClick);
+    txPane.removeEventListener('scroll', onTxScroll);
+    ansPane.removeEventListener('scroll', onAnsScroll);
+    window.removeEventListener('blur', onWindowBlur);
+  };
+}
+
 function dotClass(status: ChannelStatus): string {
   if (status === 'active') return 'is-active';
   if (status === 'starting' || status === 'no_signal' || status === 'muted') return 'is-warn';
@@ -216,9 +616,31 @@ function currentAnswer(): AnswerRecord | null {
   return state.answers[state.answers.length - 1];
 }
 
-function renderAnswerBody(): void {
+function renderAnswerBody(restoreOverride?: { key: string; top: number; pinned: boolean }): void {
   const pane = document.getElementById('ov-answer-body');
   if (!pane || !state.snapshot) return;
+  const nextKey = answerViewKey();
+  const sameView = restoreOverride ? restoreOverride.key === nextKey : nextKey === lastAnswerViewKey;
+  const prevTop = restoreOverride ? restoreOverride.top : pane.scrollTop;
+  const prevPinned = restoreOverride ? restoreOverride.pinned : isNearBottom(pane);
+
+  try {
+    renderAnswerContent(pane);
+  } finally {
+    lastAnswerViewKey = nextKey;
+    if (sameView) {
+      const scrollToEnd = state.aiStatus === 'streaming' && prevPinned;
+      setScrollTopSafe(pane, scrollToEnd ? pane.scrollHeight : prevTop, 'answer');
+      answerPinnedBottom = scrollToEnd ? true : isNearBottom(pane);
+    } else {
+      setScrollTopSafe(pane, 0, 'answer');
+      answerPinnedBottom = isNearBottom(pane);
+    }
+  }
+}
+
+function renderAnswerContent(pane: HTMLElement): void {
+  if (!state.snapshot) return;
   const d = getDict(state.snapshot.settings.language);
   const ans = currentAnswer();
   const isBusy = state.aiStatus === 'queued' || state.aiStatus === 'streaming';
@@ -378,18 +800,21 @@ function renderAnswerBody(): void {
   }
 }
 
-function renderTranscriptRows(): void {
+function renderTranscriptRows(restoreScrollTop?: number): void {
   const pane = document.getElementById('ov-transcript');
-  if (!pane || !state.snapshot) return;
+  const rows = document.getElementById('ov-transcript-rows');
+  if (!pane || !rows || !state.snapshot) return;
   const d = getDict(state.snapshot.settings.language);
-  const prevScrollTop = pane.scrollTop;
-  pane.textContent = '';
+  const prevScrollTop = restoreScrollTop !== undefined ? restoreScrollTop : pane.scrollTop;
+  rows.textContent = '';
   if (state.segments.length === 0) {
     const empty = document.createElement('div');
     empty.className = 'muted-small';
     empty.textContent = d.ovNoSegments;
-    pane.appendChild(empty);
+    rows.appendChild(empty);
     state.txHiddenBelow = false;
+    updateJumpLatestButton();
+    setScrollTopSafe(pane, 0, 'tx');
     return;
   }
   for (const seg of state.segments) {
@@ -402,13 +827,15 @@ function renderTranscriptRows(): void {
     txt.className = 'tx-text';
     txt.textContent = seg.text;
     row.append(ch, txt);
-    pane.appendChild(row);
+    rows.appendChild(row);
   }
   if (state.autoScrollTx) {
-    pane.scrollTop = pane.scrollHeight;
     state.txHiddenBelow = false;
+    updateJumpLatestButton();
+    setScrollTopSafe(pane, pane.scrollHeight, 'tx');
   } else {
-    pane.scrollTop = prevScrollTop;
+    updateJumpLatestButton();
+    setScrollTopSafe(pane, prevScrollTop, 'tx');
   }
 }
 
@@ -423,6 +850,7 @@ function render(): void {
   const isBusy = state.aiStatus === 'queued' || state.aiStatus === 'streaming';
 
   if (snap.overlayMode === 'pill') {
+    clearActiveSplit();
     root.innerHTML = `
       <div class="overlay-pill" data-drag-surface="1">
         <div class="overlay-left">
@@ -456,7 +884,15 @@ function render(): void {
 
   const prevInput = (document.getElementById('ov-ask-input') as HTMLInputElement | null)?.value ?? '';
   const prevTxPane = document.getElementById('ov-transcript');
-  const prevTxScrollTop = prevTxPane ? prevTxPane.scrollTop : 0;
+  const prevTxScrollTop = prevTxPane ? prevTxPane.scrollTop : lastTxScrollTop;
+  const prevAnsPane = document.getElementById('ov-answer-body');
+  const prevAnsRestore = {
+    key: lastAnswerViewKey,
+    top: prevAnsPane ? prevAnsPane.scrollTop : lastAnswerScrollTop,
+    pinned: prevAnsPane ? isNearBottom(prevAnsPane) : answerPinnedBottom,
+  };
+  const prevSplitFocused = document.activeElement?.id === 'ov-split';
+  clearActiveSplit();
   const modeTag =
     snap.settings.modelMode === 'local' ? d.modeLocal : snap.settings.modelMode === 'cloud' ? d.modeCloud : d.modeHybrid;
   const protLabel = snap.protection.requested ? d.ovExclusionReq : d.ovVisible;
@@ -525,13 +961,25 @@ function render(): void {
 
       ${renderSnapshotCard(d, isBusy)}
 
-      <section id="ov-transcript" class="transcript-pane" aria-label="Transcript"></section>
-      ${
-        state.txHiddenBelow
-          ? `<div class="overlay-status-bar"><span class="muted-small"></span><button class="btn btn-xs btn-ghost" data-action="jump-latest">${esc(d.ovJumpLatest)}</button></div>`
-          : ''
-      }
-      <section id="ov-answer-body" class="answer-pane" aria-live="polite"></section>
+      <div class="overlay-split">
+        <section id="ov-transcript" class="transcript-pane" aria-label="${esc(d.ovTranscriptLabel)}">
+          <div id="ov-transcript-rows" class="tx-rows"></div>
+          <button type="button" id="ov-jump-latest" class="btn btn-xs btn-ghost tx-jump-latest" data-action="jump-latest"${state.txHiddenBelow && state.segments.length > 0 ? '' : ' hidden'}>${esc(d.ovJumpLatest)}</button>
+        </section>
+        <div
+          id="ov-split"
+          class="overlay-splitter"
+          role="separator"
+          tabindex="0"
+          aria-orientation="horizontal"
+          aria-controls="ov-transcript ov-answer-body"
+          aria-label="${esc(d.ovSplitLabel)}"
+          aria-valuemin="0"
+          aria-valuemax="100"
+          aria-valuenow="0"
+        ></div>
+        <section id="ov-answer-body" class="answer-pane" aria-label="${esc(d.ovAnswerLabel)}" aria-live="polite"></section>
+      </div>
 
       ${
         state.endConfirmOpen
@@ -560,20 +1008,19 @@ function render(): void {
     </div>
   `;
 
-  renderTranscriptRows();
-  if (!state.autoScrollTx) {
-    const restoredTx = document.getElementById('ov-transcript');
-    if (restoredTx) restoredTx.scrollTop = prevTxScrollTop;
-  }
-  renderAnswerBody();
-  updateMetersInPlace();
-
+  const splitEl = root.querySelector('.overlay-split') as HTMLElement | null;
+  const splitterEl = document.getElementById('ov-split');
   const txPane = document.getElementById('ov-transcript');
-  txPane?.addEventListener('scroll', () => {
-    const nearBottom = txPane.scrollHeight - txPane.scrollTop - txPane.clientHeight < 24;
-    state.autoScrollTx = nearBottom;
-    if (nearBottom) state.txHiddenBelow = false;
-  });
+  const ansPane = document.getElementById('ov-answer-body');
+  if (splitEl && splitterEl && txPane && ansPane) {
+    disposeSplit = bindSplit(splitEl, splitterEl, txPane, ansPane, d);
+  }
+  renderTranscriptRows(prevTxScrollTop);
+  renderAnswerBody(prevAnsRestore);
+  updateMetersInPlace();
+  if (prevSplitFocused && splitterEl) {
+    splitterEl.focus({ preventScroll: true });
+  }
 
   const form = document.getElementById('ov-ask-form');
   form?.addEventListener('submit', async (e) => {
@@ -764,11 +1211,14 @@ root.addEventListener('click', async (event) => {
       case 'stop-gen':
         await api.cancelAiRequest();
         break;
-      case 'jump-latest':
+      case 'jump-latest': {
         state.autoScrollTx = true;
         state.txHiddenBelow = false;
-        render();
+        updateJumpLatestButton();
+        const txPane = document.getElementById('ov-transcript');
+        if (txPane) setScrollTopSafe(txPane, txPane.scrollHeight, 'tx');
         break;
+      }
       case 'prev-answer':
         state.activeAnswerIdx = Math.max(
           0,
@@ -871,14 +1321,10 @@ async function boot(): Promise<void> {
 
   await api.onTranscriptSegment((seg) => {
     state.segments.push(seg);
-    if (state.autoScrollTx) {
-      renderTranscriptRows();
-    } else {
-      const wasHidden = state.txHiddenBelow;
+    if (!state.autoScrollTx) {
       state.txHiddenBelow = true;
-      if (!wasHidden) render();
-      else renderTranscriptRows();
     }
+    renderTranscriptRows();
   });
 
   await api.onAiState((payload) => {
@@ -975,5 +1421,6 @@ function syncFromSnapshot(snap: AppSnapshot): void {
 }
 
 boot().catch((err) => {
+  clearActiveSplit();
   root.innerHTML = `<div class="overlay-shell"><div class="answer-pane">${esc(String(err))}</div></div>`;
 });

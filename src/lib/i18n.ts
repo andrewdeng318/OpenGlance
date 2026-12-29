@@ -174,6 +174,10 @@ export const I18N = {
     ovPinned: 'Pinned',
     ovSaveNow: 'Save',
     ovJumpLatest: 'Jump to latest',
+    ovTranscriptLabel: 'Transcript',
+    ovAnswerLabel: 'Answer',
+    ovSplitLabel: 'Resize transcript and answer',
+    ovSplitValue: (percent: number) => `Transcript ${percent}%`,
     ovPhase: {
       idle: 'Ready',
       starting: 'Starting',
@@ -430,6 +434,10 @@ export const I18N = {
     ovPinned: '已固定',
     ovSaveNow: '保存',
     ovJumpLatest: '回到最新',
+    ovTranscriptLabel: '转写',
+    ovAnswerLabel: '回答',
+    ovSplitLabel: '调整转写与回答区域高度',
+    ovSplitValue: (percent: number) => `转写 ${percent}%`,
     ovPhase: {
       idle: '就绪',
       starting: '启动中',
