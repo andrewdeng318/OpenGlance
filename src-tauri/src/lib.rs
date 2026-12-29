@@ -1452,8 +1452,12 @@ fn handle_app_event(app: &AppHandle, event: tauri::RunEvent) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    if std::env::args_os().nth(1).is_some_and(|arg| arg == "--mcp") {
-        return series::access::stdio();
+    if let Some(arg) = std::env::args_os().nth(1) {
+        match arg.to_str() {
+            Some("--mcp") => return series::access::stdio(),
+            Some(mode @ ("--brief" | "--brief-api")) => return series::access::tools::run(mode),
+            _ => {}
+        }
     }
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())

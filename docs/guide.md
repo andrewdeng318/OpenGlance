@@ -118,6 +118,14 @@ Set `OPENGLANCE_GRANT` in that client's private environment. Launch the executab
 
 Keep the desktop app running. Each read checks the grant, current approved revision and saving preference through a private Unix socket. No network port is opened. Changes to the approved text require a new grant. Reissuing replaces the single active key for the project. **Revoke access** blocks subsequent reads, including on an existing client. Quitting ends all grants. A client may retain text it has already read.
 
+## Local automation
+
+With the same private `OPENGLANCE_GRANT` environment variable, run the app executable with `--brief` for one JSON object containing `apiVersion`, opaque `project` ID and `revision`. Add `--text` to request the approved Markdown with inline references. A denied read exits with status 1. No helper scans your saved sessions.
+
+For repeated reads, use `--brief-api`. Write one JSON object per line on stdin. The default request is `{"apiVersion":1}`. Only `{"apiVersion":1,"includeText":true}` includes the `text` field. Read one JSON reply per line. Errors are `denied` or `invalid_request`. A key cannot select another project. Revocation applies to each request.
+
+To receive a one-time notification, reopen **Manage → Local agent access** after copying your grant. Enter a trusted loopback port (1024–65535), enable one notification and give the separate signing key to the receiver. The next approval of a different revision consumes the subscription. A POST goes to `http://127.0.0.1:<port>/openglance/review` with `apiVersion`, `event` (`brief.approved`), `project` and `revision` only. Verify the lower-case hex HMAC-SHA256 of the raw body in `X-OpenGlance-Signature` with the signing key as UTF-8. Deduplicate by project and revision. No redirects, proxies, automatic retries or inbound network listener. A failed attempt does not undo approval. Disable the webhook, revoke the grant or quit to cancel a pending notification. Reauthorize before reading a new revision.
+
 ## Stack
 
 - **Desktop shell & native layer**: Tauri 2 + Rust (`edition = "2024"`)

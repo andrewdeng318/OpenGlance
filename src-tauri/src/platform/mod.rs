@@ -11,10 +11,10 @@ pub(crate) mod agent;
 #[cfg(not(unix))]
 pub(crate) mod agent {
     pub(crate) struct Endpoint;
-    pub(crate) fn serve(_: impl Fn() -> Option<String> + Send + 'static) -> std::io::Result<(Endpoint, String)> {
+    pub(crate) fn serve(_: impl Fn(bool) -> Option<String> + Send + 'static) -> std::io::Result<(Endpoint, String)> {
         Err(std::io::ErrorKind::Unsupported.into())
     }
-    pub(crate) fn read(_: &str) -> Option<String> { None }
+    pub(crate) fn read(_: &str, _: bool) -> Option<String> { None }
 }
 
 mod import;
