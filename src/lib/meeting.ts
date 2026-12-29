@@ -70,7 +70,11 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
   const linkOnly = tr('仅关联，不带入内容','Link only, no context');
   const seriesLabel = tr('会议系列','Meeting series');
   const tokens = () => series?.brief?.estimatedTokens ?? 0;
-  let manual = false, cloud = false, enableSystem = false, ephemeral = !s.saveAnswers && !s.saveTranscripts;
+  // Select the saved answer route only. Starting with a remote model still
+  // requires the separate per-meeting confirmation below.
+  const savedCloud = (s.modelMode === 'hybrid' || s.modelMode === 'cloud') &&
+    s.cloudDisclosureAccepted && snap.llmDestination.isCloud && snap.llmDestination.configured;
+  let manual = false, cloud = savedCloud, enableSystem = false, ephemeral = !s.saveAnswers && !s.saveTranscripts;
   let busy = false;
   const dialog = document.createElement('dialog');
   dialog.className = 'meeting-picker';
@@ -92,7 +96,7 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
   const automatic = () => !manual && rule.trigger !== 'manual';
   const name = (r:Rule) => ['interview','interviewer'].includes(r.id) ? tr('面试','Interview') : r.name;
   function choose(r:Rule) {
-    rule = r; manual = cloud = enableSystem = false;
+    rule = r; manual = enableSystem = false;
     render();
   }
   function group(label:string, items:[string,string][], selected:string) {
@@ -101,6 +105,22 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
   }
   function card(icon:string, title:string, value:string, sub:string) {
     return `<div class="rule"><div class="rtitle">${icon}${title}</div><strong>${esc(value)}</strong><p>${esc(sub)}</p></div>`;
+  }
+  function primaryAction() {
+    if (sourceBlocked()) {
+      return s.systemAudioMode === 'disabled'
+        ? button('enable',tr('仅本次开启系统音频','Enable audio for this meeting'),'solid')
+        : button('models',tr('选择音频设备','Choose audio device'),'solid');
+    }
+    if (modelBlocked()) {
+      if (!cloud && savedCloud) return button('cloud',tr('切换到云端回答','Use cloud answers'),'solid');
+      if (cloud && snap.localDestination.configured) return button('local',tr('切换到本地回答','Use local answers'),'solid');
+      return button('models',tr('设置回答模型','Set up answers'),'solid');
+    }
+    if (!ephemeral && !s.saveAnswers && !s.saveTranscripts) {
+      return button('private',tr('改为仅会中','Use live only'),'solid');
+    }
+    return button('start',tr('开始会议','Start meeting')+' →','solid');
   }
   function render(){
     const interview = rule.id === 'interview' || rule.id === 'interviewer';
@@ -130,7 +150,7 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
           ${card(ICON.fileText(),tr('会后留什么','Recap'),ephemeral?tr('仅会中使用','Live only'):tr('本场纪要','Meeting notes'),ephemeral?tr('不保存本场内容','No local record'):rule.sections.join(' · '))}
         </div>
         <div class="options">
-          ${sourceBlocked()?`<div class="flag">${ICON.alert()}${tr('系统音频未就绪。','System audio unavailable.')}
+          ${sourceBlocked()?`<div class="flag">${ICON.alert()}${s.systemAudioMode==='disabled'?tr('应用内已关闭系统音频，目前只能听到麦克风。','System audio is off in OpenGlance. Only the microphone is enabled.'):tr('已选回环模式，请先选择音频设备。','Select a device for loopback audio.')}
           ${s.systemAudioMode==='disabled'?button('enable',tr('仅本次开启','Enable for this meeting'),'link'):button('models',tr('选择设备','Select device'),'link')}
           ${button('manual',tr('改手动输入','Switch to typing'),'link')}</div>`:manual||enableSystem?`<div class="flag">${manual?tr('仅手动输入','Text only'):tr('本次开启系统音频，开始时可能需要 macOS 授权。','System audio for this session. macOS may ask for permission.') }${button('reset',tr('恢复原规则','Reset'),'link')}</div>`:''}
           <div class="row"><span>${mode}</span>${group(mode,[['local',tr('本地','Local')],['cloud',tr('云端','Cloud')]],cloud?'cloud':'local')}
@@ -148,7 +168,7 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
         </div>
       </div>
       <div class="bottom"><span class="line">${ICON.shield()}${manual?tr('无录音','No recording'):s.sttLanguage==='auto'?tr('中英自动识别 · 按语音片段','Auto language per utterance'):esc(s.sttLanguage)}</span>
-      <div class="actions">${button('try',ICON.play(13)+tr('浮窗试用','Try overlay'),'outline') + button('start',tr('开始会议','Start meeting')+' →','solid', sourceBlocked()||modelBlocked()||(!ephemeral&&!s.saveAnswers&&!s.saveTranscripts))}</div></div>
+      <div class="actions">${button('try',ICON.play(13)+tr('浮窗试用','Try overlay'),'outline') + primaryAction()}</div></div>
     </section>`;
   }
   function sheet(title:string, body:string, action='', ok='') {
@@ -296,7 +316,7 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
           <p>${esc(snap.mountedContext?.title??'')}</p>`,'quick',tr('开始会议','Start meeting'));return;
       case 'quick':await begin(null);return;
       case 'start':
-        if(sourceBlocked()||modelBlocked())return;
+        if(sourceBlocked()||modelBlocked()||(!ephemeral&&!s.saveAnswers&&!s.saveTranscripts))return;
         if(materialSize(docs,series?.brief?.text).over)throw new Error('materials');
         if(cloud) {
           sheet(tr('确认本次云端回答','Confirm cloud processing'),`<p>${esc(destination().label)}</p><p>${esc(destination().endpoint)}</p>
