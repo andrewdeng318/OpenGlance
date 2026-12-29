@@ -12,6 +12,12 @@ Try a call with synthetic audio on a Mac. Can you record both sides without shar
 
 [Prepare a meeting #32](https://github.com/andrewdeng318/OpenGlance/issues/32) and [protect a recording #33](https://github.com/andrewdeng318/OpenGlance/issues/33) share one [opt-in setting](docs/guide.md#call-reminders). A local activity check offers a choice at each end of a call. Recording and saving always require a user action. See the issues for verification and supported apps.
 
+## Meeting preparation and record ownership
+
+[#34](https://github.com/andrewdeng318/OpenGlance/issues/34) · [Prepare the next meeting](docs/meeting-series.md#organize-existing-meetings-once) with the approved brief and selected materials. Open a flagged record to prepare missing notes.
+
+[#52](https://github.com/andrewdeng318/OpenGlance/issues/52) · [Correct an assignment](docs/meeting-series.md#correct-a-meeting-assignment) without deleting the local record. Permanent deletion stays in the archive.
+
 ## Planned outcomes
 
 Each link opens a public issue with a user scenario, acceptance criteria and data boundaries. GitHub Issues holds the current status. Milestones group proposed work and may change. Check Releases for what has shipped.
@@ -27,11 +33,15 @@ Each link opens a public issue with a user scenario, acceptance criteria and dat
 | [v0.6.0 · Meeting setup](https://github.com/andrewdeng318/OpenGlance/milestone/5) | Prepare with the right contacts, meeting link and summary format. | [Calendar #44](https://github.com/andrewdeng318/OpenGlance/issues/44) · [Contacts #45](https://github.com/andrewdeng318/OpenGlance/issues/45) · [Templates #51](https://github.com/andrewdeng318/OpenGlance/issues/51) |
 | [v0.7.0 · Agent Integration](https://github.com/andrewdeng318/OpenGlance/milestone/6) | Choose which approved information to share with another tool and revoke access later. | [Notion export #47](https://github.com/andrewdeng318/OpenGlance/issues/47) · [Read-only MCP #48](https://github.com/andrewdeng318/OpenGlance/issues/48) · [Local tools and webhooks #49](https://github.com/andrewdeng318/OpenGlance/issues/49) |
 
-For v1.0, the aim is a stable installation and upgrade path, dependable capture and clear user documentation. Longer-term ideas include cross-device sync, shared team spaces, enterprise controls and role-specific interview practice. These ideas have no assigned release.
-
 ### Model choice
 
 [Model discovery #53](https://github.com/andrewdeng318/OpenGlance/issues/53) keeps custom IDs separate by provider and explains local excerpt mode. See [Select a model](docs/guide.md#select-a-model).
+
+For v1.0, the aim is a stable installation and upgrade path, dependable capture and clear user documentation. Longer-term ideas include cross-device sync, shared team spaces, enterprise controls and role-specific interview practice. These ideas have no assigned release.
+
+## Project questions in progress
+
+- **[Cross-source answers #35](https://github.com/andrewdeng318/OpenGlance/issues/35)** [Material overviews #30](https://github.com/andrewdeng318/OpenGlance/pull/30) cover general questions about [selected files](docs/meeting-series.md). Combining meeting dates and file revisions in one answer still needs verification.
 
 ## How to read progress
 

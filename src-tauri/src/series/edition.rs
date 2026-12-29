@@ -501,6 +501,67 @@ mod tests {
     }
 
     #[test]
+    fn moving_and_unlinking_preserve_notes_but_revoke_the_original_brief() {
+        let root = std::env::temp_dir().join(format!("membership-{}", Uuid::new_v4()));
+        std::fs::create_dir(&root).unwrap();
+        let create = |name: &str| {
+            let lib = update(&root, load(&root).unwrap().revision,
+                Some(Change::Create { name: name.into() })).unwrap();
+            *lib.series.iter().find(|(_, title)| title.as_str() == name).unwrap().0
+        };
+        let a = create("Pilot");
+        let b = create("Launch");
+        let approve = |id| {
+            let data = evidence(&root, id).unwrap();
+            confirm(&root, Approval {
+                series_id: id, revision: data.revision, expected: None,
+                labels: data.items.iter().map(|i| (i.key.clone(), Label::Current)).collect(),
+                comparisons: BTreeMap::new(),
+            }, Language::En).unwrap()
+        };
+        let mut sessions = Vec::new();
+        for age in 1..=10 {
+            let session = add(&root, age, &format!("- Milestone {age}"));
+            link_saved(&root, a, &session.to_string(), "Review").unwrap();
+            sessions.push(session);
+        }
+        let other = add(&root, 3, "- Separate project");
+        link_saved(&root, b, &other.to_string(), "Launch").unwrap();
+        let version = approve(a);
+        let target = approve(b);
+        let selection = Selection {
+            id: a, version: Some(version), title: "Meeting 11".into(),
+            focus_id: None, agenda_keys: None, vocabulary_version: None, cloud_confirmed: false,
+        };
+        let (pack, ids) = selection.resolve(&root, false, true).unwrap().unwrap();
+        assert_eq!(ids.len(), 10);
+        assert_eq!(pack.content.matches("Milestone").count(), 10);
+        assert!(!pack.content.contains("Separate project"));
+        let transfer = |from, to| {
+            update(&root, load(&root).unwrap().revision, Some(Change::Assign {
+                from: Some(from), to, sessions: BTreeSet::from([sessions[0]]),
+            })).unwrap()
+        };
+        transfer(a, Some(b));
+        assert!(selection.resolve(&root, false, true).is_err());
+        let destination = evidence(&root, b).unwrap();
+        assert_eq!(destination.sources.len(), 2);
+        let previous = destination.approved.unwrap();
+        assert_eq!(previous.version, target);
+        assert!(!previous.text.contains("Milestone"));
+        let detached = transfer(b, None);
+        assert!(!detached.members.contains_key(&sessions[0]));
+        assert!(evidence(&root, b).unwrap().approved.is_none());
+        let sid = sessions[0].to_string();
+        let detail = serde_json::to_value(crate::review::open(&root, &sid).unwrap()).unwrap();
+        assert_eq!(detail["review"]["summary"], "- Milestone 1");
+        assert!(archive::delete_session_in_dir(&root, &sid).unwrap());
+        assert!(crate::review::open(&root, &sid).is_err());
+        assert!(crate::review::open(&root, &other.to_string()).is_ok());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn confirm_once_carry_forward_a_reviewed_version_and_revoke_after_removal() {
         let root = std::env::temp_dir().join(format!("series-{}", Uuid::new_v4()));
         std::fs::create_dir(&root).unwrap();

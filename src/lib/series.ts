@@ -157,7 +157,7 @@ export async function openSeries(options: Options) {
       ${book.titles[s]?`<div class="quiet">${date(startedAt)}</div>`:''}</button>
       ${status?`<span class="badge ${status==='ready'?'badge-ok':'badge-warn'}">${statuses[status]}</span>`:''}
       ${eligible.has(s)&&['idle','ended'].includes(snap.sessionPhase)?button('follow:'+esc(s),tr('跟进这场','Follow up'),'compact'):''}
-      ${button('move:'+esc(s),tr('调整归属','Move'),'compact')}</div>`).join('');
+      ${button('move:'+esc(s),tr('移出或转移','Unlink or move'),'compact')}</div>`).join('');
   }
   function empty(title:string,copy:string,action:string,label:string) {
     return `<div class="empty">${ICON.folder(26)}<h2>${title}</h2><p>${copy}</p>${button(action,label,'btn-primary')}</div>`;
@@ -211,12 +211,18 @@ export async function openSeries(options: Options) {
     }
     const total=members(id).length;
     const ready=data?.sources.filter(s=>s.status==='ready').length??0;
+    const needsNotes=data?.sources.filter(s=>s.startedAt && (s.status==='pending'||s.status==='stale'))??[];
+    const single=needsNotes.length===1 ? needsNotes[0] : undefined;
+    const notesAction=single
+      ? button('open:'+esc(single.sessionId),tr('打开会议补纪要','Open meeting to prepare notes'),'compact')
+      : page!=='records'&&total ? button('records',tr('查看记录','View meetings'),'compact') : '';
     const newCount=data?.sources.filter(s=>s.status==='ready'&&!data?.approved?.sourceIds.includes(s.sessionId)).length??0;
     const focus=focusId && available().some(s=>s.sessionId===focusId);
     const status=data?.approved?tr(`简报已确认 · 已覆盖 ${data.approved.sourceIds.length}/${total} 场`,`Approved · ${data.approved.sourceIds.length}/${total} meetings`):
       tr('未确认简报','No approved brief')+' · '+count(total);
     const hint = !data ? tr('“保存回答”已关闭，简报和纪要搜索不可用。仍可在系列资料中查原文。','Save answers is off. Briefs and note search are unavailable. You can still search linked materials.') :
-      ready<total?tr(`${total-ready} 场缺少有效纪要，暂未纳入。`,`${total-ready} without current notes excluded.`):'';
+      ready<total?tr(`${total-ready} 场缺少有效纪要，暂未纳入。`,`${total-ready} excluded without current notes. `)+
+        (needsNotes.length>1?tr('打开标记的会议，生成或更新纪要。','Open flagged meetings to create or refresh notes.'):''):'';
     const startBlocked=!['idle','ended'].includes(snap.sessionPhase)||(!snap.settings.saveAnswers&&!snap.settings.saveTranscripts);
     board.innerHTML = navigation()+`<main class="workspace"><header class="ws-header">
       <div class="header-top"><div class="title-block"><h1 class="ws-title">${esc(book.series[id])}</h1>
@@ -233,7 +239,7 @@ export async function openSeries(options: Options) {
       <button class="tab-btn" data-do="manage">${tr('管理系列','Manage')}</button></div></header>
       <div class="ws-body"><div role="status">${message?`<p class="notice-bar">${esc(message)}</p>`:''}</div>
       ${focus?`<div class="notice-bar">${heading(focusId)}${button('add',tr('将这场会议归入本系列','Add this meeting'),'compact')}</div>`:''}
-      ${hint?`<p class="quiet warn">${hint} ${page!=='records'&&total?button('records',tr('查看记录','View meetings'),'compact'):''}</p>`:''}
+      ${hint?`<p class="quiet warn">${hint} ${notesAction}</p>`:''}
       ${page==='materials'?materials():!total?empty(tr('先加入相关会议','Add related meetings'),tr('可一次选择多场。原始记录保留在归档中。','Select several at once. Original records stay in your archive.'),'add',tr('归入历史会议','Add meetings')):
         page==='records'?list():page!=='brief'?'':data?.items.length?brief(data):empty(tr('还没有可整理的纪要','No notes to consolidate'),
           tr('打开已有会议生成纪要，再返回这里更新简报。','Prepare notes for a saved meeting, then return to update this brief.'),'records',tr('查看会议记录','View meetings'))}
@@ -401,11 +407,11 @@ export async function openSeries(options: Options) {
         return change({kind:'assign',from:null,to:id,sessions:selected});
       }
       case 'move':
-        sheet(tr('调整会议归属','Move meeting'),`<p>${heading(key)} · ${esc(book.series[id])}</p>
-          <label>${tr('移至','Move to')} <select id="to"><option value="">${tr('移出此系列','No series')}</option>
+        sheet(tr('移出或转移会议','Unlink or move meeting'),`<p>${heading(key)} · ${esc(book.series[id])}</p>
+          <label>${tr('移至','Move to')} <select id="to"><option value="">${tr('仅移出，保留本机记录','Unlink and keep local record')}</option>
           ${seriesIds().filter(s=>s!==id).map(s=>`<option value="${esc(s)}">${esc(book.series[s])}</option>`).join('')}</select></label>
-          <p class="quiet">${tr('归档保留，原简报需重新确认。仅关联本场的待办会删除，失去部分证据的待办须重新核对。','The archive stays intact. Reapprove the original brief. Actions linked only to this meeting will be deleted. Review actions that lose part of their evidence.')}</p>`,
-          'transfer:'+esc(key),tr('确认调整','Confirm move'));return;
+          <p class="quiet">${tr('原始记录和纪要保留。原系列简报需重新确认。只关联本场的待办会移除，其余待办请核对来源。转入新系列后，需确认简报才会带入新内容。','The recording archive and notes stay on this device. Reapprove the original brief. Actions with no remaining sources are removed. Check partial links. A destination series needs approval before using the new notes.')}</p>`,
+          'transfer:'+esc(key),tr('确认更改','Confirm change'));return;
       case 'transfer':return change({kind:'assign',from:id,to:pop.querySelector<HTMLSelectElement>('#to')!.value||null,sessions:[key]});
       case 'cite':{
         const source=await api.readSavedSession(key);
