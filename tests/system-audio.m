@@ -6,8 +6,20 @@
 
 // Exercise the production routing and IO block without opening an actual device.
 static AudioDeviceIOBlock callback;
+static AudioObjectPropertyListenerBlock notifyFormat;
 static int stage;
 static BOOL denyStart;
+static bool stopped, pauseDuringInstall, started;
+static UInt32 deviceRate = 44100;
+static int released;
+bool og_audio_cancelled(const void *token) {
+    assert(token == &stopped);
+    return stopped;
+}
+void og_audio_release_token(const void *token) {
+    assert(token == &stopped);
+    released++;
+}
 static OSStatus createTap(CATapDescription *tap, AudioObjectID *out) {
     assert(stage == 0 && tap.privateTap && tap.mono && tap.exclusive && tap.mixdown);
     assert(tap.muteBehavior == CATapUnmuted && tap.processes.count == 1);
@@ -34,7 +46,7 @@ static OSStatus readProperty(AudioObjectID id, const AudioObjectPropertyAddress 
         assert(id == 103 && address->mSelector == kAudioDevicePropertyStreamFormat);
         assert(address->mScope == kAudioObjectPropertyScopeInput && *size == sizeof(AudioStreamBasicDescription));
         *(AudioStreamBasicDescription *)out = (AudioStreamBasicDescription) {
-            .mSampleRate = 44100, .mFormatID = kAudioFormatLinearPCM, .mFormatFlags = kAudioFormatFlagIsFloat,
+            .mSampleRate = deviceRate, .mFormatID = kAudioFormatLinearPCM, .mFormatFlags = kAudioFormatFlagIsFloat,
             .mBitsPerChannel = 32, .mChannelsPerFrame = 1, .mBytesPerFrame = 4 };
     }
     return noErr;
@@ -42,6 +54,7 @@ static OSStatus readProperty(AudioObjectID id, const AudioObjectPropertyAddress 
 static OSStatus installIO(AudioDeviceIOProcID *out, AudioObjectID device, dispatch_queue_t queue, AudioDeviceIOBlock block) {
     assert(stage == 2 && device == 103);
     callback = block;
+    if (pauseDuringInstall) stopped = true;
     *out = (AudioDeviceIOProcID)1;
     stage++;
     return noErr;
@@ -50,10 +63,12 @@ static OSStatus installIO(AudioDeviceIOProcID *out, AudioObjectID device, dispat
 #define AudioHardwareCreateAggregateDevice createDevice
 #define AudioObjectGetPropertyData readProperty
 #define AudioDeviceCreateIOProcIDWithBlock installIO
-#define AudioDeviceStart(d, io) (denyStart ? kAudioDevicePermissionsError : noErr)
-#define AudioDeviceStop(d, io) assert(stage-- == 3)
-#define AudioDeviceDestroyIOProcID(d, io) (callback = nil)
-#define AudioHardwareDestroyAggregateDevice(d) assert(stage-- == 2)
+#define AudioObjectAddPropertyListenerBlock(d, a, q, fn) (notifyFormat = (fn), noErr)
+#define AudioObjectRemovePropertyListenerBlock(d, a, q, fn) (assert((fn) == notifyFormat), notifyFormat = nil)
+#define AudioDeviceStart(d, io) (assert(!stopped), denyStart ? kAudioDevicePermissionsError : (started = true, noErr))
+#define AudioDeviceStop(d, io) (assert(started), started = false)
+#define AudioDeviceDestroyIOProcID(d, io) (assert(!started && stage-- == 3), callback = nil)
+#define AudioHardwareDestroyAggregateDevice(d) assert(!notifyFormat && stage-- == 2)
 #define AudioHardwareDestroyProcessTap(t) assert(stage-- == 1)
 #define CGPreflightScreenCaptureAccess() (abort(), false)
 #import "../src-tauri/src/platform/system_audio.m"
@@ -63,12 +78,18 @@ static void checkTap(void) {
     size_t n = 0;
     uint64_t drops = 0;
     denyStart = YES;
-    void *handle = og_audio_open(true);
+    void *handle = og_audio_open(true, &stopped);
     assert(og_audio_poll(handle, pcm, 5, &n, &drops) == -4 && n == 0);
     og_audio_close(handle);
     assert(!stage && !callback);
     denyStart = NO;
-    handle = og_audio_open(true);
+    pauseDuringInstall = true;
+    handle = og_audio_open(true, &stopped);
+    assert(!started && og_audio_poll(handle, pcm, 5, &n, &drops) < 0 && !n);
+    og_audio_close(handle);
+    assert(!stage && !callback && released == 2);
+    stopped = pauseDuringInstall = false;
+    handle = og_audio_open(true, &stopped);
     assert(og_audio_rate(handle) == 44100);
     OGSystemAudio *audio = (__bridge OGSystemAudio *)handle;
     OGTapBuffer *ring = audio.ring;
@@ -84,6 +105,23 @@ static void checkTap(void) {
     assert(pcm[0] == 0.25f && pcm[1] == 1);
     assert(og_audio_poll(handle, pcm, 5, &n, &drops) == 1 && n == 3);
     assert(pcm[0] == -1 && pcm[1] == 0 && pcm[2] == -0.75f);
+    callback(&now, &list, &now, &out, &now);
+    deviceRate = 48000;
+    notifyFormat(1, &OGInputFormat);
+    assert(og_audio_poll(handle, pcm, 5, &n, &drops) == -5 && !n);
+    og_audio_close(handle);
+    handle = og_audio_open(true, &stopped);
+    assert(og_audio_rate(handle) == 48000);
+    ring = ((__bridge OGSystemAudio *)handle).ring;
+    notifyFormat(1, &OGInputFormat);
+    assert(og_audio_poll(handle, pcm, 5, &n, &drops) == 1 && !n);
+    stopped = true;
+    callback(&now, &list, &now, &out, &now);
+    assert(!atomic_load(&ring->written) && og_audio_poll(handle, pcm, 5, &n, &drops) < 0 && !n);
+    og_audio_close(handle);
+    stopped = false;
+    handle = og_audio_open(true, &stopped);
+    ring = ((__bridge OGSystemAudio *)handle).ring;
     atomic_fetch_add(&ring->written, OGTapCapacity);
     callback(&now, &list, &now, &out, &now);
     assert(og_audio_poll(handle, NULL, 0, &n, &drops) == 1 && drops == 1);
@@ -92,7 +130,7 @@ static void checkTap(void) {
     assert(og_audio_poll(handle, pcm, 5, &n, &drops) == -3 && n == 0);
     og_audio_close(handle);
     assert(!stage && !callback);
-    puts("Private tap routing, permission failure, rate, wrap, bounds, drops and teardown passed");
+    puts("Private tap routing, permission failure, pause, rate change, wrap, bounds, drops and teardown passed");
 }
 
 // Exercise the CoreMedia boundary without opening a stream or requesting access.

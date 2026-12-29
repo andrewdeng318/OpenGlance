@@ -10,7 +10,7 @@ In **Models & Audio**, select native macOS system audio and save. Start or resum
 - **macOS 13 through 14.1** uses the audio output of ScreenCaptureKit. Check Screen Recording access under Permissions. Finish or save an active meeting before restarting the app.
 - **Microphone** access is separate. A meeting that needs only system playback can run without it. A window snapshot always requires a separate action and preview.
 
-The system meter waits for actual playback before showing an active signal. Six seconds without a signal can mean silence, muted playback or missing access. Play a known sound, check Privacy & Security and the output device, then pause and resume. A virtual loopback input can be selected between meetings.
+The system meter waits for actual playback before showing an active signal. Six seconds without a signal can mean silence, muted playback or missing access. When a headset switch changes the sample rate, OpenGlance reopens the tap. A short gap is possible. If the input stays silent, play a known sound, check Privacy & Security and the output device, then pause and resume. A virtual loopback input can be selected between meetings.
 
 To verify audio-only capture, use a test Mac on 14.2 or later with screen access off. Start a system-only meeting and play a fictional phrase from a second process. Check that the system meter reacts and the system transcript contains the phrase. Pause, resume and repeat. Confirm that the microphone is inactive and that screen access remains off. Record the OS, outcome and any gaps on [issue #31](https://github.com/andrewdeng318/OpenGlance/issues/31). Do not attach recordings or device identifiers.
 

@@ -191,15 +191,28 @@ pub fn start_session_capture(app: AppHandle, state: Arc<AppState>, expected_sess
                 #[cfg(target_os = "macos")]
                 let error = {
                     use crate::platform::system_audio::Stream;
-                    match Stream::open(exclude_process, &sys_stop) {
-                        Ok(mut stream) => {
-                            let drops = Arc::new(AtomicU64::new(0));
-                            let count = drops.clone();
-                            process_pcm(app, state_clone, rt, channel, expected_session_id,
-                                sys_stop, stream.rate, drops, move || stream.next(&count));
-                            return;
+                    let mut changes = 0;
+                    loop {
+                        let since = Instant::now();
+                        match Stream::open(exclude_process, &sys_stop) {
+                            Ok(mut stream) => {
+                                let drops = Arc::new(AtomicU64::new(0));
+                                let count = drops.clone();
+                                if !process_pcm(app.clone(), state_clone.clone(), rt.clone(), channel,
+                                    expected_session_id.clone(), sys_stop.clone(), stream.rate, drops,
+                                    move || stream.next(&count)) {
+                                    return;
+                                }
+                            }
+                            Err("tap_changed") => {}
+                            Err(code) => break code,
                         }
-                        Err(code) => code,
+                        if sys_stop.load(Ordering::Acquire) { return; }
+                        // Rebuild on a new input rate, but never spin on an unstable device.
+                        if since.elapsed() > Duration::from_secs(5) { changes = 0; }
+                        changes += 1;
+                        if changes > 3 { break "tap_unavailable"; }
+                        std::thread::sleep(Duration::from_millis(100));
                     }
                 };
                 #[cfg(not(target_os = "macos"))]
@@ -442,11 +455,13 @@ fn signal_status(elapsed: Duration, heard_audio: bool) -> ChannelStatus {
     }
 }
 
+// True requests a fresh stream after flushing the last utterance at its original rate.
 fn process_pcm(
     app: AppHandle, state: Arc<AppState>, rt: tokio::runtime::Handle, channel: &'static str,
     expected_session_id: String, stop_flag: Arc<AtomicBool>, input_rate: u32, drops: Arc<AtomicU64>,
     mut next: impl FnMut() -> Result<Option<Vec<f32>>, &'static str>,
-) {
+) -> bool {
+    let mut reopen = false;
     let Some((tasks, local_auto)) = rt.block_on(async {
         let inner = state.inner.lock().await;
         if stop_flag.load(Ordering::Acquire)
@@ -458,7 +473,7 @@ fn process_pcm(
             == Some("auto");
         Some((inner.capture_tasks.as_ref()?.subscribe(), local_auto))
     }) else {
-        return;
+        return false;
     };
     let submit = |samples: &[f32], timestamp: chrono::DateTime<Utc>| {
         if samples.is_empty() || tasks.has_changed().is_err() {
@@ -482,7 +497,7 @@ fn process_pcm(
     let mut heard_audio = channel != "system_audio";
     let mut reported = signal_status(Duration::ZERO, heard_audio);
     if !set_input_status(&mut state.inner.blocking_lock(), channel, &expected_session_id, &stop_flag, reported.clone()) {
-        return;
+        return false;
     }
     let mut last_emit = Instant::now();
     let mut peak_rms = 0.0_f32;
@@ -519,6 +534,10 @@ fn process_pcm(
                 }
             }
             Ok(None) => {}
+            Err("tap_changed") => {
+                reopen = true;
+                break;
+            }
             Err(code) => {
                 input_failure(&app, &state, channel, &expected_session_id, &stop_flag, code);
                 // Release the device and flush the last utterance just as on pause.
@@ -564,6 +583,7 @@ fn process_pcm(
     if speech_active {
         submit(&speech_buf, timestamp);
     }
+    reopen
 }
 
 fn to_mono_f32(data: &[f32], channels: usize) -> Vec<f32> {
