@@ -121,7 +121,6 @@ impl Template {
 impl Start {
     pub fn with_series(mut self, dir: &std::path::Path, defaults: &Settings, mut packs: Vec<ContextPack>) -> Result<Plan, String> {
         let mut sources = Vec::new();
-        let mut brief = None;
         let mut vocabulary = Default::default();
         if let Some(series) = &self.series {
             if self.template.ephemeral { return Err("private".into()); }
@@ -131,14 +130,12 @@ impl Start {
             if let Some((pack, ids)) = series.resolve(dir, self.template.cloud, defaults.save_answers)? {
                 sources = ids;
                 self.packs.push(Attachment {id: pack.id.clone(), updated_at: pack.updated_at.clone()});
-                brief = Some(pack.clone());
                 packs.push(pack);
             }
         }
         let mut plan = self.prepare(defaults, &packs)?;
         plan.vocabulary = vocabulary;
         if let Some(mounted) = &mut plan.mounted {
-            mounted.series_brief = brief;
             mounted.source_ids.extend(sources.iter().map(|id| format!("review:{id}")));
         }
         Ok(plan)
@@ -254,6 +251,7 @@ impl Start {
 pub(super) fn assemble(
     selected: Vec<Attachment>, packs: &[ContextPack], allow_auto_answer: bool, consent: Option<String>,
 ) -> Result<Option<MountedContext>, String> {
+    let mut parts = Vec::new();
     let mut titles = Vec::new();
     let mut body = Vec::new();
     let mut redacted_count = 0;
@@ -270,6 +268,7 @@ pub(super) fn assemble(
             .find(|p| p.id == wanted.id && p.updated_at == wanted.updated_at && !p.over_budget)
             .ok_or("materials")?;
         source_ids.push(wanted.id);
+        parts.push(p.clone());
         titles.push(p.title.clone());
         body.push(p.content.as_str());
         redacted_count += p.redacted_count;
@@ -283,7 +282,7 @@ pub(super) fn assemble(
             return Err("materials".into());
         }
         Some(MountedContext {
-            series_brief: None,
+            parts,
             source_ids,
             in_flight: Default::default(),
             pack_id: uuid::Uuid::new_v4().to_string(),

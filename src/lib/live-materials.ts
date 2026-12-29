@@ -9,6 +9,7 @@ interface Materials {
   selected: string[];
   packs: ContextPack[];
   allowAuto: boolean;
+  needsConsent: boolean;
   destination: LlmDestination;
 }
 
@@ -73,7 +74,7 @@ export async function editMaterials(start: AppSnapshot, latest: () => AppSnapsho
     const parts = brief ? [...docs, brief] : docs;
     const size = tokens(parts);
     const over = size > 4000 || parts.length > 12;
-    const changed = docs.length !== selected.length || docs.some(p => !selected.includes(p.id));
+    const changed = data.needsConsent || docs.length !== selected.length || docs.some(p => !selected.includes(p.id));
     const required = dest.isCloud && parts.length > 0;
     dlg.querySelector('output')!.textContent = `${size} / 4000 tokens`;
     dlg.querySelector('progress')!.value = size;

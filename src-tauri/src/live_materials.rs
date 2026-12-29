@@ -10,6 +10,7 @@ pub struct Materials {
     revision: Option<(String, String)>,
     destination: LlmDestination,
     allow_auto: bool,
+    needs_consent: bool,
     brief: Option<ContextPack>,
     selected: Vec<String>,
     packs: Vec<ContextPack>,
@@ -40,7 +41,12 @@ fn edit(
     let revision = current.map(|m| (m.pack_id.clone(), m.pack_updated_at.clone()));
     let destination = context::current_llm_destination(g.live());
     let allow_auto = current.map_or(g.live().auto_answer, |m| m.allow_auto_answer);
-    let brief = current.and_then(|m| m.series_brief.clone());
+    let brief = current.and_then(|m| {
+        m.parts
+            .iter()
+            .find(|p| p.id.starts_with("series:"))
+            .cloned()
+    });
     let Some(mut change) = update else {
         let mut selected = Vec::new();
         if let Some(m) = current {
@@ -58,10 +64,14 @@ fn edit(
         if selected.iter().any(|id| !packs.iter().any(|p| p.id == *id)) {
             return Err("materials".into());
         }
+        let needs_consent = destination.is_cloud
+            && current
+                .is_some_and(|m| m.cloud_consent_destination.as_ref() != Some(&destination.key));
         return Ok(Some(Materials {
             revision,
             destination,
             allow_auto,
+            needs_consent,
             brief,
             selected,
             packs,
@@ -93,7 +103,6 @@ fn edit(
         destination.is_cloud.then_some(destination.key),
     )?;
     if let (Some(m), Some(old)) = (&mut next, current) {
-        m.series_brief = brief;
         m.source_ids.extend(
             old.source_ids
                 .iter()
@@ -184,7 +193,6 @@ mod tests {
         )
         .unwrap()
         .unwrap();
-        m.series_brief = Some(brief);
         m.source_ids.push("review:sample".into());
         g.mounted_context = Some(m);
         let library = || vec![pack("note")];
@@ -209,6 +217,16 @@ mod tests {
         g.session_phase = SessionPhase::Paused;
         let after = edit(&mut g, &id, library(), None).unwrap().unwrap();
         assert_eq!(after.selected, vec!["note"]);
+        let previous = g.mounted_context.clone();
+        for replacement in [None, Some(pack("note"))] {
+            g.mounted_context = previous.clone();
+            assert!(g.context_source_changed("note", replacement.as_ref()));
+            let remaining = g.mounted_context.as_ref().unwrap();
+            assert_eq!(remaining.content, "Text for series:sample");
+            assert!(remaining.cloud_consent_destination.is_none());
+            assert!(remaining.source_ids.iter().any(|id| id == "review:sample"));
+        }
+        g.mounted_context = previous;
         edit(&mut g, &id, library(), Some(update(&after, &[]))).unwrap();
         assert_eq!(
             g.mounted_context.as_ref().unwrap().content,

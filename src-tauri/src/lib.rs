@@ -1254,7 +1254,7 @@ async fn mount_context_pack(
             }
         }
         let mounted = MountedContext {
-            series_brief: None,
+            parts: Vec::new(),
             source_ids: Vec::new(),
             in_flight: Default::default(),
             pack_id: pack.id,
