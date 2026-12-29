@@ -591,6 +591,14 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
 .review-card .textarea { min-height: 54px; resize: vertical; }
 .review-tools { display: flex; gap: 6px; flex-wrap: wrap; }
 .review-body { line-height: 1.65; }
+.notion-export { width:min(490px,92vw); max-height:92vh; padding:22px; overflow:auto; border:1px solid var(--win-border); border-radius:16px; background:var(--win-bg-solid); color:var(--text-1); box-shadow:var(--shadow-overlay); font:13px/1.55 -apple-system,sans-serif; }
+.notion-export::backdrop { background:rgba(17,28,46,.3); }
+.notion-export h2 { margin:0; font-size:16px; }
+.notion-export p, .notion-export small { color:var(--text-2); }
+.notion-export label { display:grid; gap:5px; margin:11px 0; overflow-wrap:anywhere; }
+.notion-export .grant { display:flex; align-items:flex-start; padding:10px; background:var(--accent-soft); border-radius:9px; }
+.notion-export pre { max-height:23vh; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; margin:6px 0; padding:10px; border:1px solid var(--win-border); border-radius:9px; font:inherit; }
+.notion-export .review-tools { justify-content:flex-end; }
 .review-heading { color: var(--text-1); font-size: 13px; }
 .review-notice { flex-direction: column; }
 .review-notice strong { max-width: 100%; }

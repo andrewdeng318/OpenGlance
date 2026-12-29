@@ -91,6 +91,10 @@ export const api = {
   saveCurrentSession: () => invoke<ArchiveOutcome>('save_current_session'),
   listSavedSessions: () => invoke<SessionSummary[]>('list_saved_sessions'),
   readSavedSession: (sessionId: string) => invoke<SavedDetail>('read_saved_session', { sessionId }),
+  notionExport: (request: {
+    sessionId:string; revision:string; fingerprint:string;
+    write:{page:string;token:string;confirmed:boolean;text:string}|null;
+  }) => invoke<string>('notion_export',{request}),
   updateReview: (request: {
     sessionId: string; requestId: string; fingerprint: string; revision: string;
     destinationKey: string; cloudConfirmed: boolean; action: ReviewAction;

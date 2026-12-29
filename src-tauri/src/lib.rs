@@ -1565,6 +1565,7 @@ pub fn run() {
             imports::preview_turn,
             imports::save_audio_transcript,
             review::update_review,
+            review::notion::notion_export,
             review::cancel_review,
             series::meeting_series,
             series::actions::series_actions,
