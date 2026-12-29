@@ -66,6 +66,7 @@ export const api = {
   },
   openPreferences: () => invoke<void>('open_preferences'),
   chooseMeeting: () => invoke<void>('choose_meeting'),
+  answerCallReminder: (id: number, accept: boolean) => invoke<void>('answer_call_reminder', { id, accept }),
   onChooseMeeting: (cb: () => void) => listen('choose-meeting', cb),
   startSession: (request: MeetingStart | null) => invoke<void>('start_session', { request }),
   pauseSession: () => invoke<void>('pause_session'),
