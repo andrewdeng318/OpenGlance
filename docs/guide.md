@@ -46,6 +46,14 @@ Live only disables meeting archives and snapshot persistence. It cannot revoke a
 
 While a meeting is active or paused, select **+ Materials** in the overlay to review, add or remove packs. The approved series brief stays attached. The combined limit is 12 items and 4,000 estimated tokens, including the brief. Confirm changes for future answers in this meeting only. For a cloud destination, review the endpoint and model and confirm again when changing the selection. Removing everything requires no cloud access. Cancel to keep the previous selection.
 
+## Manual cloud approval
+
+In **Models & Audio**, choose a cloud model, review its destination and save. To avoid approving the same material on each manual mount, enable the option to remember approval and save again. This option starts off. In **Context Packs**, review the pack text, endpoint and model, confirm and mount. Mounting alone sends no data.
+
+OpenGlance remembers one pack revision and destination on this device. You must still choose the pack and mount it each time. Edits, another pack or a different destination require new approval. Automatic answers and materials for a template meeting have separate controls. To revoke reuse, turn the option off and save. You can also choose local processing.
+
+During a meeting, turning off remembered approval takes effect immediately. It detaches the manual cloud pack and cancels pending work using it. This cannot retract text a provider has already received. Other settings remain locked.
+
 ## Automatic answers
 
 With automatic answers enabled, the selected input can trigger a question. If another question arrives during an automatic reply or its 2.5-second cooldown, only the newest distinct follow-up waits. It expires after ten seconds. Repeated questions across inputs are suppressed for ten seconds, including changes in case, spacing and trailing punctuation. A manual request, pause, cancellation, failure, settings change or meeting end clears the waiting question.
@@ -101,6 +109,14 @@ In **Archive & Privacy**, choose **Import audio** while no meeting is running. S
 The standard path sends 25-second chunks. **Group speakers** sends the whole recording in one request and requires a local service supporting `diarized_json`. Play up to 15 seconds from a segment, enter a name, then optionally apply it to that group. Check individual turns for mistakes. Group numbers have meaning only within a single transcription.
 
 Set the meeting start time and optionally choose a series. **Save as new** requires transcript saving and JSON export. It creates a separate local record with your reviewed names and leaves the source file untouched. The mirror folder is skipped. To compare another pass with the saved version, change the model and transcribe again before closing. Leaving the workspace discards unsaved revisions.
+
+## Local agent access
+
+Open a project, then choose **Manage → Local agent access**. Check the exact text, remove sensitive details from the source before approving, name the client and choose **Authorize**. The preview uses the same local redaction as context packs. Redaction cannot recognize every secret. The label is for your reference. The key is a bearer credential, so use a trusted client and clear the clipboard after copying.
+
+Set `OPENGLANCE_GRANT` in that client's private environment. Launch the executable inside the app bundle with `--mcp` using MCP stdio (2025-11-25). List resources and read `openglance://project/brief` for the approved Markdown and inline [M1] citations. There are no meeting, transcript, draft, credential or write tools. Running the helper does not start the desktop app or capture audio.
+
+Keep the desktop app running. Each read checks the grant, current approved revision and saving preference through a private Unix socket. No network port is opened. Changes to the approved text require a new grant. Reissuing replaces the single active key for the project. **Revoke access** blocks subsequent reads, including on an existing client. Quitting ends all grants. A client may retain text it has already read.
 
 ## Stack
 

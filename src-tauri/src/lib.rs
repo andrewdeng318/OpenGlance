@@ -368,6 +368,8 @@ fn routing_changed(old: &Settings, next: &Settings) -> bool {
         || old.cloud_provider != next.cloud_provider
         || old.cloud_custom_url.trim() != next.cloud_custom_url.trim()
         || old.cloud_disclosure_accepted != next.cloud_disclosure_accepted
+        || old.cloud_model.trim() != next.cloud_model.trim()
+        || old.remember_manual_mount != next.remember_manual_mount
         || old.system_audio_mode != next.system_audio_mode
         || old.mic_device != next.mic_device
         || old.loopback_device != next.loopback_device
@@ -707,6 +709,31 @@ async fn get_snapshot(app: AppHandle, state: State<'_, Arc<AppState>>) -> Result
 }
 
 #[tauri::command]
+async fn revoke_manual_approval(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: State<'_, Arc<AppState>>,
+) -> Result<AppSnapshot, String> {
+    require_main_window(&window)?;
+    {
+        let mut guard = state.inner.lock().await;
+        let mut next = guard.settings.clone();
+        next.remember_manual_mount = false;
+        next.manual_approval = None;
+        archive::save_settings(&app, &next)?;
+        // Template meetings and automatic answers have separate grants.
+        if guard.meeting_settings.is_none() && guard.mounted_context.as_ref()
+            .is_some_and(|m| !m.allow_auto_answer && m.cloud_consent_destination.is_some()) {
+            guard.detach_context();
+        }
+        guard.settings = next;
+    }
+    let snap = build_snapshot(&app, state.inner()).await;
+    let _ = app.emit("app-snapshot", snap.clone());
+    Ok(snap)
+}
+
+#[tauri::command]
 async fn save_settings(
     app: AppHandle,
     window: WebviewWindow,
@@ -736,12 +763,23 @@ async fn save_settings(
         }
         let old_dest = context::current_llm_destination(&guard.settings);
         let new_dest = context::current_llm_destination(&settings);
-        if old_dest.key != new_dest.key {
+        let destination_changed = old_dest.key != new_dest.key;
+        if destination_changed || !new_dest.is_cloud || !settings.cloud_disclosure_accepted {
+            settings.remember_manual_mount = false;
+        }
+        // Only an explicit mount can create a grant, never a settings payload.
+        settings.manual_approval = if settings.remember_manual_mount && guard.settings.remember_manual_mount {
+            guard.settings.manual_approval.clone()
+        } else { None };
+        archive::save_settings(&app, &settings)?;
+        if !settings.save_answers { app.state::<series::access::Grants>().clear(); }
+        if destination_changed || (guard.settings.cloud_disclosure_accepted && !settings.cloud_disclosure_accepted) ||
+            (guard.settings.remember_manual_mount && !settings.remember_manual_mount) {
             if let Some(mounted) = guard.mounted_context.as_mut() {
                 mounted.cloud_consent_destination = None;
+                if let Some(request) = mounted.in_flight.upgrade() { request.cancel(); }
             }
         }
-        archive::save_settings(&app, &settings)?;
         guard.clear_automatic();
         guard.settings = settings.clone();
         (
@@ -1254,6 +1292,7 @@ async fn mount_context_pack(
     expected_updated_at: String,
     allow_auto_answer: bool,
     confirm_cloud_destination_key: Option<String>,
+    reuse_manual_destination_key: Option<String>,
 ) -> Result<MountedContextMeta, String> {
     require_main_window(&window)?;
     let _io = state.context_lock.lock().await;
@@ -1281,11 +1320,23 @@ async fn mount_context_pack(
         let dest = context::current_llm_destination(guard.live());
         if dest.is_cloud {
             ai::active_llm_target(&guard.settings)?;
-            if confirm_cloud_destination_key.as_deref() != Some(dest.key.as_str()) {
+            let confirmed = confirm_cloud_destination_key.as_deref() == Some(dest.key.as_str());
+            let remembered = reuse_manual_destination_key.as_deref() == Some(dest.key.as_str())
+                && guard.settings.reuse_manual_mount(&pack, &dest, allow_auto_answer);
+            if !confirmed && !remembered {
                 return Err(
                     "Confirm sending this reviewed context pack to the exact current cloud endpoint and model before mounting."
                         .into(),
                 );
+            }
+            if confirmed && !allow_auto_answer && guard.settings.remember_manual_mount {
+                let mut next = guard.settings.clone();
+                next.manual_approval = Some(state::ManualApproval {
+                    pack_id: pack.id.clone(), updated_at: pack.updated_at.clone(),
+                    destination_key: dest.key.clone(),
+                });
+                archive::save_settings(&app, &next)?;
+                guard.settings = next;
             }
         }
         let mounted = MountedContext {
@@ -1401,6 +1452,9 @@ fn handle_app_event(app: &AppHandle, event: tauri::RunEvent) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    if std::env::args_os().nth(1).is_some_and(|arg| arg == "--mcp") {
+        return series::access::stdio();
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
@@ -1432,6 +1486,7 @@ pub fn run() {
 
             app.manage(state.clone());
             app.manage(context::linked::Pending::default());
+            app.manage(series::access::Grants::default());
             #[cfg(target_os = "macos")]
             calls::watch(handle.clone(), state.clone());
             #[cfg(target_os = "macos")]
@@ -1526,6 +1581,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_snapshot,
             save_settings,
+            revoke_manual_approval,
             check_permissions,
             request_screen_permission,
             request_mic_permission,
@@ -1568,6 +1624,7 @@ pub fn run() {
             review::update_review,
             review::cancel_review,
             series::meeting_series,
+            series::access::agent_access,
             series::actions::series_actions,
             series::series_evidence,
             series::vocabulary::series_vocabulary,

@@ -306,7 +306,8 @@ function hasUnsavedRoutingChanges(): boolean {
     saved.cloudProvider !== draft.cloudProvider ||
     saved.cloudCustomUrl.trim() !== draft.cloudCustomUrl.trim() ||
     saved.cloudModel.trim() !== draft.cloudModel.trim() ||
-    saved.cloudDisclosureAccepted !== draft.cloudDisclosureAccepted
+    saved.cloudDisclosureAccepted !== draft.cloudDisclosureAccepted ||
+    saved.rememberManualMount !== draft.rememberManualMount
   );
 }
 
@@ -675,6 +676,15 @@ function renderContextEditor(d: ReturnType<typeof getDict>): string {
   `;
 }
 
+function reuseManualMount(pack: ContextPack): boolean {
+  const saved = state.snapshot?.settings;
+  const grant = saved?.manualApproval;
+  const dest = state.snapshot?.llmDestination;
+  return Boolean(saved?.rememberManualMount && saved.cloudDisclosureAccepted && !state.ctxMountAllowAuto &&
+    dest?.isCloud && dest.configured && grant?.packId === pack.id && grant.updatedAt === pack.updatedAt &&
+    grant.destinationKey === dest.key && !hasUnsavedRoutingChanges());
+}
+
 function renderContextMount(d: ReturnType<typeof getDict>): string {
   const pack = state.packs.find((p) => p.id === state.ctxMountTargetId);
   const dest = state.snapshot?.llmDestination;
@@ -684,7 +694,8 @@ function renderContextMount(d: ReturnType<typeof getDict>): string {
   const mounted = state.snapshot?.mountedContext ?? null;
   const unsavedRouting = hasUnsavedRoutingChanges();
   const isStopping = state.snapshot?.sessionPhase === 'stopping';
-  const cloudBlocked = dest.isCloud && (!dest.configured || state.ctxMountCloudConfirmedKey !== dest.key);
+  const remembered = reuseManualMount(pack);
+  const cloudBlocked = dest.isCloud && (!dest.configured || (!remembered && state.ctxMountCloudConfirmedKey !== dest.key));
   const canMount = !pack.overBudget && !unsavedRouting && !isStopping && dest.configured && !cloudBlocked;
   const replacingOther = mounted && mounted.packId !== pack.id;
 
@@ -733,6 +744,9 @@ function renderContextMount(d: ReturnType<typeof getDict>): string {
           ? `<div class="notice notice-amber">${ICON.alert(13)}<span>${esc(d.ctxDestUnconfigured(dest.label))}</span></div>`
           : ''
       }
+      <details><summary>${esc(d.ctxPreviewLabel)}</summary>
+        <pre class="ctx-preview" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:180px;overflow:auto">${esc(pack.content)}</pre>
+      </details>
       <div class="row-between" style="padding-top:4px;">
         <div class="field-meta">
           <div class="field-title">${esc(d.ctxMountAutoLabel)}</div>
@@ -744,13 +758,14 @@ function renderContextMount(d: ReturnType<typeof getDict>): string {
         </label>
       </div>
       ${
+        remembered ? `<div class="notice">${ICON.check(13)}<span>${esc(d.ctxRemembered)}</span></div>` :
         dest.isCloud && dest.configured
           ? `<div class="notice notice-amber" style="flex-direction:column;gap:8px;">
               <label class="checkbox-label">
                 <input id="ctx-mount-cloud-confirm" type="checkbox" ${state.ctxMountCloudConfirmedKey === dest.key ? 'checked' : ''} />
-                <span>${esc(d.ctxMountCloudLabel(`${dest.endpoint} (${dest.model})`))}</span>
+                <span>${esc(d.ctxMountCloudLabel(`${dest.endpoint} (${dest.model})`, !!state.snapshot?.settings.rememberManualMount && !state.ctxMountAllowAuto))}</span>
               </label>
-              <span class="muted-small">${esc(d.ctxMountCloudHint)}</span>
+              <span class="muted-small">${esc(state.snapshot?.settings.rememberManualMount && !state.ctxMountAllowAuto ? d.ctxWillRemember : d.ctxMountCloudHint)}</span>
             </div>`
           : ''
       }
@@ -1293,7 +1308,13 @@ function renderModelsSection(d: ReturnType<typeof getDict>): string {
           ? `<label class="checkbox-label">
               <input type="checkbox" data-bind="cloudDisclosureAccepted" ${s.cloudDisclosureAccepted ? 'checked' : ''} ${dis} />
               <span>${esc(d.cloudAckLabel)}</span>
-            </label>`
+            </label>
+            <div class="field-desc">${esc(state.snapshot?.llmDestination.label ?? '')} · ${esc(state.snapshot?.llmDestination.endpoint ?? '')}</div>
+            <label class="checkbox-label">
+              <input type="checkbox" data-bind="rememberManualMount" ${s.rememberManualMount ? 'checked' : ''} ${!state.saving && (locked ? state.snapshot?.settings.rememberManualMount : s.cloudDisclosureAccepted && state.snapshot?.llmDestination.isCloud) ? '' : 'disabled'} />
+              <span>${esc(d.ctxRemember)}</span>
+            </label>
+            <p class="field-desc">${esc(locked && state.snapshot?.settings.rememberManualMount ? d.ctxRevokeLive : d.ctxRememberHint)}</p>`
           : ''
       }
     </div>
@@ -1997,7 +2018,8 @@ root.addEventListener('click', async (event) => {
           packId: pack.id,
           expectedUpdatedAt: pack.updatedAt,
           allowAutoAnswer: state.ctxMountAllowAuto,
-          confirmCloudDestinationKey: dest.isCloud ? state.ctxMountCloudConfirmedKey : null,
+          confirmCloudDestinationKey: dest.isCloud && !reuseManualMount(pack) ? state.ctxMountCloudConfirmedKey : null,
+          reuseManualDestinationKey: reuseManualMount(pack) ? dest.key : null,
         });
         state.ctxMountTargetId = null;
         state.ctxMountCloudConfirmedKey = null;
@@ -2006,6 +2028,7 @@ root.addEventListener('click', async (event) => {
         render();
       } catch (err) {
         showToast(String(err));
+        state.ctxMountCloudConfirmedKey = null;
         await refreshContextPacks();
         render();
       }
@@ -2375,6 +2398,9 @@ root.addEventListener('change', async (event) => {
   }
   if (el.id === 'ctx-mount-auto' && el instanceof HTMLInputElement) {
     state.ctxMountAllowAuto = el.checked;
+    state.ctxMountCloudConfirmedKey = null;
+    render();
+    document.getElementById('ctx-mount-auto')?.focus({preventScroll:true});
     return;
   }
   if (el.id === 'ctx-mount-cloud-confirm' && el instanceof HTMLInputElement) {
@@ -2403,7 +2429,28 @@ root.addEventListener('change', async (event) => {
       if (key === 'enabled' || key === 'zoom' || key === 'teams' || key === 'facetime') {
         s.callReminders = { ...s.callReminders, [key]: el.checked };
       }
-    } else if (bind === 'cloudDisclosureAccepted') s.cloudDisclosureAccepted = el.checked;
+    } else if (bind === 'cloudDisclosureAccepted') {
+      s.cloudDisclosureAccepted = el.checked;
+      if (!el.checked) s.rememberManualMount = false;
+    }
+    else if (bind === 'rememberManualMount') {
+      if (isSessionOpen() && !el.checked) {
+        state.saving = true;
+        render();
+        try {
+          state.snapshot = await api.revokeManualApproval();
+          if (state.draft) {
+            state.draft.rememberManualMount = false;
+            state.draft.manualApproval = null;
+          }
+          state.ctxMountCloudConfirmedKey = null;
+        } catch (err) {
+          showToast(String(err));
+        } finally {
+          state.saving = false;
+        }
+      } else s.rememberManualMount = el.checked;
+    }
     else if (bind === 'requestScreenShareExclusion') s.requestScreenShareExclusion = el.checked;
     else if (bind === 'showMenuBarIcon') s.showMenuBarIcon = el.checked;
     else if (bind === 'saveTranscripts') s.saveTranscripts = el.checked;
