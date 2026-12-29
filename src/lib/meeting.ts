@@ -6,6 +6,7 @@ import { ICON } from './icons';
 import { seriesApi } from './series-api';
 import { materialSize } from './material-selection';
 import { prepareBrief, type SeriesChoice } from './meeting-brief';
+import { projectMatch } from './project-match';
 import type { Agenda } from './series-api';
 import type { MeetingTemplate, MeetingStart, ContextPack } from './types';
 
@@ -67,6 +68,8 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
   let docs: ContextPack[] = [];
   let series: SeriesChoice | undefined;
   let pending: (() => SeriesChoice | undefined) | undefined;
+  let suggested: ReturnType<typeof projectMatch>;
+  let draftTitle = '';
   const linkOnly = tr('仅关联，不带入内容','Link only, no context');
   const seriesLabel = tr('会议系列','Meeting series');
   const tokens = () => series?.brief?.estimatedTokens ?? 0;
@@ -176,29 +179,48 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
       <div class="actions">${button('close',action?tr('取消','Cancel'):tr('关闭','Close'),'outline')}${action?button(action,ok,'solid'):''}</div>`;
     if (!pop.open) pop.showModal();
   }
-  async function pickSeries(id?: string, focusId?: string | Agenda) {
+  async function pickSeries(id?: string, focusId?: string | Agenda, matchName?: string) {
     if(busy)return;
     busy=true;
     app.inert=pop.inert=true;
-    try { await showSeries(id,focusId); }
+    try { await showSeries(id,focusId,matchName); }
     finally { app.inert=pop.inert=busy=false; }
   }
-  async function showSeries(id?: string, focusId?: string | Agenda) {
+  async function showSeries(id?: string, focusId?: string | Agenda, matchName?: string) {
     const book = await seriesApi.book();
     if (!dialog.open) return;
     if (!id) {
+      draftTitle=series?.title ?? '';
+      suggested=undefined;
       sheet(seriesLabel, `<p>${tr('只关联一个系列。切换系列会清空已选资料。','Choose one series. Switching clears selected materials.')}</p>
+        <label class="field">${tr('本场标题（可选）','Meeting title (optional)')}
+          <input id="match-title" type="text" maxlength="120" autocomplete="off" value="${esc(draftTitle)}"
+            placeholder="${tr('输入标题，在本机匹配项目','Type a title to match a project on this Mac')}"></label>
+        <div id="match" role="status"></div>
         ${button('standalone',tr('独立会议','Standalone meeting'),'outline')}
         ${Object.entries(book.series).map(([key,name])=>`<div class="row">${button('link-'+key,esc(name),'link')}<span class="sub">${Object.values(book.members).filter(v=>v===key).length} ${tr('场','meetings')}</span></div>`).join('') ||
           `<p>${tr('请先在侧栏「会议系列」中新建系列。','Create a series in the Meeting series sidebar first.')}</p>`}`);
+      const input=pop.querySelector<HTMLInputElement>('#match-title')!;
+      const hint=pop.querySelector<HTMLElement>('#match')!;
+      input.oninput=()=>{
+        draftTitle=input.value;
+        suggested=projectMatch(draftTitle,book.series);
+        hint.innerHTML=suggested?`<strong>${esc(suggested.name)}</strong>
+          <p>${tr('标题包含此项目名。选择后可预览，确认前不会挂载资料。','The title contains this project name. Review the brief before attaching anything.')}</p>
+          <div class="actions">${button('dismiss-match',tr('忽略','Dismiss'),'link')}
+            ${button('use-match',tr('采用此项目','Use project'),'solid')}</div>`:'';
+      };
       return;
     }
-    if (!book.series[id]) throw new Error('stale');
-    const data = s.saveAnswers ? await seriesApi.evidence(id) : null;
+    if (!book.series[id] || (matchName && (book.series[id]!==matchName ||
+      projectMatch(draftTitle,book.series)?.id!==id))) throw new Error('stale');
+    const data = s.saveAnswers ? await seriesApi.preparation(id) : null;
+    if ((await seriesApi.book()).revision !== book.revision) throw new Error('stale');
     if (!dialog.open) return;
     sheet(esc(book.series[id]), '<div id="meeting-brief"></div>',
       'use-series',tr('确认选择','Apply'));
-    pending=await prepareBrief(pop,book,data,id,series && {...series,materials:docs},focusId,tr);
+    const title=series && series.id!==id && series.title===draftTitle ? '' : draftTitle;
+    pending=await prepareBrief(pop,book,data,id,series && {...series,materials:docs},focusId,tr,title);
   }
   function edit(copy:boolean) {
     const r=copy ? rule : builtins[0];
@@ -293,6 +315,14 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
       case 'manual':case 'enable':case 'reset': manual=key==='manual';enableSystem=key==='enable';break;
       case 'private':case 'notes':ephemeral=key==='private';if(ephemeral && series){series=undefined;docs=[];}break;
       case 'series':await pickSeries();return;
+      case 'use-match':
+        if(suggested)await pickSeries(suggested.id,undefined,suggested.name);
+        return;
+      case 'dismiss-match':
+        suggested=undefined;
+        pop.querySelector('#match')?.replaceChildren();
+        pop.querySelector<HTMLInputElement>('#match-title')?.focus();
+        return;
       case 'standalone':if(series)docs=[];series=undefined;pop.close();break;
       case 'use-series':{
         const choice=pending?.();

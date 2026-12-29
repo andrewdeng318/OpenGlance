@@ -86,6 +86,9 @@ export const seriesApi = {
     invoke<Book>('meeting_series', {revision, change}),
   evidence: (seriesId: string, focusId?: string, agendaKeys?: string[]) =>
     invoke<Evidence>('series_evidence', {seriesId, focusId: focusId ?? null, agendaKeys: agendaKeys ?? null}),
+  preparation: (seriesId:string, focusId?:string, agendaKeys?:string[], inspect?:string) =>
+    invoke<Evidence>('series_evidence', {seriesId, focusId:focusId ?? null, agendaKeys:agendaKeys ?? null,
+      preparation:true, inspect:inspect ?? null}),
   ask: (seriesId: string, data: Evidence, requestId: string, destinationKey: string, keys: string[], question: string, files: FileExcerpt[] = []) =>
     invoke<SeriesAnswer>('ask_series', {request: {
       target: {seriesId, revision: data.revision, requestId, destinationKey},
