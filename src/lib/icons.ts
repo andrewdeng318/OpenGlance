@@ -6,6 +6,7 @@ export function logoSvg(size = 18): string {
 }
 
 export const ICON = {
+  eyeOff: (s = 14) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m3 3 18 18M9 5.5a10 10 0 0 1 3-.5c6 0 10 7 10 7a20 20 0 0 1-3 3.6M6 7C3.5 9 2 12 2 12s4 7 10 7a10 10 0 0 0 5-1.4M10 10a3 3 0 0 0 4 4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
   shield: (s = 14) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3L4.5 6.2V11.8C4.5 16.2 7.7 20.1 12 21.5C16.3 20.1 19.5 16.2 19.5 11.8V6.2L12 3Z" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/><path d="M8.8 12.1L11 14.3L15.4 9.8" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
   shieldOff: (s = 14) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3L4.5 6.2V11.8C4.5 16.2 7.7 20.1 12 21.5C16.3 20.1 19.5 16.2 19.5 11.8V6.2L12 3Z" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/><path d="M4 4L20 20" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>`,
   mic: (s = 14) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="9" y="3.5" width="6" height="10.5" rx="3" stroke="currentColor" stroke-width="1.85"/><path d="M5.5 11.5C5.5 15.1 8.4 18 12 18C15.6 18 18.5 15.1 18.5 11.5M12 18V21M9 21H15" stroke="currentColor" stroke-width="1.85" stroke-linecap="round"/></svg>`,

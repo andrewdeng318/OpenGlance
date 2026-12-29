@@ -459,10 +459,19 @@ impl crate::state::RuntimeInner {
         if mounted.pack_id != id && !mounted.source_ids.iter().any(|source| source == id) {
             return false;
         }
-        // A meeting template approved the exact set of versions as one unit.
-        // Only a direct mount can follow a local edit, and cloud consent expires.
+        // Only direct mounts follow an edit. A reviewed set loses the changed
+        // pack and its cloud consent, but keeps independent approved material.
         let Some(mut mounted) = self.detach_context() else { return false };
-        if let Some(pack) = updated.filter(|p| mounted.source_ids.is_empty() && !p.over_budget) {
+        if !id.contains(':') && mounted.parts.iter().any(|p| p.id == id) {
+            mounted.parts.retain(|p| p.id != id);
+            let keep = mounted.parts.iter().map(|p| crate::meeting::Attachment {
+                id: p.id.clone(), updated_at: p.updated_at.clone(),
+            }).collect();
+            if let Ok(Some(mut next)) = crate::meeting::assemble(keep, &mounted.parts, mounted.allow_auto_answer, None) {
+                next.source_ids.extend(mounted.source_ids.into_iter().filter(|id| id.starts_with("review:")));
+                self.mounted_context = Some(next);
+            }
+        } else if let Some(pack) = updated.filter(|p| mounted.source_ids.is_empty() && !p.over_budget) {
             mounted.pack_updated_at = pack.updated_at.clone();
             mounted.title = pack.title.clone();
             mounted.source_label = pack.source_label.clone();
@@ -745,6 +754,7 @@ mod tests {
         assert!(dest.configured);
 
         let mounted = MountedContext {
+            parts: Vec::new(),
             source_ids: Vec::new(),
             in_flight: Default::default(),
             pack_id: "p1".into(),

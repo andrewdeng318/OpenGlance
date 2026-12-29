@@ -12,6 +12,8 @@ Native capture starts only when you start or resume a meeting. The stream attach
 
 Click the pointer icon in the macOS overlay toolbar to let clicks reach the window behind it. Click that same icon again to restore interaction. You can also use Resume Interaction in the menu bar, the configured recovery shortcut (Command-Shift-I by default), or Open Overlay in Preferences. Resizing, changing display scale or reopening the overlay restores interaction. On macOS, collapsing and expanding keeps your custom window size within the available desktop area. None of these actions ends the recording.
 
+The blue **Hide Overlay** button in Preferences and the crossed-eye icon in the expanded or compact overlay hide the window. The meeting keeps running. Choose **Open Overlay** or press the registered toggle shortcut (Command-Shift-O by default) to restore it.
+
 ## Speech language
 
 In Models & Audio, choose automatic detection for speakers who switch languages between turns. Local and hybrid modes request detection on every segment, even when whisper.cpp starts with a fixed default. If a local service rejects the language field with a validation error, OpenGlance can retry once without it on the same loopback endpoint. Cloud detection omits the language field. For local automatic detection, a pause of 550 ms after at least 1.5 seconds of speech can start a new segment. Set English or Chinese explicitly for short utterances or a single-language meeting. Detection does not translate speech and may miss language switches within a sentence.
@@ -22,9 +24,11 @@ Choose New meeting in the main window, Start in the overlay, or the session shor
 
 Internal meetings and technical reviews use both channels and wait for a manual question. Interview and client presets use system playback only, which may include other applications. Candidate mode reacts to likely questions, interviewer mode suggests follow-ups after substantive responses, and client mode also flags potential commitments. Detection uses speech segments and local language cues. It can miss a short question or split a long turn. Only use assistance where permitted.
 
-Select local processing or explicitly confirm a cloud answer destination for this meeting. Presets use local transcription. Choose the exact reference packs to include, up to 4,000 estimated tokens total. Check those materials before enabling automatic cloud replies. Editing or deleting a selected pack detaches the whole reviewed set and cancels any answer that is still using it. Content already transmitted cannot be recalled. Custom templates store rules locally and never remember selected packs or cloud consent.
+Select local processing or explicitly confirm a cloud answer destination for this meeting. Presets use local transcription. Choose the exact reference packs to include, up to 4,000 estimated tokens total. Check those materials before enabling automatic cloud replies. Editing or deleting a selected pack removes that pack from the reviewed set, cancels an answer using it and clears cloud consent. Other selected packs and the approved series brief remain available. Content already transmitted cannot be recalled. Custom templates store rules locally and never remember selected packs or cloud consent.
 
 Live only disables meeting archives and snapshot persistence. It cannot revoke any text already sent to a confirmed service. Otherwise, meeting records follow the saved content and format preferences and stay out of the mirror folder. Local automatic notes require saved answers and automatic local summaries. Cloud recaps require separate confirmation. Reusing a template from a JSON record starts a fresh selection.
+
+While a meeting is active or paused, select **+ Materials** in the overlay to review, add or remove packs. The approved series brief stays attached. The combined limit is 12 items and 4,000 estimated tokens, including the brief. Confirm changes for future answers in this meeting only. For a cloud destination, review the endpoint and model and confirm again when changing the selection. Removing everything requires no cloud access. Cancel to keep the previous selection.
 
 ## Automatic answers
 
