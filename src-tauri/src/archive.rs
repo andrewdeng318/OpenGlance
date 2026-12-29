@@ -132,7 +132,7 @@ fn render_markdown(session: &SessionRecord, save_transcripts: bool, save_answers
         for seg in &session.segments {
             out.push_str(&format!(
                 "- **[{}]** ({}): {}\n",
-                seg.channel,
+                session.speaker_names.get(&seg.segment_id).unwrap_or(&seg.channel),
                 seg.timestamp.format("%H:%M:%S"),
                 seg.text
             ));
@@ -272,6 +272,7 @@ pub fn persist_session_in_dir(
     let mut filtered = session.clone();
     if !settings.save_transcripts {
         filtered.segments.clear();
+        filtered.speaker_names.clear();
         filtered.transcription_issue = None;
     }
     if !settings.save_answers {

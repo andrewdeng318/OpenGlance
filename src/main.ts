@@ -3,6 +3,7 @@ import './styles/app.css';
 import { api } from './lib/api';
 import { chooseMeeting } from './lib/meeting';
 import { openSeries } from './lib/series';
+import { openAudioImport } from './lib/audio-workspace';
 import { ReviewPanel } from './lib/review';
 import { applyAppearance, esc } from './lib/dom';
 import { formatArchiveOutcome, getDict } from './lib/i18n';
@@ -1411,7 +1412,9 @@ function renderMeeting(d: ReturnType<typeof getDict>, view: MeetingView, banner:
         </div>
         <div class="muted-small">${esc(d.draftScope)}</div>
         <div class="meeting-lines">${tx.map((seg, i) => `<div id="speech-${i + 1}" tabindex="-1">
-          <span class="meeting-source">${esc(seg.channel === 'system_audio' ? d.chSys : d.chMic)}
+          <span class="meeting-source">${esc(seg.channel === 'imported'
+            ? record?.speakerNames?.[seg.segmentId] || (zh ? '导入录音' : 'Imported audio')
+            : seg.channel === 'system_audio' ? d.chSys : d.chMic)}
             <time>${esc(new Date(seg.timestamp).toLocaleTimeString('en-GB'))}</time></span>
           <span class="meeting-text">${esc(seg.text)}</span></div>`).join('')}</div>
       </section>` : ''}
@@ -1489,6 +1492,7 @@ function renderArchiveCard(d: ReturnType<typeof getDict>, includeSessions: boole
         ? `<div class="card">
             <div class="card-header">
               <div class="card-title">${esc(d.savedSessions)}</div>
+              <button class="btn btn-sm" data-action="import-audio" ${isSessionOpen()?'disabled':''}>${s.language==='zh'?'导入录音':'Import audio'}</button>
               <button class="btn btn-xs" data-action="refresh-sessions">${ICON.refresh(12)}</button>
             </div>
             ${bannerHtml}
@@ -2202,6 +2206,16 @@ root.addEventListener('click', async (event) => {
     }
     case 'save-settings':
       await commitSettings(cloneSettings(s), false);
+      break;
+    case 'import-audio':
+      if (!isSessionOpen()) {
+        try {
+          await openAudioImport(outcome => {
+            state.lastArchiveBanner = outcome;
+            void refreshSessions().then(render);
+          }, id => { state.tab='archive'; void openSavedSession(id); });
+        } catch { showToast(s.language==='zh'?'无法打开录音导入，请检查本地设置。':'Could not open audio import. Check local settings.'); }
+      }
       break;
     case 'open-series':
       try {

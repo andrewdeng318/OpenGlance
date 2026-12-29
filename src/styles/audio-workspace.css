@@ -1,0 +1,29 @@
+[hidden] { display: none !important; }
+.btn:disabled { opacity: .55; cursor: default; }
+.local-source { background: var(--accent-soft); border-color: var(--accent-border); cursor: default; }
+.local-source b, .transcript { overflow-wrap: anywhere; }
+.ws-header { padding-bottom: 12px; }
+.actions #model { flex: 1 1 138px; min-width: 0; }
+.notice-bar { flex-wrap: wrap; margin-bottom: 6px; }
+.destination { min-width: 0; overflow-wrap: anywhere; }
+#endpoint { font-weight: 600; }
+.quiet { margin: 6px 0 12px; }
+progress { width: 100%; accent-color: var(--accent); }
+#status { color: var(--text-secondary); font-size: 12.5px; }
+#approval, .turn { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+#approval { margin-bottom: 14px; }
+#approval label { display: grid; gap: 4px; min-width: 0; flex: 1 1 156px; color: var(--text-secondary); font-size: 12px; }
+#approval select, #approval input { width: 100%; min-width: 0; color: var(--text-primary); height: 34px; }
+.versions { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,246px),1fr)); gap: 12px; }
+.transcript { min-width: 0; border: 1px solid var(--border); border-radius: var(--radius-md); padding: 0 12px; }
+.candidate { border-color: var(--accent-border); }
+.transcript h3 { margin: 12px 0; font-size: 13px; }
+.transcript article { border-top: 1px solid var(--border); padding: 10px 0; }
+.transcript p { margin: 6px 0 0; white-space: pre-wrap; }
+.turn { gap: 6px; font-size: 12px; }
+.turn time { color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.turn .text-input { min-width: 0; flex: 1 1 88px; padding: 5px 7px; }
+@media (max-width: 830px) {
+  :host { --sidebar-w: 154px; }
+  .ws-header, .ws-body { padding-inline: 14px; }
+}

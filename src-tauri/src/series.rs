@@ -359,7 +359,7 @@ pub(crate) fn link_saved(
     session: &str,
     title: &str,
 ) -> Result<(), String> {
-    // Only the save-and-end path calls this, after a successful local write.
+    // Only link an ended meeting after a successful local write.
     let mut lib = load(dir)?;
     let id = Uuid::parse_str(session).map_err(|_| "invalid")?;
     if !lib.series.contains_key(&series_id) {

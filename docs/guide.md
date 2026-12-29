@@ -66,6 +66,14 @@ Choose **Draft context from notes** to inspect and edit the draft. Save it, then
 
 In new JSON reviews, a transcript reference such as [T3] links to the corresponding saved utterance when the model includes it. Check the quote before relying on a claim. The link is a navigation aid, not a verification of the model's reasoning. Links are disabled if the archive has changed. Legacy notes, Markdown and notes-only follow-ups do not acquire new links.
 
+## Import a recording
+
+In **Archive & Privacy**, choose **Import audio** while no meeting is running. Select a WAV, M4A, MP3, AIFF, CAF or FLAC file up to two hours and 1 GB. The app decodes audio in memory. Check the displayed local service and speech model before choosing **Transcribe**. The service must accept OpenAI-compatible audio requests. Check its own forwarding and retention settings.
+
+The standard path sends 25-second chunks. **Group speakers** sends the whole recording in one request and requires a local service supporting `diarized_json`. Play up to 15 seconds from a segment, enter a name, then optionally apply it to that group. Check individual turns for mistakes. Group numbers have meaning only within a single transcription.
+
+Set the meeting start time and optionally choose a series. **Save as new** requires transcript saving and JSON export. It creates a separate local record with your reviewed names and leaves the source file untouched. The mirror folder is skipped. To compare another pass with the saved version, change the model and transcribe again before closing. Leaving the workspace discards unsaved revisions.
+
 ## Stack
 
 - **Desktop shell & native layer**: Tauri 2 + Rust (`edition = "2024"`)

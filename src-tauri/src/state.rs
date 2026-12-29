@@ -483,6 +483,8 @@ pub struct MountedContext {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionRecord {
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub speaker_names: HashMap<String, String>,
     #[serde(default,skip_serializing_if = "Option::is_none")]
     pub template: Option<crate::meeting::Template>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -501,6 +503,7 @@ pub struct SessionRecord {
 impl SessionRecord {
     pub fn new(mode: ModelMode) -> Self {
         Self {
+            speaker_names: HashMap::new(),
             schema_version: SCHEMA_VERSION,
             session_id: Uuid::new_v4().to_string(),
             template: None,
@@ -759,7 +762,17 @@ impl ModelClients {
                 .timeout(std::time::Duration::from_secs(90))
         };
         Self {
-            local: builder().no_proxy().build().expect("local HTTP client"),
+            local: builder()
+                .no_proxy()
+                .resolve_to_addrs(
+                    "localhost",
+                    &[
+                        std::net::SocketAddr::from(([127, 0, 0, 1], 0)),
+                        std::net::SocketAddr::from((std::net::Ipv6Addr::LOCALHOST, 0)),
+                    ],
+                )
+                .build()
+                .expect("local HTTP client"),
             remote: builder().build().expect("remote HTTP client"),
         }
     }
@@ -782,6 +795,7 @@ pub struct ReviewJobs {
 }
 
 pub struct AppState {
+    pub audio_import: Mutex<Option<crate::imports::Recording>>,
     pub inner: Mutex<RuntimeInner>,
     pub context_lock: Mutex<()>,
     pub pointer_lock: Mutex<()>,
@@ -841,6 +855,7 @@ impl AppState {
             pointer_lock: Mutex::new(()),
             auto_worker: Mutex::new(()),
             archive_lock: Mutex::new(()),
+            audio_import: Mutex::new(None),
             review_jobs: Mutex::default(),
             http: ModelClients::new(),
         }
