@@ -45,8 +45,9 @@ export function reviewedUpdate(data: Evidence, labels: Labels, comparisons: Comp
   }
   const deferred: Record<string, string[]> = {};
   for (const item of data.items) {
-    if (!rejected.has(item.key)) continue;
-    const ids = addedCitations(data, item);
+    // Closed mentions were absent from the proposal, so this review cannot accept them.
+    const closed = labels[item.key] === 'open' ? data.closedSources?.[item.key] : undefined;
+    const ids = addedCitations(data, item).filter(id => rejected.has(item.key) || closed?.includes(id));
     if (ids.length) deferred[item.key] = ids;
   }
   return { labels: next, comparisons: choices, deferred };

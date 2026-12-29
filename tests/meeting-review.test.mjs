@@ -51,6 +51,12 @@ test('review a repeated source separately from another action in the same meetin
   assert.equal(briefUpdates({items,approved},labels,{}).length,1);
   assert.equal(briefUpdates({items,approved:{...approved,deferred:{}}},labels,{}).length,0);
   assert.equal(briefUpdates({...data, closedSources:{b:['second']}},labels,{}).length,1);
+  const open = {a:'open',b:'open'};
+  const closed = {items,approved:{...approved,labels:open},closedSources:{a:['first','second']}};
+  assert.equal(briefUpdates(closed,open,{}).length,0);
+  const after = reviewedUpdate(closed,open,{},new Set());
+  assert.deepEqual([...after.deferred.a], ['second']);
+  assert.equal(briefUpdates({items,approved:{...approved,...after}},open,{}).length,1);
 });
 
 test('the series draft groups changed values without changing source order or approval', () => {
