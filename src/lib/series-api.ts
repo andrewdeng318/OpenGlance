@@ -23,8 +23,8 @@ type Change = {kind: 'create'; name: string} | {kind: 'rename'; id: string; name
 export const seriesApi = {
   book: (revision: string | null = null, change: Change | null = null) =>
     invoke<Book>('meeting_series', {revision, change}),
-  evidence: (seriesId: string, focusId?: string) =>
-    invoke<Evidence>('series_evidence', {seriesId, focusId: focusId ?? null}),
+  evidence: (seriesId: string, focusId?: string, agendaKeys?: string[]) =>
+    invoke<Evidence>('series_evidence', {seriesId, focusId: focusId ?? null, agendaKeys: agendaKeys ?? null}),
   suggest: (seriesId: string, revision: string, requestId: string, destinationKey: string) =>
     invoke<{labels: Label[]; batchCount: number}>('draft_series_brief', {request: {seriesId, revision, requestId, destinationKey}}),
   approve: (seriesId: string, data: Evidence, labels: Record<string, Label>) =>

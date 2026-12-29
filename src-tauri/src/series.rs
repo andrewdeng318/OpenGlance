@@ -233,10 +233,15 @@ fn digest(data: &impl Serialize) -> String {
 }
 
 fn evidence(dir: &Path, series_id: Uuid) -> Result<Evidence, String> {
-    scoped_evidence(dir, series_id, None)
+    scoped_evidence(dir, series_id, None, None)
 }
 
-fn scoped_evidence(dir: &Path, series_id: Uuid, focus: Option<Uuid>) -> Result<Evidence, String> {
+fn scoped_evidence(
+    dir: &Path,
+    series_id: Uuid,
+    focus: Option<Uuid>,
+    agenda_keys: Option<&BTreeSet<String>>,
+) -> Result<Evidence, String> {
     let lib = load(dir)?;
     if !lib.series.contains_key(&series_id) {
         return Err("invalid".into());
@@ -325,12 +330,12 @@ fn scoped_evidence(dir: &Path, series_id: Uuid, focus: Option<Uuid>) -> Result<E
         previous: None,
     };
     if let Some(history) = lib.briefs.get(&series_id) {
-        data.approved = history.current.view(&data, focus);
-        if focus.is_none() {
-            data.previous = history.previous.as_ref().and_then(|p| p.view(&data, None));
+        data.approved = history.current.view(&data, focus, agenda_keys);
+        if focus.is_none() && agenda_keys.is_none() {
+            data.previous = history.previous.as_ref().and_then(|p| p.view(&data, None, None));
         }
     }
-    if focus.is_some() && data.approved.is_none() {
+    if (focus.is_some() || agenda_keys.is_some()) && data.approved.is_none() {
         return Err("stale".into());
     }
     Ok(data)
@@ -400,6 +405,7 @@ pub async fn series_evidence(
     state: State<'_, Arc<AppState>>,
     series_id: Uuid,
     focus_id: Option<Uuid>,
+    agenda_keys: Option<BTreeSet<String>>,
 ) -> Result<Evidence, String> {
     crate::require_main_window(&window)?;
     let _lock = state.archive_lock.lock().await;
@@ -407,7 +413,7 @@ pub async fn series_evidence(
         return Err("disabled".into());
     }
     tauri::async_runtime::spawn_blocking(move || {
-        scoped_evidence(&archive::sessions_dir(&app)?, series_id, focus_id)
+        scoped_evidence(&archive::sessions_dir(&app)?, series_id, focus_id, agenda_keys.as_ref())
     })
     .await
     .map_err(|_| "storage")?
