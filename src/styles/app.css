@@ -835,13 +835,23 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
   outline: 2px solid var(--accent-text);
   outline-offset: 1px;
 }
-.transcript-pane::before, .answer-pane::before {
-  content: attr(aria-label);
+.tx-heading, .answer-pane::before {
   font-size: 11px;
   font-weight: 650;
   color: var(--text-2);
 }
-.transcript-pane::before { padding: 7px 10px 0; }
+.answer-pane::before { content: attr(aria-label); }
+.tx-heading { position: sticky; top: 0; z-index: 1; flex: none; display: flex; align-items: center; justify-content: space-between; padding: 4px 10px; background: var(--overlay-text-bg); }
+#ov-captions { font-size: 11px; min-height: 20px; padding: 1px 7px; }
+#ov-captions[aria-pressed=true], .caption-menu button[aria-pressed=true] { background: var(--accent-soft); color: var(--accent-text); border-color: var(--accent-border); }
+.tx-translation { display: block; padding-left: 7px; margin-top: 3px; color: var(--text-2); border-left: 2px solid var(--accent-border); font-size: .94em; }
+.caption-menu { position: fixed; margin: 0; inset: 4px 10px auto auto; width: min(260px, 94vw); max-height: calc(100vh - 10px); padding: 10px; border-radius: 10px; background: var(--win-bg-solid); color: var(--text-1); border: 1px solid var(--win-border); box-shadow: var(--shadow-overlay); font-size: 12px; overflow-wrap: anywhere; }
+.caption-menu::backdrop { background: transparent; }
+.caption-menu small { display: block; color: var(--text-2); font-size: 11px; margin: 3px 0; }
+.caption-menu button { display: block; width: 100%; text-align: left; border: 1px solid transparent; padding: 4px 6px; border-radius: 6px; color: inherit; background: transparent; font: inherit; cursor: pointer; }
+.caption-menu button:hover { background: var(--surface-2); }
+.caption-menu button:disabled { opacity: .55; cursor: default; }
+.caption-menu button[aria-pressed=true]::before { float: right; content: '✓'; }
 .answer-pane::before, .answer-waiting { color: var(--accent-text); }
 .answer-waiting { font-weight: 550; }
 .answer-pane > *, .tx-rows { flex-shrink: 0; overflow-wrap: anywhere; }
