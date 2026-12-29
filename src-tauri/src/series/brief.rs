@@ -1,4 +1,6 @@
 //! An explicit local draft uses saved notes only. No pack, session or consent is created.
+pub(crate) mod ask;
+
 use super::{Evidence, evidence};
 use crate::{
     archive, context, review,
@@ -261,6 +263,17 @@ pub async fn draft_series_brief(
 ) -> Result<Draft, String> {
     crate::require_main_window(&window)?;
     let dir = archive::sessions_dir(&app)?;
+    run_job(&state, &request, async |job| {
+        draft(dir, &state, &request, job).await
+    })
+    .await
+}
+
+async fn run_job<T>(
+    state: &AppState,
+    request: &DraftRequest,
+    run: impl AsyncFnOnce(&CancelHandle) -> Result<T, String>,
+) -> Result<T, String> {
     let key = format!("series:{}", request.series_id);
     let job = Arc::new(CancelHandle::new());
     {
@@ -270,7 +283,7 @@ pub async fn draft_series_brief(
         }
         jobs.insert(key.clone(), (request.request_id.clone(), job.clone()));
     }
-    let result = draft(dir, &state, &request, &job).await;
+    let result = run(&job).await;
     state.review_jobs.lock().await.remove(&key);
     result
 }
