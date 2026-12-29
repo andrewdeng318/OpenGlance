@@ -253,7 +253,7 @@ export async function openSeries(options: Options) {
         sheet(tr('调整会议归属','Move meeting'),`<p>${heading(key)} · ${esc(book.series[id])}</p>
           <label>${tr('移至','Move to')} <select id="to"><option value="">${tr('移出此系列','No series')}</option>
           ${seriesIds().filter(s=>s!==id).map(s=>`<option value="${esc(s)}">${esc(book.series[s])}</option>`).join('')}</select></label>
-          <p class="quiet">${tr('原系列的简报需重新确认，原会议信息仍在归档中。','The original brief will need approval again. The archive is preserved.')}</p>`,
+          <p class="quiet">${tr('归档保留，原简报需重新确认。仅关联本场的待办会删除，失去部分证据的待办须重新核对。','The archive stays intact. Reapprove the original brief. Actions linked only to this meeting will be deleted. Review actions that lose part of their evidence.')}</p>`,
           'transfer:'+esc(key),tr('确认调整','Confirm move'));return;
       case 'transfer':return change({kind:'assign',from:id,to:pop.querySelector<HTMLSelectElement>('#to')!.value||null,sessions:[key]});
       case 'cite':{

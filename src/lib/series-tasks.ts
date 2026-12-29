@@ -111,7 +111,18 @@ export function mountActions(root: HTMLElement, board: ActionBoard, opts: Option
     if (complete) complete.onclick=()=>{status.value=row?.status==='closed'?'open':'closed';reflect();form.requestSubmit();};
   }
 
-  function draft() {
+  async function draft() {
+    root.inert=true;
+    try {
+      const fresh=await seriesActions(id,data.revision);
+      if (!root.isConnected) return;
+      if (fresh.revision!==board.revision) throw new Error('stale');
+      rows=actionRows(data,fresh,today);
+    } catch {
+      if (root.isConnected) sheet(tr('请刷新待办','Refresh actions'),
+        tr('无法核实最新来源，请重新打开系列。','Could not verify current sources. Reopen the series.'));
+      return;
+    } finally {root.inert=false;}
     sheet(tr('跟进草稿 · 仅本地，不发送','Follow-up draft · Local only'),`<div class="task-meta">
       ${[tr('包含受阻','Blocked'),tr('包含待跟进','Open'),tr('提示待确认负责人','Flag missing owners'),tr('仅逾期','Overdue only')].map((name,i)=>
         `<label><input type="checkbox" ${i<3?'checked':''}>${name}</label>`).join('')}</div>
@@ -130,7 +141,7 @@ export function mountActions(root: HTMLElement, board: ActionBoard, opts: Option
   root.onclick=e=>{
     const key=(e.target as HTMLElement).closest<HTMLButtonElement>('[data-task]')?.dataset.task;
     if (key==='add') edit();
-    if (key==='draft') draft();
+    if (key==='draft') void draft();
     if (key?.startsWith('filter-')) { filter=Number(key.slice(7)); draw(); }
     if (key?.startsWith('pick-')) edit(rows.find(r=>r.id===key.slice(5)));
   };

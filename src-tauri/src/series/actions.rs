@@ -80,7 +80,8 @@ pub(super) fn detach(lib: &mut Library, series: Uuid, session: Uuid) {
             for sources in task.sources.values_mut() {
                 sources.remove(&session);
             }
-            task.sources.values().all(|ids| !ids.is_empty())
+            // Keep empty links as repair markers until the final source is gone.
+            task.sources.values().any(|ids| !ids.is_empty())
         });
     }
 }
@@ -320,6 +321,21 @@ mod tests {
         assert!(partial.actions[&id].needs_relink);
         assert_eq!(partial.actions[&id].sessions, BTreeSet::from([b]));
         assert!(query(first, Some(put(Some(id), Status::Open))).is_err());
+        fs::rename(dir.join("missing"), dir.join(format!("{extra}.review"))).unwrap();
+        update(
+            &dir,
+            partial.revision,
+            Some(Membership::Assign {
+                from: Some(first),
+                to: Some(groups[1].0),
+                sessions: BTreeSet::from([extra]),
+            }),
+        )
+        .unwrap();
+        let partial = query(first, None).unwrap();
+        assert!(partial.actions[&id].needs_relink);
+        assert_eq!(partial.actions[&id].sessions, BTreeSet::from([b]));
+        assert!(query(groups[1].0, None).unwrap().actions.is_empty());
         let later = add(&dir, 1, "- Prepare demo");
         update(
             &dir,
