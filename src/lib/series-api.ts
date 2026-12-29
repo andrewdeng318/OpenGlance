@@ -1,4 +1,10 @@
 import { invoke } from '@tauri-apps/api/core';
+import type { ContextPack } from './types';
+
+export interface Reference { current: ContextPack; approved: ContextPack | null }
+export function upToDate(ref: Reference) {
+  return ref.approved?.updatedAt === ref.current.updatedAt && !ref.current.overBudget;
+}
 
 export type Label = 'current' | 'open' | 'conflicting' | 'retired' | 'check';
 export type Comparisons = Record<string, {primary: string; mode: 'merged' | 'separate' | 'disputed'}>;
@@ -41,6 +47,10 @@ type Change = {kind: 'create'; name: string} | {kind: 'rename'; id: string; name
   | {kind: 'delete'; id: string} | {kind: 'assign'; from: string | null; to: string | null; sessions: string[]};
 
 export const seriesApi = {
+  materials: (seriesId: string, ref?: Reference, remove = false) =>
+    invoke<Reference[]>('series_materials', {seriesId, edit:ref ? {
+      id:ref.current.id, updatedAt:ref.current.updatedAt, expected:ref.approved?.updatedAt ?? null, remove,
+    } : null}),
   vocabulary: (seriesId: string, expected: string | null = null, terms: SeriesTerm[] | null = null) =>
     invoke<{revision: string; version: string; terms: SeriesTerm[]}>('series_vocabulary', {seriesId, expected, terms}),
   book: (revision: string | null = null, change: Change | null = null) =>

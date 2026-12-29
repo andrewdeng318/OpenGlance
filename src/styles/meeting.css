@@ -72,3 +72,10 @@ dialog:has(> #meeting-brief) { width:min(580px,94vw); padding:19px 22px }
 .prep-links button { margin-left:3px; font-variant-numeric:tabular-nums }
 .prep-scroll summary { color:var(--accent); font-size:12px; cursor:pointer; padding-top:10px }
 .prep-scroll pre { max-height:none }
+.prep-total { color:var(--sub); font-size:12px; font-variant-numeric:tabular-nums; margin-top:8px }
+.prep-total.over { color:var(--red,#c2410c) }
+#recurring .prep-card { margin-top:10px }
+.pin-row { padding-top:8px; font-size:12px; overflow-wrap:anywhere }
+.pin-row label { display:flex; gap:6px; align-items:center; cursor:pointer }
+.pin-row input { accent-color:var(--accent); flex:none }
+.pin-row summary { padding-top:4px; margin-left:20px }

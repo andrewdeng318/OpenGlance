@@ -386,6 +386,20 @@ pub(crate) fn link_saved(
 }
 
 #[tauri::command]
+pub async fn series_materials(
+    app: AppHandle, window: WebviewWindow, state: State<'_, Arc<AppState>>,
+    series_id: Uuid, edit: Option<context::Pin>,
+) -> Result<Vec<context::Reference>, String> {
+    crate::require_main_window(&window)?;
+    let _io = state.context_lock.lock().await;
+    let _archive = state.archive_lock.lock().await;
+    if !load(&archive::sessions_dir(&app)?)?.series.contains_key(&series_id) {
+        return Err("stale".into());
+    }
+    context::references(&context::context_packs_path(&app)?, series_id, edit)
+}
+
+#[tauri::command]
 pub async fn meeting_series(
     app: AppHandle,
     window: WebviewWindow,
@@ -394,9 +408,13 @@ pub async fn meeting_series(
     change: Option<Change>,
 ) -> Result<Library, String> {
     crate::require_main_window(&window)?;
+    let deleting = matches!(&change, Some(Change::Delete { .. }));
+    let _io = if deleting { Some(state.context_lock.lock().await) } else { None };
     let _lock = state.archive_lock.lock().await;
     if let Some(Change::Delete { id }) = &change {
         ensure_inactive(&state, *id).await?;
+        // Avoid deleting the series if its linked revisions cannot be read.
+        context::load_packs(&app)?;
     }
     let changed = match &change {
         Some(Change::Delete { id } | Change::Rename { id, .. }) => Some(*id),
@@ -413,6 +431,7 @@ pub async fn meeting_series(
     result.actions.clear();
     if let Some(id) = changed {
         edition::invalidate(&app, &state, &format!("series:{id}")).await;
+        if deleting { context::unlink_series(&context::context_packs_path(&app)?, id)?; }
     }
     Ok(result)
 }
