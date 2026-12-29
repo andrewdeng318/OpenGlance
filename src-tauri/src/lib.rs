@@ -1498,6 +1498,7 @@ pub fn run() {
             review::update_review,
             review::cancel_review,
             series::meeting_series,
+            series::actions::series_actions,
             series::series_evidence,
             series::brief::draft_series_brief,
             series::edition::approve_series_brief,
