@@ -296,6 +296,10 @@ mod tests {
             "Third proposal"
         );
         let old = src.preview(project, Some(&update.note)).unwrap();
+        fs::write(&file, [0xff, 0xfe]).unwrap();
+        assert!(approved_materials(&path, project).unwrap().is_empty());
+        assert!(meeting_packs(&path, Some(project), std::slice::from_ref(&id)).is_err());
+        assert!(references(&path, project, None).unwrap()[0].unavailable);
         fs::remove_file(&file).unwrap();
         assert!(approved_materials(&path, project).unwrap().is_empty());
         assert!(meeting_packs(&path, Some(project), std::slice::from_ref(&id)).is_err());

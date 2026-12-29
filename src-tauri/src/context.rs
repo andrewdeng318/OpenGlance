@@ -593,7 +593,8 @@ pub struct Pin {
 impl StoredPack {
     fn available(&self) -> bool {
         match &self.source {
-            Some(linked::Source::Synced(_, file)) => crate::platform::note_available(file, MAX_RAW_BYTES),
+            Some(linked::Source::Synced(_, file)) => crate::platform::read_note(file, MAX_RAW_BYTES)
+                .is_ok_and(|text| !text.trim().is_empty()),
             _ => true,
         }
     }
