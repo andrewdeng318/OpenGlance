@@ -14,9 +14,12 @@ use tauri_plugin_dialog::DialogExt;
 use tokio::sync::Mutex;
 use uuid::Uuid;
 
+pub(crate) mod notion;
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(super) enum Source {
     Markdown(PathBuf),
+    Notion(Uuid),
 }
 
 #[derive(Clone, Serialize)]
@@ -36,7 +39,9 @@ pub(crate) struct Pending(Mutex<Option<Preview>>);
 
 impl Source {
     fn preview(self, project: Uuid, previous: Option<&ContextPack>) -> Result<Preview, String> {
-        let Self::Markdown(path) = &self;
+        let Self::Markdown(path) = &self else {
+            return Err("stale".into());
+        };
         let extension = path
             .extension()
             .and_then(|x| x.to_str())
@@ -47,14 +52,33 @@ impl Source {
         }
         let title = path.file_name().and_then(|s| s.to_str()).ok_or("note")?;
         let content = crate::platform::read_note(path, super::MAX_RAW_BYTES)?;
+        let title = title.to_owned();
+        self.draft(project, previous, &title, content)
+    }
+
+    fn draft(
+        self,
+        project: Uuid,
+        previous: Option<&ContextPack>,
+        title: &str,
+        content: String,
+    ) -> Result<Preview, String> {
+        let (kind, label) = match &self {
+            Self::Markdown(_) => ("obsidian", "Obsidian / Markdown".into()),
+            Self::Notion(id) => ("notion", format!("Notion · {id}")),
+        };
         let mut note = build_pack(SaveContextPackInput {
             id: previous.map(|p| p.id.clone()),
-            title: super::redact_secrets(title).0,
-            source_label: Some("Obsidian / Markdown".into()),
+            title: super::redact_secrets(title)
+                .0
+                .chars()
+                .take(super::MAX_TITLE_CHARS)
+                .collect(),
+            source_label: Some(label),
             content,
         })
         .map_err(|_| "note")?;
-        note.source_kind = "obsidian".into();
+        note.source_kind = kind.into();
         Ok(Preview {
             token: Uuid::new_v4(),
             note,

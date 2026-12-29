@@ -264,6 +264,8 @@ dialog [role=alert]:not(:empty) { color: var(--warn-text); padding: 8px 16px; }
 .reference-diff { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(180px,100%),1fr)); gap: 10px; overflow-wrap:anywhere }
 .reference-diff section { background: var(--bg-hover); border: 1px solid var(--border); border-radius: 8px; padding: 10px; min-width: 0 }
 .reference-diff section + section { background: var(--bg-active); border-color: var(--accent-border) }
+.notion-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr)); gap: 10px; margin-bottom: 10px; }
+.notion-fields label { min-width: 0; }
 
 #source-series { margin: 4px 0 14px; padding: 5px; font-size: 12px; }
 [data-source] .series-title { max-width: 100%; }
