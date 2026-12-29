@@ -68,6 +68,8 @@ Choose notes only, transcript only, or the available meeting text for a follow-u
 
 In **Ask about this meeting**, enter `/actions` to request a checklist of commitments, blockers and proposals, or `/followup` to draft an email. Add a focus after the command, for example `/actions launch blockers`. Both use the selected evidence and normal confirmation settings. Check names, dates and sources before sharing. Drafts stay in the review and OpenGlance never sends email.
 
+Enter `/agenda` or `/agenda rollout blockers` in **Ask about this meeting** to draft the next agenda from the selected evidence. In a live meeting, use the same command in the overlay with an attached [series brief](docs/meeting-series.md) or context pack. Turn off **Transcript** to use just the attachment. With **Transcript** on, the request also includes up to 18 recent turns. A focus guides the answer without filtering which evidence is sent. The command uses the normal model destination and consent settings. It never schedules a meeting.
+
 Choose **Draft context from notes** to inspect and edit the draft. Save it, then use **Mount to Session** when you want to use it in another meeting.
 
 In new JSON reviews, a transcript reference such as [T3] links to the corresponding saved utterance when the model includes it. Check the quote before relying on a claim. The link is a navigation aid, not a verification of the model's reasoning. Links are disabled if the archive has changed. Legacy notes, Markdown and notes-only follow-ups do not acquire new links.

@@ -71,8 +71,8 @@ export const api = {
   pauseSession: () => invoke<void>('pause_session'),
   resumeSession: () => invoke<void>('resume_session'),
   endSession: (save: boolean, sessionId: string) => invoke<ArchiveOutcome | null>('end_session', { save, sessionId }),
-  askQuestion: (question: string, includeTranscript: boolean) =>
-    invoke<AnswerRecord>('ask_question', { question, includeTranscript }),
+  askQuestion: (question: string, includeTranscript: boolean, scope: AppSnapshot['questionScope']) =>
+    invoke<AnswerRecord>('ask_question', { question, includeTranscript, scope }),
   captureSnapshot: () => invoke<PendingSnapshotPreview>('capture_snapshot'),
   getPendingSnapshot: () => invoke<PendingSnapshotPreview | null>('get_pending_snapshot'),
   discardPendingSnapshot: () => invoke<void>('discard_pending_snapshot'),
