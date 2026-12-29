@@ -857,7 +857,7 @@ function showCaptionOptions(anchor: HTMLElement, snap: AppSnapshot) {
     captionPending = true;
     anchor.setAttribute('disabled','');
     try {
-      const id = await api.setLiveCaptions(session, mode || null, destination?.key ?? '');
+      const id = await api.setLiveCaptions(session, mode || null, destination?.key ?? '', snap.captionEpoch);
       if (seq !== captionSequence) return;
       state.captions.clear();
       captionStream = id && mode ? { id, mode } : null;
@@ -1460,7 +1460,7 @@ async function boot(): Promise<void> {
   const snap = await api.getSnapshot();
   // The overlay may have reloaded while the native session stayed active.
   if (snap.sessionId && snap.sessionPhase === 'active') {
-    await api.setLiveCaptions(snap.sessionId, null, '').catch(() => {});
+    await api.setLiveCaptions(snap.sessionId, null, '', snap.captionEpoch).catch(() => {});
   }
   syncFromSnapshot(snap);
   if (snap.pendingSnapshotId) {
@@ -1608,8 +1608,7 @@ function transcriptChoice(previous: AppSnapshot | null, next: AppSnapshot, check
 function syncFromSnapshot(snap: AppSnapshot): void {
   clockSync = performance.now();
   const sessionChanged = state.snapshot?.sessionId !== snap.sessionId;
-  if (sessionChanged || snap.sessionPhase !== 'active' ||
-      (!captionPending && captionStream && snap.captionStreamId !== captionStream.id)) {
+  if (sessionChanged || snap.sessionPhase !== 'active' || snap.captionEpoch !== state.snapshot?.captionEpoch) {
     ++captionSequence;
     captionPending = false;
     captionStream = null;

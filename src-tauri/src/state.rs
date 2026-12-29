@@ -562,7 +562,7 @@ pub struct ShortcutRegistration {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSnapshot {
-    pub caption_stream_id: Option<Uuid>,
+    pub caption_epoch: u32,
     pub question_scope: crate::ai::QuestionScope,
     pub template: Option<crate::meeting::Template>,
     pub local_destination: LlmDestination,
@@ -711,6 +711,7 @@ pub struct PendingCapture {
 
 pub struct RuntimeInner {
     pub captions: Option<crate::captions::Stream>,
+    pub caption_epoch: u32,
     pub series_link: Option<(uuid::Uuid, String)>,
     pub meeting_settings: Option<Settings>,
     pub settings: Settings,
@@ -794,6 +795,7 @@ impl AppState {
         Self {
             inner: Mutex::new(RuntimeInner {
                 captions: None,
+                caption_epoch: 0,
                 series_link: None,
                 meeting_settings: None,
                 settings,

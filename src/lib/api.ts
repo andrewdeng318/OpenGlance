@@ -36,8 +36,8 @@ export interface LiveCaption {
 }
 
 export const api = {
-  setLiveCaptions: (sessionId: string, mode: CaptionMode | null, destinationKey: string) =>
-    invoke<string | null>('set_live_captions', {sessionId, mode, destinationKey}),
+  setLiveCaptions: (sessionId: string, mode: CaptionMode | null, destinationKey: string, epoch: number) =>
+    invoke<string | null>('set_live_captions', {sessionId, mode, destinationKey, epoch}),
   onLiveCaption: (cb: (caption: LiveCaption) => void) =>
     listen<LiveCaption>('live-caption', event => cb(event.payload)),
   getSnapshot: () => invoke<AppSnapshot>('get_snapshot'),

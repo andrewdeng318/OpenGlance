@@ -30,7 +30,7 @@ struct Caption {
 }
 
 pub(crate) struct Stream {
-    pub(crate) id: Uuid,
+    id: Uuid,
     since: DateTime<Utc>,
     tx: mpsc::Sender<TranscriptSegment>,
     cancel: Arc<CancelHandle>,
@@ -123,10 +123,11 @@ pub async fn set_live_captions(
     session_id: String,
     mode: Option<Mode>,
     destination_key: String,
+    epoch: u32,
 ) -> Result<Option<Uuid>, String> {
     crate::require_overlay_window(&window)?;
     let mut guard = state.inner.lock().await;
-    if !guard
+    if guard.caption_epoch != epoch || !guard
         .current_session
         .as_ref()
         .is_some_and(|s| s.session_id == session_id)

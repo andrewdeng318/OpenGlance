@@ -132,7 +132,7 @@ async fn build_snapshot(app: &AppHandle, state: &Arc<AppState>) -> AppSnapshot {
     let mut local = guard.settings.clone();
     local.model_mode = state::ModelMode::Local;
     AppSnapshot {
-        caption_stream_id: guard.captions.as_ref().map(|stream| stream.id),
+        caption_epoch: guard.caption_epoch,
         question_scope: ai::QuestionScope::current(&guard),
         local_destination: context::current_llm_destination(&local),
         template: guard.template().cloned(),
@@ -455,6 +455,8 @@ async fn pause_session_internal(app: &AppHandle, state: &Arc<AppState>) -> Resul
         guard.recording_clock.pause();
         guard.session_phase = SessionPhase::Paused;
         guard.captions = None;
+        // A rapid resume can coalesce the paused and active snapshots.
+        guard.caption_epoch = guard.caption_epoch.wrapping_add(1);
     }
     broadcast_snapshot(app, state);
     Ok(())
