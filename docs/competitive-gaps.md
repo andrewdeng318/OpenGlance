@@ -1,0 +1,46 @@
+# Meeting workflows and product gaps
+
+The priority is to make the next meeting useful without rebuilding its context. Start with the recurring series, then make its decisions searchable and its commitments actionable. Each item below can ship in its own pull request. Compare against [the 0.1.17 desktop candidate](https://github.com/andrewdeng318/OpenGlance/OpenGlance/pull/1) when picking up work. A candidate checkmark does not imply a public release.
+
+## P0 — Continuity and live assistance
+
+- [ ] **Merge past meetings into one series brief.** Design preview available. Consolidate every meeting assigned to the selected series. The number, length, dates, cadence and titles of meetings do not limit membership. Extract decisions, unfinished work with explicit owners and dates, unresolved questions and source references. Coalesce duplicates, retain superseded decisions for inspection and keep contradictions open. Exclude unrelated meetings even when their titles match. [Fellow](https://help.fellow.ai/en/articles/9773836-meeting-briefs) offers a brief with details from the previous meeting. [Granola](https://www.granola.ai/updates/say-hello-to-team-folders) supports asking questions about a folder.
+- [ ] **Carry the series forward.** Select one series at setup, independently of the assistance template. Offer a specific follow-up as additional focus, or associate without injecting context. Propose an editable change set after saving. Confirm once, deduplicate a repeated save, invalidate changed or deleted evidence and keep the previous version recoverable. Keep the model input bounded as history grows. [Meeting Memory MCP](https://github.com/coolsheng/meeting-memory-mcp) describes a maintained project wiki. Study the approach without adopting its model or permissions.
+- [ ] **Prepare for the next meeting.** Show what changed since the previous meeting, outstanding promises and the questions worth revisiting. Link each item to its source. Let the user inspect the brief before including it in a model request. Compare [Fellow meeting briefs](https://help.fellow.ai/en/articles/9773836-meeting-briefs).
+- [ ] **Scoped search and follow-up questions.** Retrieve selected meetings locally. Return source links and exclude other series. Require explicit scope and destination consent before any remote request. Compare [Fireflies](https://guide.fireflies.ai/articles/1512776728-global-askfred-get-answers-from-past-meetings-and-web-searches) and [NexQ](https://github.com/naxhq/NexQ/blob/main/docs/user-guide/workspace-chat.md).
+- [ ] **Action tracking and drafts.** Track open, blocked and closed actions across the series. Carry forward verified owners and due dates. Leave missing fields empty. Do not infer owners from an audio channel. Draft a follow-up for inspection without sending it. Compare [Fathom](https://help.fathom.video/en/articles/640768).
+- [ ] **Catch up during a meeting.** Summarize what happened since a selected point, with one open question and any new decisions. Use only this meeting and avoid interrupting live transcription. Compare [Fireflies Live Assist](https://guide.fireflies.ai/articles/2679406774-live-assist-on-the-fireflies-desktop-app-real-time-notes-and-suggestions).
+
+## P1 — Speakers, languages and integrations
+
+- [ ] **Distinguish speakers.** Separate speakers within a shared audio stream. Start with neutral labels, allow corrections and never treat a guessed label as a verified owner. Compare [Otter speaker identification](https://help.otter.ai/hc/en-us/articles/21665587209367-Speaker-Identification-Overview).
+- [ ] **Translate live bilingual conversations.** Show the original turn and an optional translation together as speakers switch languages. Language detection alone covers only the transcription step. Compare [Notta bilingual transcription](https://www.notta.ai/en/features/bilingual-transcription) and [translation options](https://support.notta.ai/hc/en-us/articles/58936409945243-Use-Real-Time-Translation-with-Bot-Free-Recording).
+- [ ] **Reuse an interview practice profile.** Associate practice sessions with one role, selected material and a private debrief. Keep profiles separate. Compare [Final Round AI goals](https://docs.finalroundai.com/docs/core-concepts/goals-sessions-library).
+- [ ] **Repeat meeting suggestions.** Offer a suggested series using opt-in calendar metadata. Confirm the selected customer before loading any brief. Never start capture or grant permissions automatically.
+- [ ] **Agent access.** Provide revocable read-only access to explicitly selected series briefs. Exclude transcripts, audio, screenshots, credentials and private drafts by default. Test removal and revocation. Compare [Granola MCP](https://docs.granola.ai/help-center/sharing/integrations/mcp).
+
+## Candidate and verification
+
+Use a short synthetic workflow for each feature and run the relevant project checks. Keep hardware checks and [release verification](releasing.md) distinct from the feature backlog. The current bilingual and pause checks used controlled audio. Live microphone behavior still needs confirmation.
+
+- [x] **Reduce premature replies.** The candidate filters exact conversation checks, waits on selected fragment cues and joins at most one same-capture fragment. Verify both languages, expired fragments, pauses, manual requests and duplicate delivery. This is a heuristic. More nuanced turn completion and recovery controls remain open. Compare [Final Round AI](https://docs.finalroundai.com/docs/core-concepts/turn-gate).
+- [x] **Navigate from notes to evidence.** The candidate links model-supplied references in eligible JSON reviews to the corresponding transcript rows. Verify keyboard navigation, missing or stale references and scope isolation. Link validity does not establish factual support. Compare [Granola](https://docs.granola.ai/help-center/taking-notes/ai-enhanced-notes).
+- [ ] **Validate on hardware.** Check bilingual and interrupted speech, input-device switches, permissions after upgrade, overlay recovery, manual override and deletion with controlled test audio. Report real latency and failure rates separately from synthetic checks.
+
+## What belongs to a series
+
+A series is a user-defined collection with a stable ID. A recurring team meeting, intermittent customer discussions and a two-part workshop all use the same mechanism. A template controls how to assist during one call. It never determines series membership. A live catch-up covers a time interval in one meeting and never defines the series scope.
+
+- **Organize once.** Let the user assign older meetings in bulk, select a series at the start of a new meeting or keep it standalone. A matching title, customer name or calendar entry may suggest a series but cannot attach one. Selecting a series for the next meeting requires no individual history selection.
+- **Keep the whole history.** Preserve the original records and a navigable source for each decision, action and disagreement. The index covers all members. If a source lacks a usable review, show it as pending or unavailable. Never label partial coverage complete.
+- **Keep the prompt bounded.** Derive a compact brief from current decisions, open work and unresolved questions across the series. Older evidence remains retrievable. Do not concatenate every transcript, silently drop older meetings, or carry consent across sessions. Association alone must not inject content into a prompt.
+- **Update deliberately.** Show the proposed changes when a meeting is saved. Applying them is idempotent. Recompute affected claims after edits, removals or reassignment. Importing an older meeting must not overwrite a newer confirmed decision merely because the import happened later. Only the explicitly selected series may supply evidence.
+
+## Series acceptance examples
+
+Create three series with 24 irregular project calls across multiple quarters, seven weekly meetings and two workshops. Include meetings with identical titles across series and different titles within one series. Resume the project with one selection. Its oldest open commitment must remain visible. Save one follow-up and add one previously unassigned historical meeting. The series counts become 26, seven and two. Check the oldest source, a new citation and the absence of cross-series results. Repeat with enough meetings to exceed one model request. The example counts are fixtures, never product limits.
+
+
+Given ten meetings for one account and an unrelated weekly meeting, choose the ten once. A pilot discussed as one team, then three, then confirmed as two must show two as the current decision. The same delivery commitment mentioned three times must appear once with all sources. Two incompatible retention periods must remain unresolved. Opening meeting eleven should require one series selection and no transcript upload.
+
+When meeting eleven closes a task and changes the confirmed scope to three teams, preview both changes. Skipping the update leaves the current brief intact. Applying the update twice must produce one revision. A follow-up on meeting nine can revisit its open questions without replacing newer decisions. Removing a source must make affected claims unavailable until reviewed. No selection or access should carry over between customers.

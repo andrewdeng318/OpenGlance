@@ -2,6 +2,27 @@
 
 Thanks for helping improve OpenGlance! Issues, design feedback, documentation updates, and pull requests are welcome.
 
+## Development workflow
+
+Start with the [product backlog](docs/competitive-gaps.md) or an open issue. A small fix can go straight to a pull request. For a larger change, propose the user outcome in an issue first so we can agree on scope and avoid duplicate work.
+
+1. [Fork OpenGlance](https://github.com/andrewdeng318/OpenGlance/fork) on GitHub. Replace `YOUR-USER` below with your GitHub username.
+2. Clone your fork and create a branch from the project's latest `main`.
+
+   ```sh
+   git clone https://github.com/YOUR-USER/OpenGlance.git
+   cd OpenGlance
+   git remote add upstream https://github.com/andrewdeng318/OpenGlance.git
+   git fetch upstream
+   git switch --no-track -c fix/keyboard-focus upstream/main
+   ```
+
+3. Make one focused change and run the relevant checks. Push your commits with `git push -u origin HEAD`.
+4. [Open a pull request from your fork](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/working-with-forks/creating-a-pull-request-from-a-fork) into `andrewdeng318/OpenGlance:main`. Use a draft for work in progress. Describe how to verify the change with synthetic examples.
+5. Respond to feedback on the same branch. If the base changes and you need to synchronize, run `git fetch upstream` and `git merge upstream/main`. Push the result to the existing PR. After the merge, you can delete your own topic branch.
+
+Maintainers use the same PR process with branches in this repository. See [maintenance and releases](docs/releasing.md) for checks, review and distribution.
+
 ## Before Submitting a Pull Request
 
 - Keep changes small, focused, and written in English (code, comments, and docs).
