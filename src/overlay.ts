@@ -1544,6 +1544,7 @@ async function boot(): Promise<void> {
       const d = getDict(state.snapshot.settings.language);
       const labels: Record<string, string> = {
         sck_permission: d.sckPermission, sck_format: d.sckFormat, sck_failed: d.sckFailed,
+        tap_unavailable: d.tapUnavailable,
         device_disconnected: d.audioDisconnected, input_format: d.audioInputFormat,
       };
       const input = levels.micError ? d.ovMic : d.ovSys;

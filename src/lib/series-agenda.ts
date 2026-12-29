@@ -1,5 +1,5 @@
 import { esc } from './dom';
-import { briefChanges, briefItems, seriesApi, type Agenda, type Evidence } from './series-api';
+import { briefChanges, carryItems, seriesApi, type Agenda, type Evidence } from './series-api';
 import { seriesActions, type ActionBoard } from './series-actions';
 
 // Only referenced, approved items can travel into the next meeting.
@@ -7,7 +7,7 @@ export function mountAgenda(host: HTMLElement, id: string, data: Evidence, board
   title: string, blocked: boolean, tr: (zh: string, en: string) => string) {
   const edition = data.approved!;
   const changes = data.previous && briefChanges(data.items, edition, data.previous, tr);
-  const actions = Object.values(board.actions);
+  const eligible = carryItems(data.items, edition);
   const numbers = new Map(edition.sourceIds.map((id, i) => [id, i + 1]));
   const labels = {
     current: tr('上次结论与变更', 'Decisions and changes'),
@@ -15,12 +15,7 @@ export function mountAgenda(host: HTMLElement, id: string, data: Evidence, board
     conflicting: tr('存在分歧', 'Unresolved conflicts'),
   };
   const groups = (['current','open','conflicting'] as const).map(label => {
-    const rows = briefItems(data.items, edition.comparisons).filter(item => {
-      if (edition.labels[item.key] !== label) return false;
-      if (label !== 'open') return true;
-      return item.sources.some(source => numbers.has(source) && !actions.some(a =>
-        a.status === 'closed' && !a.needsRelink && a.coveredSources[item.key]?.includes(source)));
-    });
+    const rows = eligible.filter(item => edition.labels[item.key] === label);
     return {label, rows};
   });
   const items = groups.flatMap(g => g.rows);

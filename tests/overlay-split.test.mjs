@@ -923,6 +923,8 @@ test('scroll intent, programmatic echo suppression, streaming updates, XSS safet
     h.getDict('en')
   );
   assert.ok(Math.abs(Number.parseFloat(reExpanded.splitEl.style.getPropertyValue('--ov-tx-height')) - 158) < 1e-9);
+  reExpanded.splitterEl.dispatchEvent('keydown', { key: 'ArrowDown' });
+  assert.ok(Math.abs(Number.parseFloat(reExpanded.splitEl.style.getPropertyValue('--ov-tx-height')) - 150) < 1e-9);
   dispose2();
 });
 

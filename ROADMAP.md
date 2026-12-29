@@ -8,15 +8,25 @@ OpenGlance helps people follow a live conversation, check what was decided and s
 
 Try a call with synthetic audio on a Mac. Can you record both sides without sharing a screen, switch headsets without losing the conversation, and find the saved notes after the call? The capture work below should make each step predictable. [Report hardware results #42](https://github.com/andrewdeng318/OpenGlance/issues/42) with the macOS version, device type and observed behavior. Leave out recordings and identifying information.
 
+## Verification in progress
+
+- **[Native system audio #31](https://github.com/andrewdeng318/OpenGlance/issues/31)** The [audio guide](docs/guide.md#system-audio-on-macos) explains the macOS 14.2+ tap, legacy capture and how to verify them. Synthetic tests cover permission failure and playback recovery. The screen-access-off test call still needs hardware evidence.
+
 ## Call reminders
 
 [Prepare a meeting #32](https://github.com/andrewdeng318/OpenGlance/issues/32) and [protect a recording #33](https://github.com/andrewdeng318/OpenGlance/issues/33) share one [opt-in setting](docs/guide.md#call-reminders). A local activity check offers a choice at each end of a call. Recording and saving always require a user action. See the issues for verification and supported apps.
 
 ## Meeting preparation and record ownership
 
+[#36](https://github.com/andrewdeng318/OpenGlance/issues/36) · [Review a saved recap](docs/meeting-series.md#review-a-saved-recap) before applying changes to a project brief. Disputed updates require explicit selection.
+
 [#34](https://github.com/andrewdeng318/OpenGlance/issues/34) · [Prepare the next meeting](docs/meeting-series.md#organize-existing-meetings-once) with the approved brief and selected materials. Open a flagged record to prepare missing notes.
 
 [#52](https://github.com/andrewdeng318/OpenGlance/issues/52) · [Correct an assignment](docs/meeting-series.md#correct-a-meeting-assignment) without deleting the local record. Permanent deletion stays in the archive.
+
+### Follow-ups
+
+[#46](https://github.com/andrewdeng318/OpenGlance/issues/46) · [Track commitments](docs/meeting-series.md#track-commitments) with linked evidence and a local follow-up draft. Closing an action excludes its linked mentions from the next meeting without hiding a later request.
 
 ## Planned outcomes
 
@@ -39,13 +49,17 @@ Each link opens a public issue with a user scenario, acceptance criteria and dat
 
 For v1.0, the aim is a stable installation and upgrade path, dependable capture and clear user documentation. Longer-term ideas include cross-device sync, shared team spaces, enterprise controls and role-specific interview practice. These ideas have no assigned release.
 
-## Project questions in progress
+## Project questions
 
-- **[Cross-source answers #35](https://github.com/andrewdeng318/OpenGlance/issues/35)** [Material overviews #30](https://github.com/andrewdeng318/OpenGlance/pull/30) cover general questions about [selected files](docs/meeting-series.md). Combining meeting dates and file revisions in one answer still needs verification.
+- **[Cross-source answers #35](https://github.com/andrewdeng318/OpenGlance/issues/35)** [Compare meeting notes and files](docs/meeting-series.md#compare-meeting-notes-and-files) using selected excerpts, dated meetings and approved file revisions. [Material overviews #30](https://github.com/andrewdeng318/OpenGlance/pull/30) also support general questions about files.
 
 ## How to read progress
 
 Follow the [board](https://github.com/users/andrewdeng318/projects/5/views/1) from Backlog to Ready, In progress, In review and Done. Use [open issues](https://github.com/andrewdeng318/OpenGlance/issues?q=is%3Aissue%20is%3Aopen) to find remaining work, [pull requests](https://github.com/andrewdeng318/OpenGlance/pulls) for reviews and [completed issues](https://github.com/andrewdeng318/OpenGlance/issues?q=is%3Aissue%20is%3Aclosed%20reason%3Acompleted) for accepted outcomes. Each issue records its checks, limitations and implementation links. Look at the linked guide for current behavior. Only [published releases](https://github.com/andrewdeng318/OpenGlance/releases) describe distributed versions.
+
+### During a conversation
+
+[#54](https://github.com/andrewdeng318/OpenGlance/issues/54) · [Interrupted questions and overlay recovery](docs/guide.md#automatic-answers). A short hesitation keeps the question open. A delayed caption cannot repeat the same manual question during the echo window.
 
 ## Contribute
 

@@ -186,7 +186,7 @@ pub fn check_permissions() -> PermissionReport {
     PermissionReport {
         screen_recording: screen_recording_label(screen_granted).into(),
         microphone: mic_status,
-        platform_note: "Screen Recording governs system audio/screen capture only. Window sharing exclusion is a separate best-effort setting.".into(),
+        platform_note: "Screen Recording covers snapshots. Native system audio uses separate access on macOS 14.2 and later.".into(),
     }
 }
 

@@ -23,7 +23,7 @@ pub struct Vocabulary {
 pub(crate) struct Rules(Vec<(String, String)>);
 
 impl Rules {
-    fn compile(terms: &[Term]) -> Result<Self, String> {
+    pub(crate) fn compile(terms: &[Term]) -> Result<Self, String> {
         let valid = |s: &str| {
             !s.is_empty()
                 && s == s.trim()

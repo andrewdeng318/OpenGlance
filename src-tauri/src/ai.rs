@@ -739,6 +739,11 @@ fn recent_question(guard: &crate::state::RuntimeInner, key: &str, now: Instant) 
     })
 }
 
+fn suppress_echo(guard: &mut crate::state::RuntimeInner, key: String, now: Instant) {
+    guard.recent_auto.retain(|(at, _)| now.saturating_duration_since(*at) < AUTO_ANSWER_DUP_WINDOW);
+    guard.recent_auto.push((now, key));
+}
+
 fn busy(guard: &crate::state::RuntimeInner) -> bool {
     matches!(guard.ai_status, AiRequestStatus::Queued | AiRequestStatus::Streaming)
 }
@@ -790,8 +795,7 @@ fn try_reserve_request_locked(
             return ReserveResult::Skip;
         }
         // Record failures too, so a missing credential or consent cannot create a retry loop.
-        guard.recent_auto.retain(|(at, _)| now.saturating_duration_since(*at) < AUTO_ANSWER_DUP_WINDOW);
-        guard.recent_auto.push((now, key));
+        suppress_echo(guard, key, now);
     } else if busy(guard) {
         return ReserveResult::ManualError(
             "A request is already in progress. Cancel it before sending another.".into(),
@@ -952,6 +956,12 @@ fn try_reserve_request_locked(
     guard.active_is_auto = auto_ctx.is_some();
     if auto_ctx.is_none() {
         guard.clear_automatic();
+        // A delayed caption can arrive after a fast manual reply. Only automatic
+        // requests consult this window, so explicit retries remain available.
+        if snapshot_req.is_none() && recap_prompt.is_none() && !agenda && in_session && guard.live().auto_answer {
+            let key = question_key(&guard.vocabulary.correct(trimmed_q.to_owned()));
+            suppress_echo(guard, key, now);
+        }
     }
 
     let (snapshot_id, snapshot_source_label, snapshot_png_bytes) = if snapshot_req.is_some() {
@@ -1074,9 +1084,19 @@ pub(crate) fn queue_auto_answer(
     let text = seg.text.trim();
     let mut question = text.to_owned();
     // Join at most one unfinished fragment from this capture, never replay history.
-    let previous = guard.partial_turn.take();
+    let previous = guard.partial_turn.take().filter(|first| {
+        first.received.elapsed() < Duration::from_secs(6)
+            && first.ctx.expected_session_id == session_id
+            && first.ctx.channel == ctx.channel
+            && Arc::ptr_eq(&first.ctx.stop_flag, &ctx.stop_flag)
+    });
     if let Some(template) = guard.template() {
         let key = question_key(text);
+        if matches!(key.as_str(), "um" | "uh" | "嗯" | "呃") {
+            // A hesitation is not a new turn. Never extend the original deadline.
+            guard.partial_turn = previous;
+            return false;
+        }
         if small_talk(&key) {
             return false;
         }
@@ -1090,10 +1110,6 @@ pub(crate) fn queue_auto_answer(
             return false;
         }
         if let Some(first) = previous
-            && first.received.elapsed() < Duration::from_secs(6)
-            && first.ctx.expected_session_id == session_id
-            && first.ctx.channel == ctx.channel
-            && Arc::ptr_eq(&first.ctx.stop_flag, &ctx.stop_flag)
             && !template.should_answer(text.trim_end_matches(['?', '？']))
             && !["我们先", "我来", "换个话题", "let's ", "we will ", "i will "]
                 .iter().any(|s| key.starts_with(s))
@@ -2102,11 +2118,15 @@ mod tests {
         for line in ["How are you?", "能听到我说话吗？", "Can you hear me?", "Could you describe,"] {
             assert!(!send(&mut g, line, &flag));
         }
+        let started = g.partial_turn.as_ref().unwrap().received;
+        assert!(!send(&mut g, "um", &flag));
+        assert_eq!(g.partial_turn.as_ref().unwrap().received, started);
         assert!(send(&mut g, "a cache failure?", &flag));
         assert_eq!(g.pending_auto.as_ref().unwrap().question, "Could you describe a cache failure?");
         assert!(!send(&mut g, "Could you describe a cache failure?", &flag));
         g.clear_automatic();
         assert!(!send(&mut g, "请你介绍一下", &flag));
+        assert!(!send(&mut g, "嗯", &flag));
         assert!(send(&mut g, "上一个项目。", &flag));
         assert_eq!(g.pending_auto.take().unwrap().question, "请你介绍一下上一个项目。");
         for reason in ["expired", "capture", "paused"] {
@@ -2156,11 +2176,26 @@ mod tests {
         seg.text = "Why wait?".into();
         assert!(!queue_auto_answer(&mut guard, &seg, &sid, flag.clone()));
         assert_eq!(guard.pending_auto.as_ref().unwrap().question, "When is delivery?");
-        let res = try_reserve_request_locked(&mut guard, "Manual", false, None, None, Instant::now());
+        let term = serde_json::from_str(r#"{"name":"project delivery","aliases":["delivery"]}"#).unwrap();
+        guard.vocabulary = crate::series::vocabulary::Rules::compile(&[term]).unwrap();
+        let res = try_reserve_request_locked(&mut guard, "When is delivery?", false, None, None, Instant::now());
         assert!(matches!(res, ReserveResult::Reserved(_)));
         assert!(guard.pending_auto.is_none());
         seg.timestamp += chrono::Duration::seconds(2);
         assert!(!queue_auto_answer(&mut guard, &seg, &sid, flag.clone()));
+        assert!(guard.pending_auto.is_none());
+        guard.ai_status = AiRequestStatus::Completed;
+        seg.text = "WHEN  is delivery？".into();
+        assert!(!queue_auto_answer(&mut guard, &seg, &sid, flag.clone()));
+        seg.text = "When is project delivery?".into();
+        assert!(!queue_auto_answer(&mut guard, &seg, &sid, flag.clone()));
+        assert!(guard.pending_auto.is_none());
+        seg.text = "What changed?".into();
+        assert!(queue_auto_answer(&mut guard, &seg, &sid, flag.clone()));
+        assert!(matches!(
+            try_reserve_request_locked(&mut guard, "When is delivery?", false, None, None, Instant::now()),
+            ReserveResult::Reserved(_)
+        ));
         assert!(guard.pending_auto.is_none());
         guard.ai_status = AiRequestStatus::Completed;
         flag.store(true, Ordering::Release);
