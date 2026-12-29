@@ -71,8 +71,11 @@ struct Row {
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Board {
     revision: Option<Uuid>,
+    evidence_revision: String,
+    closed_sources: BTreeMap<String, BTreeSet<Uuid>>,
     actions: BTreeMap<Uuid, Row>,
     approved: Option<super::edition::View>,
 }
@@ -224,7 +227,7 @@ pub(super) fn board(dir: &Path, req: Request) -> Result<Board, String> {
         .collect();
     if writing {
         save(dir, &mut lib)?;
-        data.closed_sources = closed_sources(&lib, req.series_id, &data.items);
+        data.refresh_actions(&lib, req.series_id);
         data.approved = lib.briefs.get(&req.series_id)
             .and_then(|history| history.current.view(&data, None, None));
     }
@@ -232,6 +235,8 @@ pub(super) fn board(dir: &Path, req: Request) -> Result<Board, String> {
         revision: lib.revision,
         actions,
         approved: data.approved,
+        evidence_revision: data.revision,
+        closed_sources: data.closed_sources,
     })
 }
 

@@ -29,6 +29,7 @@ export interface Edition {
 }
 export interface Evidence {
   revision: string;
+  closedSources: Record<string, string[]>;
   sources: {sessionId: string; startedAt: string | null; status: 'ready' | 'pending' | 'stale' | 'unavailable'}[];
   items: {key: string; heading: string; text: string; sources: string[]}[];
   approved: Edition | null; previous: Edition | null;
@@ -91,6 +92,16 @@ export function briefItems(items: Evidence['items'], comparisons: Comparisons = 
   return items.filter(item => comparisons[item.key]?.mode !== 'merged').map(item => {
     const ids = extra.get(item.key);
     return ids ? {...item, sources: [...new Set([...item.sources, ...ids])]} : item;
+  });
+}
+
+// A draft may include newly linked mentions outside the last approved edition.
+export function approvalItems(items: Evidence['items'], labels: Edition['labels'],
+  comparisons: Comparisons, closed: Evidence['closedSources']) {
+  return briefItems(items, comparisons).flatMap(item => {
+    if (labels[item.key] !== 'open' || !closed[item.key]) return [item];
+    const sources = item.sources.filter(id => !closed[item.key].includes(id));
+    return sources.length ? [{...item, sources}] : [];
   });
 }
 

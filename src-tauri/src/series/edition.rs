@@ -411,6 +411,8 @@ mod tests {
         let agenda = BTreeSet::from([key.clone()]);
         let old = scoped_evidence(&root, id, None, Some(&agenda)).unwrap().approved.unwrap();
         let saved = serde_json::to_value(put("closed")).unwrap();
+        assert_eq!(saved["evidenceRevision"], evidence(&root, id).unwrap().revision);
+        assert_eq!(saved["closedSources"][&key].as_array().unwrap().len(), 3);
         assert_eq!(saved["approved"]["text"], "");
         assert_eq!(saved["approved"]["openSources"], json!({}));
         assert!(view().text.is_empty());

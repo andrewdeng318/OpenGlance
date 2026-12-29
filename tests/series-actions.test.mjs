@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { actionDraft, actionRows } from '../src/lib/series-actions.ts';
-import { carryItems, followUpIds } from '../src/lib/series-api.ts';
+import { approvalItems, carryItems, followUpIds } from '../src/lib/series-api.ts';
 
 test('agenda and follow-up picker use only still-open approved mentions', () => {
   const items = [
@@ -13,6 +13,9 @@ test('agenda and follow-up picker use only still-open approved mentions', () => 
     labels: {old: 'open', repeat: 'open', decision: 'current', conflict: 'conflicting'},
   };
   assert.deepEqual(followUpIds({items, approved}), ['c','b']);
+  assert.deepEqual(approvalItems(items, approved.labels, {}, {old:['a'], repeat:['a']}), [
+    {key: 'repeat', sources: ['b', 'later']}, items[2], items[3],
+  ]);
   assert.deepEqual(carryItems(items, approved), [
     {key: 'repeat', sources: ['b']}, items[2], items[3],
   ]);

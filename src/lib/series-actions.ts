@@ -19,6 +19,8 @@ export interface TrackedAction extends ActionFields {
 
 export interface ActionBoard {
   revision: string | null;
+  evidenceRevision: string;
+  closedSources: Evidence['closedSources'];
   approved: Evidence['approved'];
   actions: Record<string, TrackedAction>;
 }
