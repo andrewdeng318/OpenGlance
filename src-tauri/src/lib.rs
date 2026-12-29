@@ -1558,6 +1558,7 @@ pub fn run() {
             series::vocabulary::series_vocabulary,
             series::series_materials,
             context::linked::preview_note,
+            context::linked::notion::preview_page,
             context::linked::update_note,
             series::brief::draft_series_brief,
             series::brief::ask::ask_series,

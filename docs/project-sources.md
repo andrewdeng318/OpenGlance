@@ -9,3 +9,11 @@ Review the title and text before approving. Automatic redaction can miss sensiti
 **Check for updates** reads the same file on demand. Compare both versions before replacing the snapshot. Cancelling or losing access to the original leaves the approved snapshot in place. Move or rename a note by revoking it and selecting it again.
 
 **Revoke** removes the saved path and text from this project, prevents further refreshes and detaches this source from an active meeting. The original note, other projects and previous meeting records are unchanged. Revocation cannot recall content already sent to a provider.
+
+## Notion
+
+In **Materials → Add source → Notion**, enter the exact page link or ID and a token for a [read-only connection](https://developers.notion.com/reference/capabilities) with access limited to the intended page. Use a separate connection for any publishing workflow. The token is used in memory for this read and cleared from the input. You will need it again to check for updates.
+
+**Load preview** requests page metadata and [top-level blocks](https://developers.notion.com/reference/get-block-children) from the official API using GET. The reader never follows the pasted URL, indexes a workspace or writes to Notion. It skips nested content, tables, child pages and attachments. Large pages may exceed the ten-batch or text limits. Review the displayed title, page ID and text before saving the snapshot.
+
+The project uses the approved local snapshot until you approve an update or revoke it. Remote access changes are detected only on **Check for updates**. A denied read, including a wrong token, a missing page or a trashed page, removes the linked copy. A transient network failure leaves it in place. Use **Revoke** for immediate local removal, even offline. Existing meeting records are preserved.

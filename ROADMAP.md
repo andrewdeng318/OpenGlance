@@ -30,6 +30,8 @@ Try a call with synthetic audio on a Mac. Can you record both sides without shar
 
 ## Project sources
 
+[#40](https://github.com/andrewdeng318/OpenGlance/OpenGlance/issues/40) · [Preview one Notion page](docs/project-sources.md#notion) with read-only access. Recheck and approve changes on demand.
+
 [#39](https://github.com/andrewdeng318/OpenGlance/OpenGlance/issues/39) · [Link a Markdown note](docs/project-sources.md#obsidian-and-markdown), review new versions and remove the project copy without editing the original.
 
 ## Planned outcomes

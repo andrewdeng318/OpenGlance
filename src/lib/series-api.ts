@@ -75,6 +75,8 @@ type Change = {kind: 'create'; name: string} | {kind: 'rename'; id: string; name
 export const seriesApi = {
   previewNote: (seriesId: string, id?: string) =>
     invoke<NotePreview | null>('preview_note', {seriesId, id:id ?? null}),
+  previewPage: (seriesId: string, page: string, secret: string, id?: string) =>
+    invoke<NotePreview>('preview_page', {seriesId, page, secret, id:id ?? null}),
   updateNote: (seriesId: string, token: string | null, remove: string | null = null) =>
     invoke<Reference[]>('update_note', {seriesId, token, remove}),
   askMaterials: (seriesId: string, packs: ContextPack[], requestId: string, destinationKey: string, question: string) =>

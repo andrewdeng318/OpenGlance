@@ -174,7 +174,7 @@ export async function openSeries(options: Options) {
     const pinned = references.map(({approved},i)=>{
       if(!approved)return '';
       const fresh = upToDate(references[i]);
-      const linked = approved.sourceKind==='obsidian';
+      const linked = ['obsidian','notion'].includes(approved.sourceKind);
       return `<div class="entry"><div><strong>${esc(approved.title)}</strong>
         <div class="item-meta">${linked?esc(approved.sourceLabel)+' · ':''}${date(approved.updatedAt)} · ${approved.estimatedTokens} tokens
         <span class="badge ${fresh?'':'warn'}">${fresh?tr('已确认','Approved'):tr('新版待核对，暂不带入','Changed · excluded')}</span></div></div>
@@ -191,13 +191,51 @@ export async function openSeries(options: Options) {
   }
   const version=(p:ContextPack,label:string)=>`<section><strong>${label} · ${esc(p.title)}</strong>
     <p class="quiet">${date(p.updatedAt)}<br>${p.estimatedTokens} tokens · ${tr('已脱敏','Redactions')} ${p.redactedCount}</p><div class="note">${esc(p.content)}</div></section>`;
-  async function previewNote(previous?: ContextPack) {
-    const result=await seriesApi.previewNote(id,previous?.id);
+  function notionForm(index?:string) {
+    const previous=index ? references[Number(index)].current : undefined;
+    sheet(tr('关联单个 Notion 页面','Link one Notion page'),
+      `<div class="notion-fields">
+        <label><span class="field-label">${tr('页面链接或 ID','Page link or ID')}</span>
+          <input id="notion-page" class="text-input" spellcheck="false" autocomplete="off" maxlength="2048"
+            ${previous?'readonly value="'+esc(previous.sourceLabel.replace('Notion · ',''))+'"':''}></label>
+        <label><span class="field-label">${tr('只读连接令牌 · 仅本次','Read-only token · once')}</span>
+          <input id="notion-key" type="password" class="text-input" autocomplete="off" maxlength="1024"></label>
+      </div>
+      <p class="notice-bar">${tr('只向 Notion 读取这一页的顶层文字，不保存令牌。','Read only top-level text from this page on Notion. The token is never saved.')}</p>
+      <p class="quiet">${tr('跳过子页面、表格、附件和嵌套内容。请使用只授予所选页面读取权限的连接。','Skips child pages, tables, attachments and nested content. Use a read-only connection limited to this page.')}</p>
+      ${previous?`<p class="quiet">${tr('如果令牌无效或页面访问被拒绝，现有快照将移除。','An invalid token or denied access will remove the existing snapshot.')}</p>`:''}`,
+      'read-page:'+(index??''),tr('读取预览','Load preview'));
+    const field=pop.querySelector<HTMLInputElement>('#notion-key')!;
+    pop.addEventListener('close',()=>{field.value='';},{once:true});
+    pop.querySelector<HTMLInputElement>(previous?'#notion-key':'#notion-page')!.focus();
+  }
+  async function readPage(previous?: ContextPack) {
+    const page=pop.querySelector<HTMLInputElement>('#notion-page')!.value.trim();
+    const key=pop.querySelector<HTMLInputElement>('#notion-key')!;
+    const secret=key.value.trim();
+    key.value='';
+    if(!page)throw new Error('notion_id');
+    if(!secret)throw new Error('notion_key');
+    pop.querySelector('[role=alert]')!.textContent=tr('正在读取所选页面…','Reading selected page…');
+    try {
+      return await seriesApi.previewPage(id,page,secret,previous?.id);
+    } catch(error) {
+      if(String(error)!=='notion_revoked')throw error;
+      references=references.filter(r=>r.current.id!==previous?.id);
+      message=tr('连接或页面访问已失效，已移除本项目的快照。','Access denied. The snapshot was removed from this project.');
+      pop.close();
+      render();
+      return null;
+    }
+  }
+  async function previewNote(previous?: ContextPack, notion=false) {
+    const result=notion ? await readPage(previous) : await seriesApi.previewNote(id,previous?.id);
     if(!result || !dialog.open)return;
     const {note,token}=result;
-    const same=previous?.content===note.content;
+    const same=previous?.content===note.content && previous.title===note.title;
     const description = same ? tr('已确认的内容没有变化。','The approved text is unchanged.') :
       previous ? tr('只在确认后替换本项目的快照。取消会保留已确认版本。','Replace this project’s snapshot only after approval. Cancel to keep the approved revision.') :
+      notion ? tr('只保存项目内的页面 ID 和已核对的顶层文字，令牌不保存。','Save the page ID and reviewed top-level text for this project only. No token is saved.') :
       tr('仅在本机保存所选文件路径和下方脱敏快照。只在本项目使用，下次开会可取消勾选。','Save the file path and this redacted snapshot locally for this project only. You can uncheck it before a meeting.');
     sheet(previous ? tr('核对更新','Review changes') : tr('预览资料','Preview source'),
       `<p>${esc(note.sourceLabel)} · ${tr('只读','Read only')} · ${esc(book.series[id])}</p>
@@ -210,7 +248,7 @@ export async function openSeries(options: Options) {
   function inspect(i:number) {
     const ref=references[i];
     const revised=ref.approved&&!upToDate(ref);
-    if(ref.current.sourceKind==='obsidian'){
+    if(['obsidian','notion'].includes(ref.current.sourceKind)){
       sheet(tr('已确认快照','Approved snapshot'),`<div class="reference-diff">${version(ref.current,esc(ref.current.sourceLabel))}</div>`);
       return;
     }
@@ -410,10 +448,19 @@ export async function openSeries(options: Options) {
         sheet(tr('添加只读来源','Add a read-only source'),
           `<div class="entry"><div><strong>Obsidian / Markdown</strong>
             <p class="quiet">${tr('一次选一篇笔记，不扫描文件夹，不跟随文内链接，不回写原文。','Choose one note at a time. No folder scan, link traversal or writes to your notes.')}</p></div>
-            ${button('pick-note',tr('选择笔记','Choose note'),'btn-primary compact')}</div>`);
+            ${button('pick-note',tr('选择笔记','Choose note'),'btn-primary compact')}</div>
+          <div class="entry"><div><strong>Notion</strong>
+            <p class="quiet">${tr('选取单页，只读顶层文字，不搜索工作区。','Read one page’s top-level text without searching the workspace.')}</p></div>
+            ${button('notion',tr('选择页面','Choose page'),'compact')}</div>`);
         return;
       case 'pick-note':return previewNote();
-      case 'check-note':return previewNote(references[Number(key)].current);
+      case 'notion':return notionForm();
+      case 'read-page':return previewNote(key?references[Number(key)].current:undefined,true);
+      case 'check-note':{
+        const source=references[Number(key)].current;
+        if(source.sourceKind==='notion')return notionForm(key);
+        return previewNote(source);
+      }
       case 'revoke-note':
         sheet(tr('撤销来源？','Revoke source?'),
           `<strong>${esc(references[Number(key)].current.title)}</strong>
@@ -423,7 +470,7 @@ export async function openSeries(options: Options) {
       case 'approve-note':case 'remove-note': {
         const remove=action==='remove-note';
         references=await seriesApi.updateNote(id,remove ? null : key,remove ? references[Number(key)].current.id : null);
-        message=remove ? tr('已撤销，原文件保留。','Revoked. The original file is unchanged.') :
+        message=remove ? tr('已撤销，原文保留。','Revoked. The original is unchanged.') :
           tr('已保存本项目的快照，后续变更需重新核对。','Snapshot saved for this project. Later changes require review.');
         pop.close();break;
       }
@@ -584,6 +631,12 @@ export async function openSeries(options: Options) {
     try{ await run(action,key,control); }
     catch(e) {
       const errors:Record<string,string>={
+        notion_id:tr('请输入 Notion 页面链接或页面 ID。','Enter a Notion page link or ID.'),
+        notion_key:tr('请输入本次使用的只读令牌。','Enter a read-only token for this request.'),
+        notion_denied:tr('无法访问，请检查令牌和页面授权。','Access denied. Check the token and page permissions.'),
+        notion_failed:tr('未能读取 Notion，请稍后再试。','Could not read Notion. Try again later.'),
+        notion_empty:tr('未找到可读取的顶层文字。','No supported top-level text found.'),
+        notion_size:tr('页面过大，请选择较短的页面。','Page too large. Choose a shorter page.'),
         note:tr('无法读取。请检查文件权限，并选择非空的 UTF-8 Markdown 文件（最多 200 KB）。','Check access and select a nonempty UTF-8 Markdown file up to 200 KB.'),
         linked:tr('此来源已添加。请用“检查更新”。','Already linked. Use Check for updates.'),
         stale:tr('资料已变化，请重新打开系列再试。','Records changed. Reopen this series.'),
