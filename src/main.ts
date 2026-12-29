@@ -2409,13 +2409,13 @@ window.matchMedia('(prefers-color-scheme: light)').addEventListener('change', ()
   }
 });
 
-async function newMeeting(reuse?: import('./lib/types').MeetingTemplate, seriesId?:string, focusId?:string): Promise<void> {
+async function newMeeting(reuse?: import('./lib/types').MeetingTemplate, seriesId?:string, scope?:string | import('./lib/series-api').Agenda): Promise<void> {
   if (isSessionOpen() || document.querySelector('.meeting-picker')) return;
   if (isOnboarding()) { showToast(state.draft?.language === 'zh' ? '请先完成初始设置。' : 'Complete setup first.'); return; }
   try {
     await chooseMeeting(tab => {
       root.querySelector<HTMLButtonElement>(`[data-action="set-tab"][data-tab="${tab}"]`)?.click();
-    }, reuse, seriesId, focusId);
+    }, reuse, seriesId, scope);
   } catch (e) { showToast(String(e)); }
 }
 

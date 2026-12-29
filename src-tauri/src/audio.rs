@@ -738,21 +738,21 @@ async fn maybe_transcribe_chunk(
     if text.is_empty() {
         return;
     }
-    let seg = TranscriptSegment {
+    let mut seg = TranscriptSegment {
         segment_id: Uuid::new_v4().to_string(),
         channel: channel.into(),
         text,
         timestamp,
     };
+    // Only the original utterance may trigger or extend an automatic question.
+    let start_answer = crate::ai::queue_auto_answer(&mut guard, &seg, &expected_session_id, stop_flag);
+    seg.text = guard.vocabulary.correct(seg.text);
     if let Some(session) = guard.current_session.as_mut() {
         // A slow speech request must not move an earlier utterance past the final sentence.
         let index = session.segments.partition_point(|s| s.timestamp <= timestamp);
         session.segments.insert(index, seg.clone());
     }
     guard.stt_warned = false;
-    // Late text from before a pause is useful, but must not answer a question
-    // after the user has already resumed a different part of the conversation.
-    let start_answer = crate::ai::queue_auto_answer(&mut guard, &seg, &expected_session_id, stop_flag);
     if let Some(stream) = &guard.captions {
         stream.offer(&seg);
     }

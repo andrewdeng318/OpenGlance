@@ -1,6 +1,8 @@
 import { invoke } from '@tauri-apps/api/core';
 
 export type Label = 'current' | 'open' | 'conflicting' | 'retired' | 'check';
+export interface SeriesTerm { name: string; aliases: string[] }
+export interface Agenda { version: string; keys: string[] }
 export interface Book {
   revision: string | null;
   series: Record<string, string>;
@@ -37,10 +39,12 @@ type Change = {kind: 'create'; name: string} | {kind: 'rename'; id: string; name
   | {kind: 'delete'; id: string} | {kind: 'assign'; from: string | null; to: string | null; sessions: string[]};
 
 export const seriesApi = {
+  vocabulary: (seriesId: string, expected: string | null = null, terms: SeriesTerm[] | null = null) =>
+    invoke<{revision: string; version: string; terms: SeriesTerm[]}>('series_vocabulary', {seriesId, expected, terms}),
   book: (revision: string | null = null, change: Change | null = null) =>
     invoke<Book>('meeting_series', {revision, change}),
-  evidence: (seriesId: string, focusId?: string) =>
-    invoke<Evidence>('series_evidence', {seriesId, focusId: focusId ?? null}),
+  evidence: (seriesId: string, focusId?: string, agendaKeys?: string[]) =>
+    invoke<Evidence>('series_evidence', {seriesId, focusId: focusId ?? null, agendaKeys: agendaKeys ?? null}),
   ask: (seriesId: string, data: Evidence, requestId: string, destinationKey: string, keys: string[], question: string) =>
     invoke<SeriesAnswer>('ask_series', {request: {
       target: {seriesId, revision: data.revision, requestId, destinationKey},
