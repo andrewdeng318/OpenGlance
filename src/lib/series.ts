@@ -1,7 +1,7 @@
 /// <reference types="vite/client" />
 import styles from '../styles/series.css?inline';
 import { api } from './api';
-import { seriesApi, followUpIds, type Evidence, type Label } from './series-api';
+import { briefChanges, seriesApi, followUpIds, type Evidence, type Label } from './series-api';
 import { esc } from './dom';
 import { ICON, logoSvg } from './icons';
 
@@ -179,12 +179,14 @@ export async function openSeries(options: Options) {
   }
   function preview() {
     if(!data)return;
-    const changed=data.items.filter(i=>labels[i.key]!==data!.approved?.labels[i.key]).length;
+    const sourceIds=data.sources.filter(s=>s.status==='ready').map(s=>s.sessionId);
+    const changes=briefChanges(data.items,{sourceIds,labels},data.approved,tr);
+    const changed=changes.size;
     const rows=categories.map(k=>{
       const items=data!.items.filter(i=>labels[i.key]===k);
       if(!items.length)return '';
       return `<h3>${names[k]} ${k==='check'||k==='retired'?`<span class="badge">${tr('不带入','Excluded')}</span>`:''}</h3>
-      ${items.map(i=>`<p>${esc(i.text)} ${labels[i.key]!==data!.approved?.labels[i.key]?`<span class="badge badge-accent">${tr('更新','Changed')}</span>`:''}</p>`).join('')}`;
+      ${items.map(i=>`<p>${esc(i.text)} ${changes.has(i.key)?`<span class="badge badge-accent">${changes.get(i.key)}</span>`:''}</p>`).join('')}`;
     }).join('');
     sheet(tr('预览系列简报','Review series brief'),`<p>${esc(book.series[id])} · ${tr(`${changed} 项新增或调整`,`${changed} new or changed`)}</p>
       ${data.approved?`<details><summary>${tr('当前已确认版本','Current approved version')}</summary><div class="note">${esc(data.approved.text)}</div></details>`:''}
