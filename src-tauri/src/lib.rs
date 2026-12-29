@@ -1570,6 +1570,7 @@ pub fn run() {
             series::actions::series_actions,
             series::series_evidence,
             series::vocabulary::series_vocabulary,
+            series::contacts::series_contacts,
             series::series_materials,
             context::linked::preview_note,
             context::linked::update_note,

@@ -57,6 +57,10 @@ For v1.0, the aim is a stable installation and upgrade path, dependable capture 
 
 - **[Cross-source answers #35](https://github.com/andrewdeng318/OpenGlance/issues/35)** [Compare meeting notes and files](docs/meeting-series.md#compare-meeting-notes-and-files) using selected excerpts, dated meetings and approved file revisions. [Material overviews #30](https://github.com/andrewdeng318/OpenGlance/pull/30) also support general questions about files.
 
+## Contacts
+
+[#45](https://github.com/andrewdeng318/OpenGlance/issues/45) · [Review project aliases](docs/meeting-series.md#project-contacts) against approved references. Links stay local to one project and can be removed without modifying meeting records.
+
 ## How to read progress
 
 Follow the [board](https://github.com/users/andrewdeng318/projects/5/views/1) from Backlog to Ready, In progress, In review and Done. Use [open issues](https://github.com/andrewdeng318/OpenGlance/issues?q=is%3Aissue%20is%3Aopen) to find remaining work, [pull requests](https://github.com/andrewdeng318/OpenGlance/pulls) for reviews and [completed issues](https://github.com/andrewdeng318/OpenGlance/issues?q=is%3Aissue%20is%3Aclosed%20reason%3Acompleted) for accepted outcomes. Each issue records its checks, limitations and implementation links. Look at the linked guide for current behavior. Only [published releases](https://github.com/andrewdeng318/OpenGlance/releases) describe distributed versions.

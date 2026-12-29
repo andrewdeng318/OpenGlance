@@ -21,6 +21,16 @@ function load(name, imports = {}) {
 const dom = load('dom');
 const i18n = load('i18n');
 
+test('contact references stay in the supplied project and respect literal name boundaries', () => {
+  const { mentions } = load('series-contacts', {'./project-match':load('project-match')});
+  const link = {name:'Alex Wu',alias:'AW',organization:false};
+  const north = [{text:'Ask AW.'}, {text:'Raw data'}, {text:'Alex Wu confirmed.'}];
+  const south = [{text:'AW requested a call.'}];
+  assert.deepEqual(mentions(north, link), [north[0], north[2]]);
+  assert.deepEqual(mentions(south, link), south);
+  assert.equal(mentions([{text:'周工复核'}], {name:'周明',alias:'周工'}).length, 1);
+});
+
 test('meeting titles suggest one literal project without guessing between customers', () => {
   const { projectMatch } = load('project-match');
   const projects = {a:'North', b:'北辰', c:'AC+'};
