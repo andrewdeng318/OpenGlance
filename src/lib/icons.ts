@@ -1,9 +1,8 @@
+/// <reference types="vite/client" />
+import mark from '../../docs/brand/openglance.svg?inline';
+
 export function logoSvg(size = 18): string {
-  return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-    <path d="M2.8 12C5.2 7.6 8.35 5.4 12 5.4C15.65 5.4 18.8 7.6 21.2 12C18.8 16.4 15.65 18.6 12 18.6C8.35 18.6 5.2 16.4 2.8 12Z" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
-    <circle cx="12" cy="12" r="3.4" stroke="currentColor" stroke-width="1.75"/>
-    <circle cx="12" cy="12" r="1.25" fill="currentColor"/>
-  </svg>`;
+  return `<img src="${mark}" width="${size}" height="${size}" alt="" aria-hidden="true">`;
 }
 
 export const ICON = {
