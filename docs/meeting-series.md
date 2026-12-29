@@ -16,6 +16,10 @@ When otherwise matching decisions or action items cite different headcounts, dat
 
 The comparison runs locally when a draft opens and after local organization. It checks explicit values in matching text under the same heading. Different wording or units can still require manual comparison. A suggestion never changes an approved brief on its own.
 
+Under **Similar decisions**, open the numbered sources to compare the original claims. **Merge** keeps the first wording and combines the citations in the brief and agenda. It requires two current decisions. **Keep separate** leaves both items visible with their existing categories. **Mark disputed** places both in the unresolved section. Use **Review changes** and **Approve brief** to apply the draft. Search still returns both original excerpts.
+
+Suggestions use shared wording or matching quantity patterns. If you choose **Organize locally**, the same request can also suggest paraphrases within each batch. The model cannot merge notes. Unrelated statements can look similar, and some paraphrases may go undetected.
+
 ## Choose what the next meeting needs
 
 | Choice | What the assistant receives from the series |

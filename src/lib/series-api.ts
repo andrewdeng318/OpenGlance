@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 
 export type Label = 'current' | 'open' | 'conflicting' | 'retired' | 'check';
+export type Comparisons = Record<string, {primary: string; mode: 'merged' | 'separate' | 'disputed'}>;
 export interface SeriesTerm { name: string; aliases: string[] }
 export interface Agenda { version: string; keys: string[] }
 export interface Book {
@@ -11,6 +12,7 @@ export interface Book {
 }
 export interface Edition {
   version: string; text: string; labels: Record<string, Label>;
+  comparisons?: Comparisons;
   estimatedTokens: number; sourceIds: string[];
 }
 export interface Evidence {
@@ -51,10 +53,26 @@ export const seriesApi = {
       version: data.approved?.version ?? null, keys, question,
     }}),
   suggest: (seriesId: string, revision: string, requestId: string, destinationKey: string) =>
-    invoke<{labels: Label[]; batchCount: number}>('draft_series_brief', {request: {seriesId, revision, requestId, destinationKey}}),
-  approve: (seriesId: string, data: Evidence, labels: Record<string, Label>) =>
-    invoke<string>('approve_series_brief', {request: {seriesId, revision: data.revision, expected: data.approved?.version ?? null, labels}}),
+    invoke<{labels: Label[]; batchCount: number; similar: number[][]}>('draft_series_brief', {request: {seriesId, revision, requestId, destinationKey}}),
+  approve: (seriesId: string, data: Evidence, labels: Record<string, Label>, comparisons: Comparisons) =>
+    invoke<string>('approve_series_brief', {request: {seriesId, revision: data.revision, expected: data.approved?.version ?? null, labels, comparisons}}),
 };
+
+// Combine citations in the brief only. Search and source drawers keep both original excerpts.
+export function briefItems(items: Evidence['items'], comparisons: Comparisons = {}) {
+  const extra = new Map<string, Set<string>>();
+  for (const item of items) {
+    const choice = comparisons[item.key];
+    if (choice?.mode !== 'merged') continue;
+    const ids = extra.get(choice.primary) ?? new Set<string>();
+    for (const id of item.sources) ids.add(id);
+    extra.set(choice.primary, ids);
+  }
+  return items.filter(item => comparisons[item.key]?.mode !== 'merged').map(item => {
+    const ids = extra.get(item.key);
+    return ids ? {...item, sources: [...new Set([...item.sources, ...ids])]} : item;
+  });
+}
 
 export function followUpIds(data?: Evidence | null): string[] {
   const approved = data?.approved;
@@ -69,7 +87,7 @@ export function followUpIds(data?: Evidence | null): string[] {
 // A note can recur in a newly linked meeting before its inclusion is approved.
 // Compare citations by stable ID, never by their position in the current series.
 export function briefChanges(
-  items: Evidence['items'], edition: Pick<Edition, 'sourceIds' | 'labels'>, previous: Edition | null,
+  items: Evidence['items'], edition: Pick<Edition, 'sourceIds' | 'labels' | 'comparisons'>, previous: Edition | null,
   tr: (zh: string, en: string) => string
 ) {
   const included = new Set(edition.sourceIds);
@@ -78,9 +96,15 @@ export function briefChanges(
   const cutoff = lastKnown ? edition.sourceIds.indexOf(lastKnown) : 0;
   const historical = new Set(edition.sourceIds.slice(0, Math.max(0, cutoff)));
   const changes = new Map<string, string>();
+  for (const [key, choice] of Object.entries(edition.comparisons ?? {})) {
+    const old = previous?.comparisons?.[key];
+    if (old?.mode === choice.mode && old.primary === choice.primary) continue;
+    if (choice.mode === 'merged') changes.set(choice.primary, tr('已合并来源', 'Sources merged'));
+    else if (choice.mode === 'separate') changes.set(key, tr('保持独立', 'Kept separate'));
+  }
   for (const item of items) {
     const label = edition.labels[item.key];
-    if (!label) continue;
+    if (!label || changes.has(item.key) || edition.comparisons?.[item.key]?.mode === 'merged') continue;
     const before = previous?.labels[item.key];
     if (before && before !== label) {
       const reopened = before === 'retired' && (label === 'open' || label === 'conflicting');

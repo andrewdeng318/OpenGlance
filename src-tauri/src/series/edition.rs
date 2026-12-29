@@ -23,7 +23,26 @@ pub(super) struct History {
 pub(super) struct Edition {
     sources: BTreeMap<Uuid, String>,
     labels: BTreeMap<String, Label>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    comparisons: Comparisons,
     language: Language,
+}
+
+// A choice refers to two original item IDs. No model-generated text is stored.
+type Comparisons = BTreeMap<String, Comparison>;
+
+#[derive(Clone, Serialize, Deserialize, PartialEq)]
+struct Comparison {
+    primary: String,
+    mode: Mode,
+}
+
+#[derive(Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+enum Mode {
+    Merged,
+    Separate,
+    Disputed,
 }
 
 #[derive(Serialize)]
@@ -31,12 +50,47 @@ pub(super) struct Edition {
 pub(super) struct View {
     pub(super) version: String,
     pub(super) labels: BTreeMap<String, Label>,
+    comparisons: Comparisons,
     text: String,
     estimated_tokens: usize,
     source_ids: Vec<Uuid>,
 }
 
 impl Edition {
+    fn merged_sources(&self, data: &Evidence) -> Option<HashMap<String, BTreeSet<Uuid>>> {
+        let mut grouped = HashMap::<String, BTreeSet<Uuid>>::new();
+        if self.comparisons.is_empty() {
+            return Some(grouped);
+        }
+        let items: HashMap<_, _> = data.items.iter().map(|item| (&item.key, item)).collect();
+        for (key, choice) in &self.comparisons {
+            let primary = items.get(&choice.primary)?;
+            let other = items.get(key)?;
+            // Require a flat group within this edition, with at least two approved sources.
+            if self.comparisons.contains_key(&choice.primary)
+                || primary.heading != other.heading
+                || !self.labels.contains_key(key)
+                || !self.labels.contains_key(&choice.primary)
+                || primary.sources.iter().chain(&other.sources)
+                    .filter(|id| self.sources.contains_key(id)).collect::<BTreeSet<_>>().len() < 2 {
+                return None;
+            }
+            let required = match choice.mode {
+                Mode::Separate => continue,
+                Mode::Disputed => Label::Conflicting,
+                Mode::Merged => Label::Current,
+            };
+            if self.labels[key] != required || self.labels[&choice.primary] != required {
+                return None;
+            }
+            if choice.mode == Mode::Merged {
+                let ids = grouped.entry(choice.primary.clone()).or_default();
+                ids.extend(primary.sources.iter().chain(&other.sources).copied());
+            }
+        }
+        Some(grouped)
+    }
+
     pub(super) fn view(
         &self,
         data: &Evidence,
@@ -52,6 +106,7 @@ impl Edition {
         if source_ids.len() != self.sources.len() {
             return None;
         }
+        let grouped = self.merged_sources(data)?;
         let numbers: HashMap<_, _> = source_ids
             .iter()
             .enumerate()
@@ -76,6 +131,7 @@ impl Edition {
             let mut lines = Vec::new();
             for item in &data.items {
                 if self.labels.get(&item.key) != Some(&label)
+                    || self.comparisons.get(&item.key).is_some_and(|c| c.mode == Mode::Merged)
                     || agenda_keys.is_some_and(|keys| !keys.contains(&item.key)) {
                     continue;
                 }
@@ -86,10 +142,12 @@ impl Edition {
                     }
                     has_open_item = true;
                 }
-                let refs = item
-                    .sources
-                    .iter()
-                    .filter_map(|id| numbers.get(id))
+                let mut refs: Vec<_> = match grouped.get(&item.key) {
+                    Some(ids) => ids.iter().filter_map(|id| numbers.get(id)).collect(),
+                    None => item.sources.iter().filter_map(|id| numbers.get(id)).collect(),
+                };
+                refs.sort_unstable();
+                let refs = refs.into_iter()
                     .map(|n| format!("[M{n}]"))
                     .collect::<Vec<_>>();
                 if refs.is_empty() {
@@ -122,6 +180,7 @@ impl Edition {
             text,
             source_ids,
             labels: self.labels.clone(),
+            comparisons: self.comparisons.clone(),
         })
     }
 }
@@ -132,6 +191,8 @@ pub struct Approval {
     series_id: Uuid,
     revision: String,
     expected: Option<String>,
+    #[serde(default)]
+    comparisons: Comparisons,
     labels: BTreeMap<String, Label>,
 }
 
@@ -155,6 +216,7 @@ fn confirm(dir: &Path, request: Approval, language: Language) -> Result<String, 
             .filter_map(|s| Some((s.session_id, s.digest.clone()?)))
             .collect(),
         labels: request.labels,
+        comparisons: request.comparisons,
         language,
     };
     let view = edition.view(&data, None, None).ok_or("stale")?;
@@ -289,6 +351,48 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn merge_keeps_both_sources_and_only_the_reviewed_wording_in_the_next_meeting() {
+        let root = std::env::temp_dir().join(format!("series-{}", Uuid::new_v4()));
+        std::fs::create_dir(&root).unwrap();
+        let lib = update(&root, None, Some(Change::Create { name: "Pilot".into() })).unwrap();
+        let id = *lib.series.keys().next().unwrap();
+        for (age, note) in [(3, "Release desktop first"), (2, "Desktop release comes first")] {
+            let session = add(&root, age, &format!("## Decisions\n- {note}"));
+            link_saved(&root, id, &session.to_string(), "Pilot").unwrap();
+        }
+        let data = evidence(&root, id).unwrap();
+        let a = data.items[0].key.clone();
+        let b = data.items[1].key.clone();
+        let approval = |primary: &str, mode: Mode, expected| Approval {
+            series_id: id,
+            revision: data.revision.clone(),
+            expected,
+            labels: BTreeMap::from([(a.clone(), Label::Current), (b.clone(), Label::Current)]),
+            comparisons: BTreeMap::from([(b.clone(), Comparison { primary: primary.into(), mode })]),
+        };
+        for invalid in [&b[..], "another-series"] {
+            assert!(confirm(&root, approval(invalid, Mode::Merged, None), Language::En).is_err());
+        }
+        let first = confirm(&root, approval(&a, Mode::Separate, None), Language::En).unwrap();
+        let version = confirm(&root, approval(&a, Mode::Merged, Some(first.clone())), Language::En).unwrap();
+        let saved = evidence(&root, id).unwrap();
+        assert_eq!(saved.items.len(), 2);
+        assert_eq!(saved.previous.unwrap().version, first);
+        let approved = saved.approved.unwrap();
+        assert_eq!(approved.text, "## Current decisions\n- Release desktop first [M1] [M2]");
+        assert_eq!(approved.version, version);
+        let agenda = |key| super::super::scoped_evidence(&root, id, None, Some(&BTreeSet::from([key])));
+        assert_eq!(agenda(a.clone()).unwrap().approved.unwrap().text, approved.text);
+        assert!(agenda(b.clone()).is_err());
+        let third = add(&root, 1, "## Decisions\n- Desktop release comes first");
+        link_saved(&root, id, &third.to_string(), "Later").unwrap();
+        let unchanged = evidence(&root, id).unwrap().approved.unwrap();
+        assert_eq!(unchanged.version, version);
+        assert_eq!(unchanged.text, approved.text);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
     fn follow_up_keeps_current_decisions_and_only_the_requested_open_work() {
         let root = std::env::temp_dir().join(format!("series-{}", Uuid::new_v4()));
         std::fs::create_dir(&root).unwrap();
@@ -328,6 +432,7 @@ mod tests {
             &root,
             Approval {
                 series_id: id,
+                comparisons: BTreeMap::new(),
                 revision: data.revision,
                 expected: None,
                 labels,
@@ -413,6 +518,7 @@ mod tests {
         let data = evidence(&root, id).unwrap();
         let approval = || Approval {
             series_id: id,
+            comparisons: BTreeMap::new(),
             revision: data.revision.clone(),
             expected: None,
             labels: BTreeMap::from([
@@ -465,6 +571,7 @@ mod tests {
             &root,
             Approval {
                 series_id: id,
+                comparisons: BTreeMap::new(),
                 revision: updated.revision,
                 expected: Some(version.clone()),
                 labels: updated

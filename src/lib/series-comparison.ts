@@ -1,4 +1,4 @@
-import type { Evidence, Label } from './series-api';
+import type { Comparisons, Evidence, Label } from './series-api';
 
 type Item = Evidence['items'][number];
 
@@ -82,4 +82,57 @@ export function reviewDraft(data: Evidence, suggested?: Label[]) {
     }
   }
   return { labels, items: [...disputed, ...data.items.filter(item => !disputed.has(item))] };
+}
+
+// Surface pairs for a human decision. Only an explicit choice changes the draft.
+export function decisionPairs(data: Evidence, labels: Record<string, Label>, choices: Comparisons,
+  suggested: number[][] = []) {
+  const pairs = new Map<string, [Item, Item]>();
+  const items = new Map(data.items.map(item => [item.key, item]));
+  const anchors = new Set<string>();
+  function add(a?: Item, b?: Item) {
+    if (!a || !b || a === b || a.heading !== b.heading || pairs.has(a.key) ||
+        pairs.has(b.key) || anchors.has(b.key)) return;
+    if (a.sources.length === 1 && b.sources.length === 1 && a.sources[0] === b.sources[0]) return;
+    anchors.add(a.key);
+    pairs.set(b.key, [a, b]);
+  }
+  for (const [key, choice] of Object.entries(choices)) add(items.get(choice.primary), items.get(key));
+  const eligible = (item?: Item) => item && ['current', 'conflicting'].includes(labels[item.key]);
+  for (const [i, j] of suggested) {
+    const a = data.items[Math.min(i, j) - 1], b = data.items[Math.max(i, j) - 1];
+    if (eligible(a) && eligible(b)) add(a, b);
+  }
+  // Compare explicit quantities or distinctive shared words without an all-pairs scan.
+  const quantities = new Map<string, Item>();
+  const words = new Map<string, Item>();
+  const sizes = new Map<Item, number>();
+  for (const item of data.items) {
+    if (!eligible(item) || pairs.has(item.key)) continue;
+    const claim = comparable(item);
+    if (claim) {
+      add(quantities.get(claim.pattern), item);
+      if (pairs.has(item.key)) continue;
+      quantities.set(claim.pattern, item);
+    }
+    const text = item.text.normalize('NFKC').toLowerCase().replace(/\[t\d+\]/g, '');
+    const terms = new Set(text.match(/[a-z0-9]{3,}/g) ?? []);
+    for (const pair of text.matchAll(/(?=(\p{Script=Han}{2}))/gu)) terms.add(pair[1]);
+    const hits = new Map<Item, number>();
+    for (const term of terms) {
+      const other = words.get(item.heading + '\n' + term);
+      if (other) hits.set(other, (hits.get(other) ?? 0) + 1);
+    }
+    let best: Item | undefined;
+    let score = 0.72;
+    for (const [other, count] of hits) {
+      const overlap = 2 * count / (terms.size + sizes.get(other)!);
+      if (count >= 3 && overlap >= score) { best = other; score = overlap; }
+    }
+    add(best, item);
+    if (pairs.has(item.key)) continue;
+    sizes.set(item, terms.size);
+    for (const term of terms) words.set(item.heading + '\n' + term, item);
+  }
+  return [...pairs.values()];
 }
