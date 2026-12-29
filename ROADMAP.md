@@ -1,0 +1,38 @@
+# OpenGlance roadmap
+
+OpenGlance helps people follow a live conversation, check what was decided and start the next meeting with the right context. The first priority is a reliable recording that stays under the user's control.
+
+[Project board](https://github.com/users/andrewdeng318/projects/5/views/1) · [Open issues](https://github.com/andrewdeng318/OpenGlance/issues?q=is%3Aissue%20is%3Aopen) · [Core workflows (P0)](https://github.com/andrewdeng318/OpenGlance/issues?q=is%3Aissue%20is%3Aopen%20label%3AP0) · [Improvements (P1)](https://github.com/andrewdeng318/OpenGlance/issues?q=is%3Aissue%20is%3Aopen%20label%3AP1) · [Milestones](https://github.com/andrewdeng318/OpenGlance/milestones) · [Releases](https://github.com/andrewdeng318/OpenGlance/releases)
+
+## Where to start
+
+Try a call with synthetic audio on a Mac. Can you record both sides without sharing a screen, switch headsets without losing the conversation, and find the saved notes after the call? The capture work below should make each step predictable. [Report hardware results #42](https://github.com/andrewdeng318/OpenGlance/issues/42) with the macOS version, device type and observed behavior. Leave out recordings and identifying information.
+
+## Planned outcomes
+
+Each link opens a public issue with a user scenario, acceptance criteria and data boundaries. GitHub Issues holds the current status. Milestones group proposed work and may change. Check Releases for what has shipped.
+
+| Milestone | What a user should be able to do | Related issues |
+| --- | --- | --- |
+| [v0.2.0 · Validation](https://github.com/andrewdeng318/OpenGlance/milestone/1) | Keep captions and recording working across language and device changes. | [Verify bilingual audio on hardware #42](https://github.com/andrewdeng318/OpenGlance/issues/42) |
+| [v0.3.0 · Smart Meeting](https://github.com/andrewdeng318/OpenGlance/milestone/2) | Start or finish a call with one prompt and keep a recoverable recording. | [Audio-only capture #31](https://github.com/andrewdeng318/OpenGlance/issues/31) · [Call detection #32](https://github.com/andrewdeng318/OpenGlance/issues/32) · [Safe stop #33](https://github.com/andrewdeng318/OpenGlance/issues/33) |
+| [v0.4.0 · Project Memory](https://github.com/andrewdeng318/OpenGlance/milestone/3) | Bring a project into the next meeting, ask what changed and inspect the evidence. | [Project selection #34](https://github.com/andrewdeng318/OpenGlance/issues/34) · [Cross-source answers #35](https://github.com/andrewdeng318/OpenGlance/issues/35) · [Review updates #36](https://github.com/andrewdeng318/OpenGlance/issues/36) · [Meeting prep #37](https://github.com/andrewdeng318/OpenGlance/issues/37) |
+| [v0.4.0 · User control](https://github.com/andrewdeng318/OpenGlance/milestone/3) | See which model receives each source and control what stays in a project. | [Consent #41](https://github.com/andrewdeng318/OpenGlance/issues/41) · [Remove or move a meeting #52](https://github.com/andrewdeng318/OpenGlance/issues/52) · [Model discovery #53](https://github.com/andrewdeng318/OpenGlance/issues/53) |
+| [v0.5.0 · Knowledge Hub](https://github.com/andrewdeng318/OpenGlance/milestone/4) | Select reference material and review source changes before reuse. | [Obsidian #39](https://github.com/andrewdeng318/OpenGlance/issues/39) · [Notion read access #40](https://github.com/andrewdeng318/OpenGlance/issues/40) · [Cloud files #50](https://github.com/andrewdeng318/OpenGlance/issues/50) |
+| [v0.6.0 · AI Copilot](https://github.com/andrewdeng318/OpenGlance/milestone/5) | Catch up during a call and follow commitments across meetings. | [In-call assistance #38](https://github.com/andrewdeng318/OpenGlance/issues/38) · [Speakers #43](https://github.com/andrewdeng318/OpenGlance/issues/43) · [Follow-ups #46](https://github.com/andrewdeng318/OpenGlance/issues/46) · [Overlay recovery #54](https://github.com/andrewdeng318/OpenGlance/issues/54) |
+| [v0.6.0 · Meeting setup](https://github.com/andrewdeng318/OpenGlance/milestone/5) | Prepare with the right contacts, meeting link and summary format. | [Calendar #44](https://github.com/andrewdeng318/OpenGlance/issues/44) · [Contacts #45](https://github.com/andrewdeng318/OpenGlance/issues/45) · [Templates #51](https://github.com/andrewdeng318/OpenGlance/issues/51) |
+| [v0.7.0 · Agent Integration](https://github.com/andrewdeng318/OpenGlance/milestone/6) | Choose which approved information to share with another tool and revoke access later. | [Notion export #47](https://github.com/andrewdeng318/OpenGlance/issues/47) · [Read-only MCP #48](https://github.com/andrewdeng318/OpenGlance/issues/48) · [Local tools and webhooks #49](https://github.com/andrewdeng318/OpenGlance/issues/49) |
+
+For v1.0, the aim is a stable installation and upgrade path, dependable capture and clear user documentation. Longer-term ideas include cross-device sync, shared team spaces, enterprise controls and role-specific interview practice. These ideas have no assigned release.
+
+## How to read progress
+
+Follow the [board](https://github.com/users/andrewdeng318/projects/5/views/1) from Backlog to Ready, In progress, In review and Done. Use [open issues](https://github.com/andrewdeng318/OpenGlance/issues?q=is%3Aissue%20is%3Aopen) to find remaining work, [pull requests](https://github.com/andrewdeng318/OpenGlance/pulls) for reviews and [completed issues](https://github.com/andrewdeng318/OpenGlance/issues?q=is%3Aissue%20is%3Aclosed%20reason%3Acompleted) for accepted outcomes. Each issue records its checks, limitations and implementation links. Look at the linked guide for current behavior. Only [published releases](https://github.com/andrewdeng318/OpenGlance/releases) describe distributed versions.
+
+## Contribute
+
+1. Find or open an issue and check existing PRs before starting. Describe a missing use case in a [feature request](https://github.com/andrewdeng318/OpenGlance/issues/new?template=feature.yml).
+2. Discuss the proposed behavior on the issue. For a visual change, share a mockup using fictional data before implementation. Keep the decision, its rationale and a reproducible example accessible to everyone on GitHub. No private workspace is required.
+3. Follow the [contribution guide](CONTRIBUTING.md). When a requirement is met, update its entry here with the outcome and a link to the change. Update the affected guide and record the verification result on the issue. Link partial work with `Refs #N`. Use `Closes #N` only when merging to the default branch will satisfy the issue, including any required hardware validation.
+
+See the [meeting workflow examples](docs/competitive-gaps.md) for additional acceptance scenarios. Keep personal information, private links, meeting content and credentials out of issues and screenshots.

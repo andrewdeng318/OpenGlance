@@ -10,7 +10,7 @@
 
 OpenGlance es un asistente de reuniones para macOS. Sigue la transcripción en directo, pregunta sin salir de la llamada y vuelve a las palabras originales desde las notas. Para la siguiente reunión, selecciona una serie y recupera el resumen que ya revisaste. Puedes ejecutar tanto el reconocimiento de voz como el modelo de chat en tu Mac sin crear una cuenta de OpenGlance.
 
-[Ver los pasos de instalación](#setup) · [Guía de uso](docs/guide.md) · [Series de reuniones](docs/meeting-series.md) · [Versiones](https://github.com/andrewdeng318/OpenGlance/releases) · [Contribuir](CONTRIBUTING.md)
+[Ver los pasos de instalación](#setup) · [Guía de uso](docs/guide.md) · [Series de reuniones](docs/meeting-series.md) · [Hoja de ruta](ROADMAP.md) · [Versiones](https://github.com/andrewdeng318/OpenGlance/releases) · [Contribuir](CONTRIBUTING.md)
 
 **¿Eran 20 o 30 participantes en la prueba? ¿Quién recoge los comentarios antes del viernes?** Así puedes seguir el rastro de una decisión a lo largo de seis reuniones semanales.
 

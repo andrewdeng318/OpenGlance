@@ -10,7 +10,7 @@
 
 OpenGlance 是一款 macOS 会议助手。开会时，你可以边看实时转写边提问。散会后，点击纪要里的时间戳就能回到原话。下次开会时，选一次会议系列，就能带上之前核对过的简报。语音识别和对话模型都可以在本机运行，无需注册 OpenGlance 账号。
 
-[查看安装步骤](#setup) · [使用指南](docs/guide.md) · [会议系列](docs/meeting-series.md) · [版本发布](https://github.com/andrewdeng318/OpenGlance/releases) · [参与贡献](CONTRIBUTING.md)
+[查看安装步骤](#setup) · [使用指南](docs/guide.md) · [会议系列](docs/meeting-series.md) · [路线图](ROADMAP.md) · [版本发布](https://github.com/andrewdeng318/OpenGlance/releases) · [参与贡献](CONTRIBUTING.md)
 
 **试点现在是 20 人还是 30 人？周五前谁来收集反馈？** 跟着下面的例子，从会上听到的一句话，找到最后的决定和负责人。
 

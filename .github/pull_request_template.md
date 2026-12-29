@@ -1,6 +1,14 @@
+## Tracking issue
+
+Link the existing issue with `Refs #N` for partial work or `Closes #N` for completed scope. List which acceptance criteria this change covers.
+
 ## What changes for users?
 
 Describe the problem, intended behavior and linked issue. Include synthetic before and after evidence for UI changes.
+
+## Documentation and issue update
+
+Link the updated roadmap entry and any affected guide. Summarize the evidence and any outstanding checks on the issue before closure. Report build, installation and release status separately.
 
 ## Verification
 

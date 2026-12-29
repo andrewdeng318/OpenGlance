@@ -10,7 +10,7 @@
 
 OpenGlance は macOS 用の会議アシスタントです。会話を文字で追いながらその場で質問し、会議後は議事録の時刻から元の発言を確認できます。次回は会議シリーズを一つ選ぶだけで、確認済みの要約を引き継げます。音声認識と対話モデルはどちらもローカルで実行でき、OpenGlance のアカウントは不要です。
 
-[セットアップ手順へ](#setup) · [使い方](docs/guide.md) · [会議シリーズ](docs/meeting-series.md) · [リリース](https://github.com/andrewdeng318/OpenGlance/releases) · [開発に参加](CONTRIBUTING.md)
+[セットアップ手順へ](#setup) · [使い方](docs/guide.md) · [会議シリーズ](docs/meeting-series.md) · [ロードマップ](ROADMAP.md) · [リリース](https://github.com/andrewdeng318/OpenGlance/releases) · [開発に参加](CONTRIBUTING.md)
 
 **試験導入は 20 人、それとも 30 人？ 金曜までに誰が感想を集める？** 6 回の定例会を例に、決定の経緯と担当者をたどります。
 
