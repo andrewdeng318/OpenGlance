@@ -1,8 +1,8 @@
 /// <reference types="vite/client" />
 import styles from '../styles/series.css?inline';
 import { api } from './api';
-import { briefChanges, seriesApi, followUpIds, type Evidence, type Label } from './series-api';
-import { reviewDraft } from './series-comparison';
+import { briefChanges, briefItems, seriesApi, followUpIds, type Comparisons, type Evidence, type Label } from './series-api';
+import { decisionPairs, reviewDraft } from './series-comparison';
 import { mountSearch } from './series-search';
 import { seriesActions, type ActionBoard } from './series-actions';
 import { mountActions } from './series-tasks';
@@ -46,6 +46,8 @@ export async function openSeries(options: Options) {
   let data: Evidence | undefined;
   let labels: Record<string,Label> = {};
   let draftItems: Evidence['items'] = [];
+  let comparisons: Comparisons = {};
+  let pairs: ReturnType<typeof decisionPairs> = [];
   let page: 'brief' | 'records' | 'search' | 'tasks' | 'agenda' = 'brief';
   let agenda: ReturnType<typeof mountAgenda> | undefined;
   let vocabulary: Awaited<ReturnType<typeof seriesApi.vocabulary>>;
@@ -78,6 +80,9 @@ export async function openSeries(options: Options) {
     id=key;
     data=loaded;
     ({ labels, items: draftItems } = data ? reviewDraft(data) : { labels: {}, items: [] });
+    comparisons = {...data?.approved?.comparisons};
+    pruneComparisons();
+    pairs = data ? decisionPairs(data, labels, comparisons) : [];
     page='brief';
     tasks=undefined;
   }
@@ -101,8 +106,27 @@ export async function openSeries(options: Options) {
   }
   function brief(e:Evidence) {
     const nums = new Map(e.sources.map((s,i)=>[s.sessionId,i+1]));
+    const projected = briefItems(draftItems, comparisons);
+    const citations = (sources:string[]) => [...sources].sort((a,b)=>nums.get(a)!-nums.get(b)!).map(s=>
+      `<button class="cite-btn" data-do="cite:${esc(s)}" title="${heading(s)}">#${String(nums.get(s)).padStart(2,'0')}</button>`).join('');
+    const similar = pairs.length ? `<section class="brief-section">
+      <div class="section-head"><h2 class="section-title">${ICON.alert(15)} ${tr('相似表述建议','Similar decisions')}</h2>
+      <span class="quiet">${tr('合并保留左侧原文和两边来源','Merge keeps the first wording and both sources')}</span></div>
+      ${pairs.map(([a,b], index) => {
+        const mode = comparisons[b.key]?.mode;
+        const merge = labels[a.key]==='current' && labels[b.key]==='current';
+        const status = mode==='merged'?tr('已合并','Merged'):mode==='disputed'?tr('保留为分歧','Disputed'):
+          mode==='separate'?tr('保持独立','Separate'):tr('待处理','Pending');
+        return `<div class="claim-pair"><div class="claim-cards">${[a,b].map(row=>
+          `<div class="claim-card">${esc(row.text)}<div class="item-meta">${tr('来源','Sources')} ${citations(row.sources)}</div></div>`).join('')}</div>
+          <div class="item-meta"><span class="badge ${mode==='merged'?'badge-ok':mode==='disputed'?'badge-warn':'badge-accent'}">${status}</span>
+            ${merge?'':tr('两项均为当前结论才可合并','Both must be current decisions to merge')}
+            ${button('merged:'+index,tr('合并要点','Merge'),mode==='merged'?'compact btn-primary':'compact',!merge)}
+            ${button('separate:'+index,tr('保持独立','Keep separate'),'compact')}
+            ${button('disputed:'+index,tr('保留为分歧','Mark disputed'),'compact')}</div></div>`;
+      }).join('')}</section>` : '';
     const groups=categories.map(label=>{
-      const items=draftItems.filter(item=>labels[item.key]===label);
+      const items=projected.filter(item=>labels[item.key]===label);
       if(!items.length)return '';
       const icon=label==='current'?ICON.check:label==='conflicting'?ICON.alert:ICON.info;
       return `<section class="brief-section"><div class="section-head">
@@ -111,14 +135,14 @@ export async function openSeries(options: Options) {
         <ul class="brief-list">${items.map(item=>`<li class="brief-item"><div class="item-row"><div class="item-main">
           <div class="item-title">${esc(item.text)}</div><div class="item-meta">
           ${item.heading?`<span class="badge">${esc(item.heading)}</span>`:''}${tr('来源','Sources')}
-          ${item.sources.map(s=>`<button class="cite-btn" data-do="cite:${esc(s)}" title="${heading(s)}">#${String(nums.get(s)).padStart(2,'0')}</button>`).join('')}
+          ${citations(item.sources)}
           </div></div>${classify(item.key,label)}</div></li>`).join('')}</ul></section>`;
     }).join('');
     return `<div class="actions">${button('suggest',ICON.sparkles(13)+tr('本地 AI 整理','Organize locally'),'',!local.configured||local.isCloud)}
       ${e.previous?button('previous',tr('上一版','Previous')):''}
       <span class="quiet">${local.configured?esc(local.model):tr('未配置本地模型，可手动调整','Manual mode. No local model.')}</span>
       ${button('preview',tr('预览更新','Review changes'),'btn-primary')}</div>
-      <p class="quiet">${tr('按原纪要合并相同要点。核对分类并确认后，才能在下次会议带入。','Identical notes are combined. Review and approve before using the brief in a meeting.')}</p>${groups}`;
+      <p class="quiet">${tr('按原纪要合并相同要点。核对分类并确认后，才能在下次会议带入。','Identical notes are combined. Review and approve before using the brief in a meeting.')}</p>${similar}${groups}`;
   }
   function list() {
     const eligible = new Set(followUpIds(data));
@@ -207,13 +231,15 @@ export async function openSeries(options: Options) {
   function preview() {
     if(!data)return;
     const sourceIds=data.sources.filter(s=>s.status==='ready').map(s=>s.sessionId);
-    const changes=briefChanges(data.items,{sourceIds,labels},data.approved,tr);
+    const refs=(ids:string[])=>sourceIds.map((id,n)=>ids.includes(id)?`[M${n+1}]`:'').filter(Boolean).join(' ');
+    const changes=briefChanges(data.items,{sourceIds,labels,comparisons},data.approved,tr);
+    const projected=briefItems(draftItems,comparisons);
     const changed=changes.size;
     const rows=categories.map(k=>{
-      const items=draftItems.filter(i=>labels[i.key]===k);
+      const items=projected.filter(i=>labels[i.key]===k);
       if(!items.length)return '';
       return `<h3>${names[k]} ${k==='check'||k==='retired'?`<span class="badge">${tr('不带入','Excluded')}</span>`:''}</h3>
-      ${items.map(i=>`<p>${esc(i.text)} ${changes.has(i.key)?`<span class="badge badge-accent">${changes.get(i.key)}</span>`:''}</p>`).join('')}`;
+      ${items.map(i=>`<p>${esc(i.text)} <span class="quiet">${refs(i.sources)}</span> ${changes.has(i.key)?`<span class="badge badge-accent">${changes.get(i.key)}</span>`:''}</p>`).join('')}`;
     }).join('');
     sheet(tr('预览系列简报','Review series brief'),`<p>${esc(book.series[id])} · ${tr(`${changed} 项新增或调整`,`${changed} new or changed`)}</p>
       ${data.approved?`<details><summary>${tr('当前已确认版本','Current approved version')}</summary><div class="note">${esc(data.approved.text)}</div></details>`:''}
@@ -231,6 +257,17 @@ export async function openSeries(options: Options) {
       ${terms.map((term,i)=>`<div class="entry"><div><strong>${esc(term.name)}</strong><div class="quiet">${esc(term.aliases.join(', '))}</div></div>
         ${button('remove-term:'+i,tr('移除','Remove'),'compact')}</div>`).join('')}`,
       'add-term',tr('添加术语','Add term'));
+  }
+  function reclassify(key:string, label:Label) {
+    labels[key]=label;
+    pruneComparisons();
+  }
+  function pruneComparisons() {
+    for (const [other, choice] of Object.entries(comparisons)) {
+      if(choice.mode==='separate')continue;
+      const needed=choice.mode==='merged'?'current':'conflicting';
+      if(labels[other]!==needed || labels[choice.primary]!==needed) delete comparisons[other];
+    }
   }
   async function run(action:string, key:string) {
     message='';
@@ -263,6 +300,17 @@ export async function openSeries(options: Options) {
       case 'open':close();options.open(key);return;
       case 'series':if(id===key)return;await load(key);break;
       case 'brief':case 'records':case 'search':page=action;break;
+      case 'merged':case 'separate':case 'disputed':{
+        const [a,b]=pairs[Number(key)];
+        if(action==='merged' && (labels[a.key]!=='current'||labels[b.key]!=='current'))return;
+        if(action==='disputed') {
+          reclassify(a.key,'conflicting');
+          reclassify(b.key,'conflicting');
+        }
+        comparisons[b.key]={primary:a.key,mode:action};
+        message=tr('仅修改草稿，确认更新后生效。','Draft only. Review and approve to apply.');
+        break;
+      }
       case 'agenda':case 'tasks':
         if (!data) return;
         tasks = await seriesActions(id, data.revision);
@@ -318,6 +366,8 @@ export async function openSeries(options: Options) {
         const result=await seriesApi.suggest(id,data.revision,requestId,local.key);
         if(result.labels.length!==data.items.length)throw new Error('stale');
         ({ labels, items: draftItems } = reviewDraft(data, result.labels));
+        pruneComparisons();
+        pairs=decisionPairs(data, labels, comparisons, result.similar);
         message=tr('已生成分类建议。请核对后预览更新。','Suggestions ready. Review them before approval.');
         pop.close();break;
       }
@@ -325,10 +375,12 @@ export async function openSeries(options: Options) {
         sheet(tr('上一版简报','Previous brief'),`<div class="note">${esc(data!.previous!.text)}</div><p>${tr('恢复为草稿后可重新核对，新要点标为需核对。','Restore as a draft. New items will need verification.')}</p>`,'restore',tr('恢复为草稿','Restore draft'));return;
       case 'restore':
         for(const item of data!.items)labels[item.key]=data!.previous!.labels[item.key]??'check';
+        comparisons={...data!.previous!.comparisons};
+        pairs=decisionPairs(data!,labels,comparisons);
         pop.close();break;
       case 'preview':preview();return;
       case 'approve':
-        await seriesApi.approve(id,data!,labels);
+        await seriesApi.approve(id,data!,labels,comparisons);
         book=await seriesApi.book();
         await load(id);
         message=data?.approved?.text?tr('已确认。下次会议只需选择这个系列。','Approved. Choose this series at your next meeting.'):
@@ -342,7 +394,7 @@ export async function openSeries(options: Options) {
     const el=event.target;
     if(busy||!(el instanceof HTMLSelectElement)||!el.dataset.item)return;
     const key=el.dataset.item;
-    labels[key]=el.value as Label;
+    reclassify(key,el.value as Label);
     message=tr('分类已调整，预览并确认后生效。','Draft changed. Review and approve to apply.');
     render();
     board.querySelector<HTMLSelectElement>(`[data-item="${CSS.escape(key)}"]`)?.focus();

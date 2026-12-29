@@ -77,6 +77,35 @@ test('formatting, different subjects, a single source and already reviewed terms
   assert.equal(reviewed.labels['8'], 'open');
 });
 
+test('only an explicit merge combines decisions and retains each original source', () => {
+  const { decisionPairs } = load('series-comparison');
+  const { briefItems, briefChanges } = load('series-api');
+  const items = [
+    ['Release the desktop pilot first', 'a'],
+    ['Launch the desktop pilot first', 'b'],
+    ['先试用桌面端', 'c'],
+    ['Different subject', 'a'],
+  ].map(([text, source], key) => ({ key: String(key), text, sources: [source], heading: 'Decisions' }));
+  const labels = {0:'current',1:'current',2:'current',3:'retired'};
+  const data = { items };
+  assert.equal(decisionPairs(data, labels, {}).length, 1);
+  assert.equal(decisionPairs(data, labels, {}, [[1,3],[1,4],[2,90]]).length, 2);
+  const choices = {1:{primary:'0',mode:'merged'},2:{primary:'0',mode:'separate'}};
+  const result = briefItems(items, choices);
+  assert.deepEqual(Array.from(result, item=>item.key), ['0','2','3']);
+  assert.deepEqual(Array.from(result[0].sources), ['a','b']);
+  assert.deepEqual(items[0].sources, ['a']);
+  const edition = {labels,sourceIds:['a','b','c']};
+  const changes = briefChanges(items, {...edition, comparisons:choices}, edition, (_, en)=>en);
+  assert.equal(changes.get('0'), 'Sources merged');
+  const merged = {...edition, comparisons:choices};
+  items[1].sources.push('d','pending');
+  const update = briefChanges(items, {...merged, sourceIds:[...edition.sourceIds,'d']}, merged, (_, en)=>en);
+  assert.deepEqual(Object.fromEntries(update), {0:'Mentioned again'});
+  assert.equal(briefChanges(items, merged, merged, (_, en)=>en).size, 0);
+  assert.equal(briefItems(items, {1:{primary:'0',mode:'disputed'}}).length, items.length);
+});
+
 test('brief changes compare approved citations across batches without pulling in pending notes', () => {
   const { briefChanges } = load('series-api');
   const previous = {
