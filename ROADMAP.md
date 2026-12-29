@@ -2,7 +2,7 @@
 
 OpenGlance helps people follow a live conversation, check what was decided and start the next meeting with the right context. The first priority is a reliable recording that stays under the user's control.
 
-[Open issues](https://github.com/andrewdeng318/OpenGlance/issues?q=is%3Aissue%20is%3Aopen) · [Core workflows (P0)](https://github.com/andrewdeng318/OpenGlance/issues?q=is%3Aissue%20is%3Aopen%20label%3AP0) · [Improvements (P1)](https://github.com/andrewdeng318/OpenGlance/issues?q=is%3Aissue%20is%3Aopen%20label%3AP1) · [Milestones](https://github.com/andrewdeng318/OpenGlance/milestones) · [Releases](https://github.com/andrewdeng318/OpenGlance/releases)
+[Project board](https://github.com/users/andrewdeng318/projects/5/views/1) · [Open issues](https://github.com/andrewdeng318/OpenGlance/issues?q=is%3Aissue%20is%3Aopen) · [Core workflows (P0)](https://github.com/andrewdeng318/OpenGlance/issues?q=is%3Aissue%20is%3Aopen%20label%3AP0) · [Improvements (P1)](https://github.com/andrewdeng318/OpenGlance/issues?q=is%3Aissue%20is%3Aopen%20label%3AP1) · [Milestones](https://github.com/andrewdeng318/OpenGlance/milestones) · [Releases](https://github.com/andrewdeng318/OpenGlance/releases)
 
 ## Where to start
 
@@ -27,7 +27,7 @@ For v1.0, the aim is a stable installation and upgrade path, dependable capture 
 
 ## How to read progress
 
-Use [open issues](https://github.com/andrewdeng318/OpenGlance/issues?q=is%3Aissue%20is%3Aopen) to find remaining work, [pull requests](https://github.com/andrewdeng318/OpenGlance/pulls) for reviews and [completed issues](https://github.com/andrewdeng318/OpenGlance/issues?q=is%3Aissue%20is%3Aclosed%20reason%3Acompleted) for accepted outcomes. Each issue records its checks, limitations and implementation links. Look at the linked guide for current behavior. Only [published releases](https://github.com/andrewdeng318/OpenGlance/releases) describe distributed versions.
+Follow the [board](https://github.com/users/andrewdeng318/projects/5/views/1) from Backlog to Ready, In progress, In review and Done. Use [open issues](https://github.com/andrewdeng318/OpenGlance/issues?q=is%3Aissue%20is%3Aopen) to find remaining work, [pull requests](https://github.com/andrewdeng318/OpenGlance/pulls) for reviews and [completed issues](https://github.com/andrewdeng318/OpenGlance/issues?q=is%3Aissue%20is%3Aclosed%20reason%3Acompleted) for accepted outcomes. Each issue records its checks, limitations and implementation links. Look at the linked guide for current behavior. Only [published releases](https://github.com/andrewdeng318/OpenGlance/releases) describe distributed versions.
 
 ## Contribute
 
