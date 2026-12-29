@@ -29,8 +29,8 @@ pub(super) struct Edition {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct View {
-    version: String,
-    labels: BTreeMap<String, Label>,
+    pub(super) version: String,
+    pub(super) labels: BTreeMap<String, Label>,
     text: String,
     estimated_tokens: usize,
     source_ids: Vec<Uuid>,

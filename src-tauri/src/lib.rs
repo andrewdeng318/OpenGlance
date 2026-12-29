@@ -1133,7 +1133,7 @@ async fn delete_saved_session(
 ) -> Result<bool, String> {
     require_main_window(&window)?;
     let _archive_guard = state.archive_lock.lock().await;
-    if let Some((_, job)) = state.review_jobs.lock().await.get(&session_id) {
+    if let Some((_, job)) = state.review_jobs.lock().await.active.get(&session_id) {
         job.cancel();
     }
     series::edition::invalidate(&app,&state,&format!("review:{session_id}")).await;
@@ -1504,6 +1504,7 @@ pub fn run() {
             series::meeting_series,
             series::series_evidence,
             series::brief::draft_series_brief,
+            series::brief::ask::ask_series,
             series::edition::approve_series_brief,
             delete_saved_session,
             list_context_packs,
