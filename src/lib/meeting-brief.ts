@@ -232,7 +232,7 @@ export async function prepareBrief(
         ${linked||!upToDate(ref)?'disabled':''} ${!linked&&chosenIds.has(ref.current.id)?'checked':''}>
         ${esc(ref.current.title)} · ${ref.current.estimatedTokens} tokens</label>
         ${upToDate(ref)?`<details><summary>${tr('查看原文','Review text')}</summary><pre>${esc(ref.current.content)}</pre></details>`:
-          `<span class="sub">${tr('新版未带入，请在「系列资料」中核对。','New version excluded. Compare it in Materials.')}</span>`}</div>`).join('')}</section>`;
+          `<span class="sub">${ref.unavailable?tr('文件不可用，暂不带入。','Unavailable file excluded.'):tr('新版未带入，请在「系列资料」中核对。','New version excluded. Compare it in Materials.')}</span>`}</div>`).join('')}</section>`;
     selected={id,name:book.series[id],title:'',brief,focusId,agenda:subset,linkOnly:linked,materials:[],recurringIds:[]};
     refresh();
   }

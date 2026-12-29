@@ -1,7 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import type { ContextPack } from './types';
 
-export interface Reference { current: ContextPack; approved: ContextPack | null }
+export interface Reference { current: ContextPack; approved: ContextPack | null; unavailable?: boolean }
 export interface NotePreview { token: string; note: ContextPack }
 export interface MaterialAnswer {
   model: string | null;
@@ -9,7 +9,7 @@ export interface MaterialAnswer {
   missing: boolean;
 }
 export function upToDate(ref: Reference) {
-  return ref.approved?.updatedAt === ref.current.updatedAt && !ref.current.overBudget;
+  return !ref.unavailable && ref.approved?.updatedAt === ref.current.updatedAt && !ref.current.overBudget;
 }
 
 export type Label = 'current' | 'open' | 'conflicting' | 'retired' | 'check';
@@ -76,8 +76,8 @@ export const seriesApi = {
   access: (seriesId:string,action:string,label?:string,expected?:string,port?:number) =>
     invoke<{label:string|null,version:string|null,text:string|null,token:string|null,port:number|null,signingKey:string|null}>('agent_access',
       {seriesId,action,label:label??null,expected:expected??null,port:port??null}),
-  previewNote: (seriesId: string, id?: string) =>
-    invoke<NotePreview | null>('preview_note', {seriesId, id:id ?? null}),
+  previewNote: (seriesId: string, id?: string, provider?:string) =>
+    invoke<NotePreview | null>('preview_note', {seriesId, id:id ?? null, provider:provider??null}),
   previewPage: (seriesId: string, page: string, secret: string, id?: string) =>
     invoke<NotePreview>('preview_page', {seriesId, page, secret, id:id ?? null}),
   updateNote: (seriesId: string, token: string | null, remove: string | null = null) =>

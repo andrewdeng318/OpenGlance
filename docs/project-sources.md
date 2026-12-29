@@ -10,6 +10,12 @@ Review the title and text before approving. Automatic redaction can miss sensiti
 
 **Revoke** removes the saved path and text from this project, prevents further refreshes and detaches this source from an active meeting. The original note, other projects and previous meeting records are unchanged. Revocation cannot recall content already sent to a provider.
 
+## Synced cloud files
+
+In **Materials → Add source**, label the source Google Drive, OneDrive or SharePoint and select **Choose synced file**. Use a single locally synced UTF-8 Markdown or plain text file (.md, .markdown, .txt) up to 200 KB. For SharePoint, use a file already synced by your provider. The label describes the source you selected. OpenGlance cannot verify its cloud origin, inspect remote permissions or read a cloud-only document link. The system file picker or sync client may download the selected file.
+
+Review and approve the redacted local snapshot before reuse. **Check for updates** compares it with the same file. Approving rechecks the proposed text and replaces only this project's version. Meeting preparation and project questions check local readability before reuse. An unavailable file is excluded while the saved snapshot remains on disk. A remote removal may not yet be reflected by the sync client. **Revoke** immediately removes this project link and local copy, including from the active meeting. It does not delete the source or recall earlier disclosures.
+
 ## Notion
 
 In **Materials → Add source → Notion**, enter the exact page link or ID and a token for a [read-only connection](https://developers.notion.com/reference/capabilities) with access limited to the intended page. Use a separate connection for any publishing workflow. The token is used in memory for this read and cleared from the input. You will need it again to check for updates.

@@ -177,11 +177,12 @@ export async function openSeries(options: Options) {
     const pinned = references.map(({approved},i)=>{
       if(!approved)return '';
       const fresh = upToDate(references[i]);
-      const linked = ['obsidian','notion'].includes(approved.sourceKind);
+      const linked = ['obsidian','notion','synced'].includes(approved.sourceKind);
+      const unavailable = references[i].unavailable;
       return `<div class="entry"><div><strong>${esc(approved.title)}</strong>
         <div class="item-meta">${linked?esc(approved.sourceLabel)+' · ':''}${date(approved.updatedAt)} · ${approved.estimatedTokens} tokens
-        <span class="badge ${fresh?'':'warn'}">${fresh?tr('已确认','Approved'):tr('新版待核对，暂不带入','Changed · excluded')}</span></div></div>
-        ${button('inspect:'+i,fresh?tr('查看原文','Read'):tr('核对新版','Compare'),fresh?'compact':'btn-primary compact')}
+        <span class="badge ${fresh?'':'warn'}">${unavailable?tr('文件不可用，暂不带入','Unavailable · excluded'):fresh?tr('已确认','Approved'):tr('新版待核对，暂不带入','Changed · excluded')}</span></div></div>
+        ${unavailable?'':button('inspect:'+i,fresh?tr('查看原文','Read'):tr('核对新版','Compare'),fresh?'compact':'btn-primary compact')}
         ${linked ? button('check-note:'+i,tr('检查更新','Check for updates'),'compact')+
           button('revoke-note:'+i,tr('撤销','Revoke'),'compact') : button('unpin:'+i,tr('移除引用','Unlink'),'compact')}</div>`;
     }).join('');
@@ -231,8 +232,8 @@ export async function openSeries(options: Options) {
       return null;
     }
   }
-  async function previewNote(previous?: ContextPack, notion=false) {
-    const result=notion ? await readPage(previous) : await seriesApi.previewNote(id,previous?.id);
+  async function previewNote(previous?: ContextPack, notion=false, provider?:string) {
+    const result=notion ? await readPage(previous) : await seriesApi.previewNote(id,previous?.id,provider);
     if(!result || !dialog.open)return;
     const {note,token}=result;
     const same=previous?.content===note.content && previous.title===note.title;
@@ -251,7 +252,7 @@ export async function openSeries(options: Options) {
   function inspect(i:number) {
     const ref=references[i];
     const revised=ref.approved&&!upToDate(ref);
-    if(['obsidian','notion'].includes(ref.current.sourceKind)){
+    if(['obsidian','notion','synced'].includes(ref.current.sourceKind)){
       sheet(tr('已确认快照','Approved snapshot'),`<div class="reference-diff">${version(ref.current,esc(ref.current.sourceLabel))}</div>`);
       return;
     }
@@ -576,9 +577,15 @@ export async function openSeries(options: Options) {
             ${button('pick-note',tr('选择笔记','Choose note'),'btn-primary compact')}</div>
           <div class="entry"><div><strong>Notion</strong>
             <p class="quiet">${tr('选取单页，只读顶层文字，不搜索工作区。','Read one page’s top-level text without searching the workspace.')}</p></div>
-            ${button('notion',tr('选择页面','Choose page'),'compact')}</div>`);
+            ${button('notion',tr('选择页面','Choose page'),'compact')}</div>
+          <div class="entry"><div><strong>${tr('云盘 · 已同步文件','Cloud drive · synced file')}</strong>
+            <p class="quiet">${tr('只读取一个本机 Markdown 或文本文件，无需登录或授权整个云盘。','Choose one local Markdown or text file. No sign-in or drive-wide grant.')}</p>
+            <fieldset class="drive-options"><legend class="quiet">${tr('来源标记','Source label')}</legend>
+            ${['Google Drive','OneDrive','SharePoint'].map((name,i)=>`<label><input type="radio" name="drive" value="${name.replace(' ','')}" ${i?'':'checked'}> ${name}</label>`).join('')}</fieldset>
+            ${button('pick-file',tr('选择已同步文件','Choose synced file'),'compact')}</div></div>`);
         return;
       case 'pick-note':return previewNote();
+      case 'pick-file':return previewNote(undefined,false,pop.querySelector<HTMLInputElement>('[name=drive]:checked')!.value);
       case 'notion':return notionForm();
       case 'read-page':return previewNote(key?references[Number(key)].current:undefined,true);
       case 'check-note':{
@@ -782,7 +789,7 @@ export async function openSeries(options: Options) {
         notion_failed:tr('未能读取 Notion，请稍后再试。','Could not read Notion. Try again later.'),
         notion_empty:tr('未找到可读取的顶层文字。','No supported top-level text found.'),
         notion_size:tr('页面过大，请选择较短的页面。','Page too large. Choose a shorter page.'),
-        note:tr('无法读取。请检查文件权限，并选择非空的 UTF-8 Markdown 文件（最多 200 KB）。','Check access and select a nonempty UTF-8 Markdown file up to 200 KB.'),
+        note:tr('请确认文件已下载且可读取。仅支持非空 UTF-8 Markdown，云盘还可选择 .txt，最大 200 KB。','Check local availability and access. Choose nonempty UTF-8 Markdown or a synced .txt file up to 200 KB.'),
         linked:tr('此来源已添加。请用“检查更新”。','Already linked. Use Check for updates.'),
         stale:tr('资料已变化，请重新打开系列再试。','Records changed. Reopen this series.'),
         duplicate:tr('系列名称已存在。','Series name already exists.'),
