@@ -66,6 +66,8 @@ For local notes or follow-ups over 60,000 input characters, OpenGlance groups th
 
 Choose notes only, transcript only, or the available meeting text for a follow-up. The model receives no image files or audio. Markdown-only archives support transcript extraction from standard OpenGlance entries. Review results live beside the local archive in a private `.review` file and stay out of the optional mirror. Removing the local record also removes its review. A separate context pack you saved from that record remains in your library.
 
+In **Ask about this meeting**, enter `/actions` to request a checklist of commitments, blockers and proposals, or `/followup` to draft an email. Add a focus after the command, for example `/actions launch blockers`. Both use the selected evidence and normal confirmation settings. Check names, dates and sources before sharing. Drafts stay in the review and OpenGlance never sends email.
+
 Choose **Draft context from notes** to inspect and edit the draft. Save it, then use **Mount to Session** when you want to use it in another meeting.
 
 In new JSON reviews, a transcript reference such as [T3] links to the corresponding saved utterance when the model includes it. Check the quote before relying on a claim. The link is a navigation aid, not a verification of the model's reasoning. Links are disabled if the archive has changed. Legacy notes, Markdown and notes-only follow-ups do not acquire new links.
