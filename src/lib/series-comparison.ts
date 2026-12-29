@@ -10,8 +10,10 @@ function initialLabel(heading: string): Label {
 
 function isHeadcount(left: string, right: string) {
   if (/^(?:人(?!民币|日|月|年|次)|[名位个]\s*用户|[名位个]?\s*(?:成员|员工|参与者|参会者))/.test(right)) return true;
-  if (/^(?:-person|people|participants?|attendees?|members?|employees?)\b/i.test(right)) return true;
-  if (!/^(?:用户|(?:(?:desktop|mobile|pilot)\s+)?users?\b)/i.test(right)) return false;
+  // Ignore the qualifier only for unit detection. The claim still includes it.
+  const unit = right.replace(/^(?:desktop|mobile|pilot)\s+/i, '');
+  if (/^(?:-person|people|participants?|attendees?|members?|employees?)\b/i.test(unit)) return true;
+  if (!/^(?:用户|users?\b)/i.test(unit)) return false;
 
   // "Invite 20 users" is a count. In "Survey Windows 10 users" the number could be a version.
   return !/[\w.-]$/.test(left) || /\b(?:invite|recruit|onboard|include|target|survey|interview|add|for|to|of|with|from)$/i.test(left);
