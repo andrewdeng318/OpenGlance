@@ -7,7 +7,18 @@ use tauri::WebviewWindow;
 mod macos;
 
 #[cfg(target_os = "macos")]
+pub(crate) mod system_audio;
+
+#[cfg(target_os = "macos")]
 pub use macos::*;
+
+#[cfg(not(target_os = "macos"))]
+pub fn layout_overlay(window: &WebviewWindow, collapsed: bool) -> Result<(), String> {
+    let height = if collapsed { 56.0 } else { 320.0 };
+    window.set_min_size(Some(tauri::LogicalSize::new(340.0, height))).map_err(|e| e.to_string())?;
+    let (width, height) = if collapsed { (340.0, 56.0) } else { (520.0, 440.0) };
+    window.set_size(tauri::LogicalSize::new(width, height)).map_err(|e| e.to_string())
+}
 
 #[cfg(not(target_os = "macos"))]
 pub fn check_permissions() -> PermissionReport {
@@ -43,9 +54,6 @@ pub fn configure_overlay_window(window: &WebviewWindow, exclude_from_capture: bo
         caveat: "Window capture exclusion is best-effort and depends on the OS and capture client.".into(),
     }
 }
-
-#[cfg(not(target_os = "macos"))]
-pub fn set_activation_policy_accessory() {}
 
 #[derive(Debug, Clone)]
 pub struct CapturedFrame {

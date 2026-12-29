@@ -55,6 +55,18 @@ function extractBetween(source, startMarker, endMarker) {
   return source.slice(start, end);
 }
 
+test('cloud transcript sharing requires a fresh choice for each meeting and destination', () => {
+  const block = extractBetween(overlaySrc, 'function transcriptChoice(', 'function syncFromSnapshot(');
+  const choose = vm.runInNewContext(transpile(block + '\ntranscriptChoice;'));
+  const cloud = {sessionId: 'a', template: {cloud: true}, llmDestination: {isCloud: false, key: 'local'}};
+  assert.equal(choose(null, cloud, true), false);
+  assert.equal(choose(cloud, cloud, true), true);
+  assert.equal(choose(cloud, {...cloud, sessionId: 'b'}, true), false);
+  const plain = {sessionId: 'a', llmDestination: {isCloud: true, key: 'first'}};
+  assert.equal(choose(plain, {...plain, llmDestination: {isCloud: true, key: 'other'}}, true), false);
+  assert.equal(choose(null, {...plain, template: {cloud: false}}, false), true);
+});
+
 class MockClassList {
   constructor() {
     this.set = new Set();
@@ -208,7 +220,7 @@ class MockElement {
 }
 
 function createSplitHarness(initialTrackHeight = 310, barHeight = 10, lang = 'en') {
-  const { I18N, getDict } = loadI18n();
+  const { I18N, getDict, formatAnswerError } = loadI18n();
   /* moved below mockDocument */
 
   const elementsById = new Map();
@@ -328,6 +340,7 @@ function createSplitHarness(initialTrackHeight = 310, barHeight = 10, lang = 'en
     ResizeObserver: MockResizeObserver,
     state,
     getDict,
+    formatAnswerError,
     renderSafeMarkdown,
     applyAppearance,
     I18N,
@@ -661,6 +674,11 @@ test('bindSplit keyboard controls, IME filtering, dblclick reset, and Chinese AR
   assert.equal(h.splitterEl.getAttribute('aria-valuetext'), '转写 36%');
 
   // ArrowUp increases transcript by 8px, ArrowDown decreases by 8px
+  for (const modifier of ['ctrlKey', 'altKey', 'metaKey']) {
+    const result = h.splitterEl.dispatchEvent('keydown', { key: 'ArrowUp', [modifier]: true });
+    assert.equal(result.prevented, false);
+    assert.equal(h.splitEl.style.getPropertyValue('--ov-tx-height'), '108px');
+  }
   let r = h.splitterEl.dispatchEvent('keydown', { key: 'ArrowUp' });
   assert.equal(r.prevented, true);
   assert.equal(h.splitEl.style.getPropertyValue('--ov-tx-height'), '116px');
@@ -999,4 +1017,31 @@ test('i18n dictionaries, dom XSS guards, CSS layout contract, and WCAG contrast 
 
   checkTheme('dark', dark, hcDark);
   checkTheme('light', light, hcLight);
+});
+
+test('partial saves explain missing speech without leaking adapter errors', () => {
+  const { formatArchiveOutcome, I18N } = loadI18n();
+  const partial = { status: 'partial_failure', message: 'server diagnostic' };
+  for (const lang of ['zh', 'en']) {
+    const timeout = formatArchiveOutcome({ ...partial, transcriptionIssue: 'timeout' }, lang);
+    const failure = formatArchiveOutcome({ ...partial, transcriptionIssue: 'failed' }, lang);
+    assert.match(timeout, lang === 'zh' ? /转写超时/ : /timed out/);
+    assert.match(failure, lang === 'zh' ? /转写失败/ : /could not be transcribed/);
+    const interrupted = formatArchiveOutcome({ ...partial, transcriptionIssue: 'interrupted' }, lang);
+    assert.match(interrupted, lang === 'zh' ? /音频输入曾中断/ : /input was interrupted/);
+    assert.doesNotMatch(timeout + failure + interrupted, /server diagnostic/);
+    assert.match(I18N[lang].ovFinalizing, /8/);
+  }
+});
+
+test('answer diagnostics explain incomplete text and hide service details in both languages', () => {
+  const { formatAnswerError } = loadI18n();
+  for (const lang of ['zh', 'en']) {
+    const detail = 'provider detail';
+    const text = formatAnswerError(detail, lang, true);
+    assert.match(text, lang === 'zh' ? /回答未完成/ : /incomplete/);
+    assert.doesNotMatch(text + formatAnswerError(detail, lang), /provider detail/);
+    assert.match(formatAnswerError('Rate limited (HTTP 429).', lang), lang === 'zh' ? /稍后/ : /later/);
+    assert.match(formatAnswerError('No API key stored', lang), /API/);
+  }
 });

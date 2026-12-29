@@ -30,6 +30,51 @@ unsafe extern "C" {
     fn og_free_buffer(ptr: *mut u8);
 }
 
+pub fn layout_overlay(window: &WebviewWindow, collapsed: bool) -> Result<(), String> {
+    unsafe extern "C" {
+        fn og_layout_overlay(window: *mut std::ffi::c_void, collapsed: Bool) -> Bool;
+    }
+    let parent = window.ns_window().map_err(|e| e.to_string())?;
+    // The caller schedules all window geometry work on the AppKit main thread.
+    let ok = unsafe { og_layout_overlay(parent, Bool::new(collapsed)) };
+    ok.as_bool().then_some(()).ok_or_else(|| "Unable to resize the overlay.".into())
+}
+
+pub fn pointer_mode(
+    window: &WebviewWindow,
+    area: Option<[f64; 4]>,
+    resume: impl Fn() + 'static,
+) -> Result<(), String> {
+    unsafe extern "C" {
+        fn og_pointer_mode(
+            parent: *mut std::ffi::c_void, enabled: Bool,
+            right: f64, top: f64, width: f64, height: f64,
+            callback: &block2::DynBlock<dyn Fn()>,
+        ) -> Bool;
+    }
+    let parent = window.ns_window().map_err(|e| e.to_string())?;
+    let [right, top, width, height] = area.unwrap_or_default();
+    let callback = RcBlock::new(resume);
+    // The child panel owns a copied block until the parent resumes interaction.
+    let ok = unsafe {
+        og_pointer_mode(parent, Bool::new(area.is_some()), right, top, width, height, &callback)
+    };
+    ok.as_bool().then_some(()).ok_or_else(|| "Unable to register the recovery button.".into())
+}
+
+pub fn install_quit_guard(app: tauri::AppHandle) -> Result<(), &'static str> {
+    unsafe extern "C" {
+        fn og_install_quit_guard(callback: &block2::DynBlock<dyn Fn() -> Bool>) -> Bool;
+    }
+    let callback = RcBlock::new(move || Bool::new(crate::guard_meeting_exit(&app)));
+    // AppKit invokes the copied block on the main thread for the application lifetime.
+    if unsafe { og_install_quit_guard(&callback) }.as_bool() {
+        Ok(())
+    } else {
+        Err("Unable to install the macOS meeting quit guard.")
+    }
+}
+
 pub fn capture_frontmost_window() -> Result<CapturedFrame, String> {
     let mut window_id: u32 = 0;
     let mut width: u32 = 0;
@@ -233,11 +278,6 @@ pub fn configure_overlay_window(
         error: tauri_err,
         caveat: "Best-effort exclusion only. On macOS 15.4+ and newer capture clients, windows may still appear in screen sharing.".into(),
     }
-}
-
-pub fn set_activation_policy_accessory() {
-    // Left as default regular app while onboarding/preferences window is shown
-    // so Dock and Cmd+Tab remain accessible during initial setup.
 }
 
 #[cfg(test)]

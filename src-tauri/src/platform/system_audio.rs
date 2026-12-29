@@ -1,0 +1,90 @@
+//! Worker-owned ScreenCaptureKit audio stream. Never exposes a display image.
+use std::ffi::c_void;
+use std::ptr::NonNull;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::{Duration, Instant};
+
+unsafe extern "C" {
+    fn og_audio_open(exclude: bool) -> *mut c_void;
+    fn og_audio_poll(
+        handle: *mut c_void,
+        out: *mut f32,
+        capacity: usize,
+        count: *mut usize,
+        drops: *mut u64,
+    ) -> i32;
+    fn og_audio_close(handle: *mut c_void);
+}
+
+pub(crate) const RATE: u32 = 48_000;
+
+pub(crate) struct Stream {
+    handle: NonNull<c_void>,
+    buffer: Vec<f32>,
+}
+
+impl Stream {
+    pub(crate) fn open(exclude: bool, stop: &AtomicBool) -> Result<Self, &'static str> {
+        if stop.load(Ordering::Acquire) {
+            return Err("sck_stopped");
+        }
+        // SAFETY: The bridge returns a retained handle owned by this worker until Drop.
+        let handle = NonNull::new(unsafe { og_audio_open(exclude) }).ok_or("sck_failed")?;
+        let mut stream = Self {
+            handle,
+            buffer: vec![0.0; RATE as usize],
+        };
+        let start = Instant::now();
+        while !stop.load(Ordering::Acquire) && start.elapsed() < Duration::from_secs(12) {
+            if stream.poll(false)?.0 != 0 {
+                return Ok(stream);
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        Err("sck_failed")
+    }
+
+    fn poll(&mut self, consume: bool) -> Result<(i32, usize, u64), &'static str> {
+        let (mut count, mut drops) = (0, 0);
+        // SAFETY: Poll copies at most capacity floats, never retains the Rust storage and
+        // serializes access to the native queue. The handle stays live for the entire call.
+        let data = if consume {
+            self.buffer.as_mut_ptr()
+        } else {
+            std::ptr::null_mut()
+        };
+        let result = unsafe {
+            og_audio_poll(
+                self.handle.as_ptr(),
+                data,
+                self.buffer.len(),
+                &mut count,
+                &mut drops,
+            )
+        };
+        match result {
+            -1 => Err("sck_permission"),
+            -3 => Err("sck_format"),
+            0 | 1 if count <= self.buffer.len() => Ok((result, count, drops)),
+            _ => Err("sck_failed"),
+        }
+    }
+
+    pub(crate) fn next(&mut self, drops: &AtomicU64) -> Result<Option<Vec<f32>>, &'static str> {
+        let (_, count, total) = self.poll(true)?;
+        drops.store(total, Ordering::Relaxed);
+        if count == 0 {
+            std::thread::sleep(Duration::from_millis(15));
+            return Ok(None);
+        }
+        Ok(Some(self.buffer[..count].to_vec()))
+    }
+}
+impl Drop for Stream {
+    fn drop(&mut self) {
+        // SAFETY: This is the only owner and no future poll can access this handle.
+        unsafe {
+            og_audio_close(self.handle.as_ptr());
+        }
+    }
+}

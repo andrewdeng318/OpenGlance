@@ -197,6 +197,8 @@ pub struct Settings {
     pub save_transcripts: bool,
     pub save_answers: bool,
     #[serde(default = "default_true")]
+    pub auto_local_summary: bool,
+    #[serde(default = "default_true")]
     pub snapshot_confirm_before_send: bool,
     #[serde(default)]
     pub snapshot_archive_mode: SnapshotArchiveMode,
@@ -250,6 +252,7 @@ impl Default for Settings {
             mirror_folder: None,
             save_transcripts: true,
             save_answers: true,
+            auto_local_summary: true,
             snapshot_confirm_before_send: true,
             snapshot_archive_mode: SnapshotArchiveMode::ImageAndSummary,
 
@@ -463,6 +466,9 @@ pub struct MountedContextMeta {
 
 #[derive(Debug, Clone)]
 pub struct MountedContext {
+    // Runtime-only provenance for the reviewed set. Direct mounts use pack_id.
+    pub source_ids: Vec<String>,
+    pub in_flight: std::sync::Weak<CancelHandle>,
     pub pack_id: String,
     pub pack_updated_at: String,
     pub title: String,
@@ -477,6 +483,10 @@ pub struct MountedContext {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionRecord {
+    #[serde(default,skip_serializing_if = "Option::is_none")]
+    pub template: Option<crate::meeting::Template>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transcription_issue: Option<TranscriptionIssue>,
     pub schema_version: u32,
     pub session_id: String,
     pub started_at: DateTime<Utc>,
@@ -493,6 +503,8 @@ impl SessionRecord {
         Self {
             schema_version: SCHEMA_VERSION,
             session_id: Uuid::new_v4().to_string(),
+            template: None,
+            transcription_issue: None,
             started_at: Utc::now(),
             ended_at: None,
             mode,
@@ -550,10 +562,13 @@ pub struct ShortcutRegistration {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSnapshot {
+    pub template: Option<crate::meeting::Template>,
+    pub local_destination: LlmDestination,
     pub version: String,
     pub settings: Settings,
     pub session_phase: SessionPhase,
     pub session_id: Option<String>,
+    pub recording_elapsed_ms: u64,
     pub segments: Vec<TranscriptSegment>,
     pub answers: Vec<AnswerRecord>,
     pub ai_status: AiRequestStatus,
@@ -612,9 +627,19 @@ pub struct AudioDeviceInfo {
     pub looks_like_loopback: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TranscriptionIssue {
+    Interrupted,
+    Timeout,
+    Failed,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ArchiveOutcome {
+    #[serde(default)]
+    pub transcription_issue: Option<TranscriptionIssue>,
     pub status: ArchiveStatus,
     pub session_id: String,
     pub local_path: Option<String>,
@@ -634,8 +659,55 @@ pub struct ArchiveOutcome {
     pub local_write_error: Option<String>,
 }
 
+#[derive(Default)]
+pub struct RecordingClock {
+    accumulated: std::time::Duration,
+    running_since: Option<Instant>,
+}
+
+impl RecordingClock {
+    pub fn resume(&mut self) {
+        self.running_since.get_or_insert_with(Instant::now);
+    }
+
+    pub fn pause(&mut self) {
+        if let Some(start) = self.running_since.take() {
+            self.accumulated += start.elapsed();
+        }
+    }
+
+    pub fn elapsed_ms(&self) -> u64 {
+        let active = self.running_since.map(|start| start.elapsed()).unwrap_or_default();
+        (self.accumulated + active).as_millis() as u64
+    }
+}
+
+#[test]
+fn recording_clock_excludes_pauses() {
+    let mut clock = RecordingClock::default();
+    assert_eq!(clock.elapsed_ms(), 0);
+    clock.running_since = Some(Instant::now() - std::time::Duration::from_secs(3));
+    clock.resume();
+    clock.pause();
+    let paused = clock.elapsed_ms();
+    assert!(paused >= 3000);
+    clock.pause();
+    assert_eq!(clock.elapsed_ms(), paused);
+    clock.resume();
+    assert!(clock.elapsed_ms() >= paused);
+}
+
+// A stopped reader can still have speech in flight. Retain only its identity and
+// cancellation scope, never audio buffers or device handles.
+pub struct PendingCapture {
+    pub flags: HashMap<String, Arc<AtomicBool>>,
+    pub tasks: tokio::sync::watch::Sender<()>,
+}
+
 pub struct RuntimeInner {
+    pub meeting_settings: Option<Settings>,
     pub settings: Settings,
+    pub recording_clock: RecordingClock,
     pub session_phase: SessionPhase,
     pub current_session: Option<SessionRecord>,
     pub ai_status: AiRequestStatus,
@@ -652,9 +724,14 @@ pub struct RuntimeInner {
     pub mic_status: ChannelStatus,
     pub sys_status: ChannelStatus,
     pub mic_stop_flags: HashMap<String, Arc<AtomicBool>>,
+    pub capture_tasks: Option<tokio::sync::watch::Sender<()>>,
+    pub pending_captures: Vec<PendingCapture>,
     pub stt_warned: bool,
-    pub last_auto_answer_at: Option<Instant>,
-    pub last_auto_question: Option<String>,
+    pub recent_auto: Vec<(Instant, String)>,
+    pub latest_auto_at: Option<DateTime<Utc>>,
+    pub pending_auto: Option<crate::ai::PendingAuto>,
+    pub partial_turn: Option<crate::ai::PendingAuto>,
+    pub active_is_auto: bool,
     pub mounted_context: Option<MountedContext>,
     pub pending_snapshot: Option<PendingSnapshot>,
     pub snapshot_blobs: HashMap<String, Vec<u8>>,
@@ -663,7 +740,10 @@ pub struct RuntimeInner {
 pub struct AppState {
     pub inner: Mutex<RuntimeInner>,
     pub context_lock: Mutex<()>,
+    pub pointer_lock: Mutex<()>,
+    pub auto_worker: Mutex<()>,
     pub archive_lock: Mutex<()>,
+    pub review_jobs: Mutex<HashMap<String, (String, Arc<CancelHandle>)>>,
     pub http: reqwest::Client,
 }
 
@@ -685,7 +765,9 @@ impl AppState {
 
         Self {
             inner: Mutex::new(RuntimeInner {
+                meeting_settings: None,
                 settings,
+                recording_clock: RecordingClock::default(),
                 session_phase: SessionPhase::Idle,
                 current_session: None,
                 ai_status: AiRequestStatus::Idle,
@@ -702,15 +784,23 @@ impl AppState {
                 mic_status: ChannelStatus::Unavailable,
                 sys_status: ChannelStatus::Unavailable,
                 mic_stop_flags: HashMap::new(),
+                capture_tasks: None,
+                pending_captures: Vec::new(),
                 stt_warned: false,
-                last_auto_answer_at: None,
-                last_auto_question: None,
+                recent_auto: Vec::new(),
+                latest_auto_at: None,
+                pending_auto: None,
+                partial_turn: None,
+                active_is_auto: false,
                 mounted_context: None,
                 pending_snapshot: None,
                 snapshot_blobs: HashMap::new(),
             }),
             context_lock: Mutex::new(()),
+            pointer_lock: Mutex::new(()),
+            auto_worker: Mutex::new(()),
             archive_lock: Mutex::new(()),
+            review_jobs: Mutex::new(HashMap::new()),
             http,
         }
     }

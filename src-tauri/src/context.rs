@@ -32,7 +32,7 @@ pub fn context_packs_path(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(base.join("context_packs.json"))
 }
 
-fn atomic_write_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
+pub(crate) fn atomic_write_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let parent = path
         .parent()
         .ok_or_else(|| format!("Invalid target path: {}", path.display()))?;
@@ -444,6 +444,39 @@ pub fn current_llm_destination(settings: &Settings) -> LlmDestination {
     }
 }
 
+impl crate::state::RuntimeInner {
+    pub fn detach_context(&mut self) -> Option<MountedContext> {
+        self.clear_automatic();
+        let mounted = self.mounted_context.take()?;
+        if let Some(request) = mounted.in_flight.upgrade() {
+            request.cancel();
+        }
+        Some(mounted)
+    }
+
+    pub fn context_source_changed(&mut self, id: &str, updated: Option<&ContextPack>) -> bool {
+        let Some(mounted) = self.mounted_context.as_ref() else { return false };
+        if mounted.pack_id != id && !mounted.source_ids.iter().any(|source| source == id) {
+            return false;
+        }
+        // A meeting template approved the exact set of versions as one unit.
+        // Only a direct mount can follow a local edit, and cloud consent expires.
+        let Some(mut mounted) = self.detach_context() else { return false };
+        if let Some(pack) = updated.filter(|p| mounted.source_ids.is_empty() && !p.over_budget) {
+            mounted.pack_updated_at = pack.updated_at.clone();
+            mounted.title = pack.title.clone();
+            mounted.source_label = pack.source_label.clone();
+            mounted.content = pack.content.clone();
+            mounted.estimated_tokens = pack.estimated_tokens;
+            mounted.redacted_count = pack.redacted_count;
+            mounted.cloud_consent_destination = None;
+            mounted.in_flight = Default::default();
+            self.mounted_context = Some(mounted);
+        }
+        true
+    }
+}
+
 pub fn build_mounted_meta(
     mounted: Option<&MountedContext>,
     settings: &Settings,
@@ -589,22 +622,22 @@ mod tests {
 
     #[test]
     fn redacts_multi_field_quoted_spaced_and_is_idempotent() {
-        let raw = concat!(
+        let sample = format!("sk-{}", "x".repeat(16));
+        let raw = format!("{}Key: {sample}", concat!(
             "api_key=sk-proj-exampleSecretKey123456, password=\"my secret pass\"; ",
             "token='abc 12345'\n",
             "{\"client_secret\": \"top secret val\", \"bearer_note\": \"keep\"}\n",
             "Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.abcdef\n",
             "Note: keep normal text and token budget 4000\n",
-            "Key: sk-1234567890abcdef"
-        );
-        let (once, count_once) = redact_secrets(raw);
+        ));
+        let (once, count_once) = redact_secrets(&raw);
         assert_eq!(count_once, 6);
         assert!(!once.contains("exampleSecretKey123456"));
         assert!(!once.contains("my secret pass"));
         assert!(!once.contains("abc 12345"));
         assert!(!once.contains("top secret val"));
         assert!(!once.contains("eyJhbGciOiJIUzI1NiJ9"));
-        assert!(!once.contains("sk-1234567890abcdef"));
+        assert!(!once.contains(&sample));
         assert!(once.contains("keep normal text and token budget 4000"));
         assert!(once.contains("\"my secret pass\"") == false);
         assert!(once.contains("\"[REDACTED_SECRET]\""));
@@ -619,7 +652,7 @@ mod tests {
 
     #[test]
     fn estimates_budget_without_silent_truncation() {
-        let repeated = "信达迁移 UAT validation ".repeat(600);
+        let repeated = "示例迁移 UAT validation ".repeat(600);
         let preview = preview_content(&repeated).unwrap();
         assert!(preview.estimated_tokens > CONTEXT_TOKEN_BUDGET);
         assert!(preview.over_budget);
@@ -712,6 +745,8 @@ mod tests {
         assert!(dest.configured);
 
         let mounted = MountedContext {
+            source_ids: Vec::new(),
+            in_flight: Default::default(),
             pack_id: "p1".into(),
             pack_updated_at: "2026-12-28T00:00:00Z".into(),
             title: "Brief".into(),

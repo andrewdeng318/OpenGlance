@@ -55,18 +55,55 @@ fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
         fs::create_dir_all(parent)
             .map_err(|e| format!("Failed to create directory {}: {e}", parent.display()))?;
     }
-    let mut tmp_name = path
-        .file_name()
-        .map(|n| n.to_os_string())
-        .unwrap_or_default();
-    tmp_name.push(".tmp");
-    let tmp = path.with_file_name(tmp_name);
-    fs::write(&tmp, bytes).map_err(|e| format!("Write failed for {}: {e}", path.display()))?;
-    if let Err(e) = fs::rename(&tmp, path) {
-        let _ = fs::remove_file(&tmp);
-        return Err(format!("Rename failed for {}: {e}", path.display()));
+    crate::context::atomic_write_private(path, bytes)
+}
+
+fn snapshot_folder(root: &Path) -> Result<PathBuf, String> {
+    let folder = root.join("snapshots");
+    for part in [root, folder.as_path()] {
+        match fs::symlink_metadata(part) {
+            Ok(meta) if meta.is_dir() => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            _ => return Err("Invalid snapshot directory.".into()),
+        }
+    }
+    Ok(folder)
+}
+
+// An archive may also contain manually added files. Only remove our own numbered images.
+fn remove_snapshots(root: &Path) -> Result<(), String> {
+    use std::io::ErrorKind;
+    let folder = snapshot_folder(root)?;
+    match fs::read_dir(&folder) {
+        Err(e) if e.kind() == ErrorKind::NotFound => {}
+        Err(e) => return Err(e.to_string()),
+        Ok(entries) => {
+            for entry in entries {
+                let entry = entry.map_err(|e| e.to_string())?;
+                let name = entry.file_name();
+                if let Some(index) = name.to_str()
+                    .and_then(|n| n.strip_prefix("snap-"))
+                    .and_then(|n| n.strip_suffix(".png"))
+                    && index.len() >= 3 && index.bytes().all(|b| b.is_ascii_digit())
+                    && entry.file_type().map_err(|e| e.to_string())?.is_file()
+                {
+                    fs::remove_file(entry.path()).map_err(|e| e.to_string())?;
+                }
+            }
+        }
+    }
+    for path in [folder.as_path(), root] {
+        if let Err(e) = fs::remove_dir(path)
+            && !matches!(e.kind(), ErrorKind::NotFound | ErrorKind::DirectoryNotEmpty)
+        {
+            return Err(e.to_string());
+        }
     }
     Ok(())
+}
+
+fn valid_id(id: &str) -> bool {
+    uuid::Uuid::parse_str(id).is_ok_and(|parsed| parsed.to_string() == id)
 }
 
 fn render_markdown(session: &SessionRecord, save_transcripts: bool, save_answers: bool) -> String {
@@ -76,8 +113,20 @@ fn render_markdown(session: &SessionRecord, save_transcripts: bool, save_answers
     if let Some(ended) = session.ended_at {
         out.push_str(&format!("- Ended: `{}`\n", ended.to_rfc3339()));
     }
+    if let Some(template) = &session.template {
+        out.push_str(&format!("- Template: {}\n",template.name));
+        out.push_str(&format!("- Recap sections: {}\n",serde_json::to_string(&template.sections).unwrap_or_default()));
+    }
     out.push_str(&format!("- Mode: `{:?}`\n\n", session.mode));
 
+    if save_transcripts {
+        match session.transcription_issue {
+            Some(crate::state::TranscriptionIssue::Interrupted) =>
+                out.push_str("> Audio input was interrupted. The transcript may be incomplete.\n\n"),
+            Some(_) => out.push_str("> Some speech could not be transcribed before the meeting was saved.\n\n"),
+            None => {}
+        }
+    }
     if save_transcripts && !session.segments.is_empty() {
         out.push_str("## Transcript\n\n");
         for seg in &session.segments {
@@ -110,7 +159,11 @@ fn render_markdown(session: &SessionRecord, save_transcripts: bool, save_answers
                 "- Provider: `{}` / `{}` · Status: `{:?}`\n",
                 snap.provider_label, snap.model, snap.status
             ));
-            out.push_str(&format!("- Question: {}\n\n", snap.question));
+            if save_answers && !snap.question.is_empty() {
+                out.push_str(&format!("- Question: {}\n\n", snap.question));
+            } else {
+                out.push('\n');
+            }
             if save_answers && !snap.observations.is_empty() {
                 out.push_str(&snap.observations);
                 out.push_str("\n\n");
@@ -153,31 +206,12 @@ pub fn persist_session(
     settings: &Settings,
     snapshot_blobs: &HashMap<String, Vec<u8>>,
 ) -> (ArchiveOutcome, HashMap<String, (Option<String>, Option<String>)>) {
-    if !settings.export_json && !settings.export_markdown {
-        return (
-            ArchiveOutcome {
-                status: ArchiveStatus::Failed,
-                session_id: session.session_id.clone(),
-                local_path: None,
-                mirror_path: None,
-                message: "Enable at least one save format (JSON or Markdown) in Archive & Privacy."
-                    .into(),
-                mirror_copied: false,
-                mirror_excluded_snapshots: false,
-                mirror_error: None,
-                snapshot_error: None,
-                missing_format: true,
-                local_write_error: None,
-            },
-            HashMap::new(),
-        );
-    }
-
     let dir = match sessions_dir(app) {
         Ok(d) => d,
         Err(err) => {
             return (
                 ArchiveOutcome {
+                    transcription_issue: None,
                     status: ArchiveStatus::Failed,
                     session_id: session.session_id.clone(),
                     local_path: None,
@@ -204,21 +238,30 @@ pub fn persist_session_in_dir(
     settings: &Settings,
     snapshot_blobs: &HashMap<String, Vec<u8>>,
 ) -> (ArchiveOutcome, HashMap<String, (Option<String>, Option<String>)>) {
-    if !settings.export_json && !settings.export_markdown {
+    let missing_format = !settings.export_json && !settings.export_markdown;
+    let ephemeral = session.template.as_ref().is_some_and(|t| t.ephemeral);
+    if ephemeral || missing_format || !valid_id(&session.session_id) {
+        let message = if ephemeral {
+            "This meeting is live only."
+        } else if missing_format {
+            "Enable at least one save format (JSON or Markdown) in Archive & Privacy."
+        } else {
+            "Invalid session ID."
+        };
         return (
             ArchiveOutcome {
+                transcription_issue: None,
                 status: ArchiveStatus::Failed,
                 session_id: session.session_id.clone(),
                 local_path: None,
                 mirror_path: None,
-                message: "Enable at least one save format (JSON or Markdown) in Archive & Privacy."
-                    .into(),
+                message: message.into(),
                 mirror_copied: false,
                 mirror_excluded_snapshots: false,
                 mirror_error: None,
                 snapshot_error: None,
-                missing_format: true,
-                local_write_error: None,
+                missing_format,
+                local_write_error: (!missing_format).then(|| message.into()),
             },
             HashMap::new(),
         );
@@ -227,10 +270,12 @@ pub fn persist_session_in_dir(
     let mut filtered = session.clone();
     if !settings.save_transcripts {
         filtered.segments.clear();
+        filtered.transcription_issue = None;
     }
     if !settings.save_answers {
         filtered.answers.clear();
         for snap in &mut filtered.snapshots {
+            snap.question.clear();
             snap.observations.clear();
             snap.answer_id = None;
             snap.request_id = None;
@@ -241,10 +286,10 @@ pub fn persist_session_in_dir(
     let stem = format!(
         "session-{}-{}",
         filtered.started_at.format("%Y%m%d-%H%M%S"),
-        &filtered.session_id[..8.min(filtered.session_id.len())]
+        filtered.session_id
     );
 
-    let mut partial_failure = false;
+    let mut partial_failure = filtered.transcription_issue.is_some();
     let mut snapshot_note = String::new();
     let mut snapshot_error: Option<String> = None;
     let mut archived_updates: HashMap<String, (Option<String>, Option<String>)> = HashMap::new();
@@ -263,45 +308,39 @@ pub fn persist_session_in_dir(
         let mut image_failed = Vec::new();
         for snap in &mut filtered.snapshots {
             if settings.snapshot_archive_mode == SnapshotArchiveMode::ImageAndSummary {
-                let rel = snap.image_rel_path.clone().unwrap_or_else(|| {
-                    format!("{stem}/snapshots/snap-{seq:03}.png")
-                });
+                let name = format!("snap-{seq:03}.png");
+                let rel = format!("{stem}/snapshots/{name}");
                 seq += 1;
-                let target = dir.join(&rel);
-                let existed_before = target.exists();
-                let write_ok = if let Some(bytes) = snapshot_blobs.get(&snap.snapshot_id) {
-                    match atomic_write(&target, bytes) {
-                        Ok(()) => {
-                            if !existed_before {
-                                newly_written_images.push(target.clone());
-                            }
-                            true
+                let write = snapshot_folder(&dir.join(&stem)).and_then(|folder| {
+                    let target = folder.join(name);
+                    let existing = match fs::symlink_metadata(&target) {
+                        Ok(meta) if meta.is_file() => true,
+                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+                        _ => return Err("Invalid snapshot file.".into()),
+                    };
+                    if let Some(bytes) = snapshot_blobs.get(&snap.snapshot_id) {
+                        atomic_write(&target, bytes)?;
+                        if !existing {
+                            newly_written_images.push(target);
                         }
-                        Err(err) => {
-                            partial_failure = true;
-                            snapshot_note = format!(" Snapshot image write failed: {err}");
-                            snapshot_error = Some(err);
-                            false
-                        }
+                    } else if !existing || snap.image_rel_path.as_deref() != Some(&rel) {
+                        return Err("Snapshot image data missing.".into());
                     }
-                } else if target.exists() {
-                    true
-                } else {
+                    Ok(())
+                });
+                if let Err(err) = write {
                     partial_failure = true;
-                    snapshot_note = " Snapshot image data missing.".into();
-                    snapshot_error = Some("Snapshot image data missing.".into());
-                    false
-                };
-                if write_ok {
-                    snap.image_rel_path = Some(rel.clone());
-                    snap.archived = true;
-                    snap.archived_path = Some(rel.clone());
-                    archived_updates.insert(snap.snapshot_id.clone(), (Some(rel.clone()), Some(rel)));
-                } else {
+                    snapshot_note = format!(" Snapshot image write failed: {err}");
+                    snapshot_error = Some(err);
                     snap.image_rel_path = None;
                     snap.archived = false;
                     snap.archived_path = None;
                     image_failed.push(snap.snapshot_id.clone());
+                } else {
+                    snap.image_rel_path = Some(rel.clone());
+                    snap.archived = true;
+                    snap.archived_path = Some(rel.clone());
+                    archived_updates.insert(snap.snapshot_id.clone(), (Some(rel.clone()), Some(rel)));
                 }
             } else {
                 let fallback_rel = if settings.export_json {
@@ -340,6 +379,7 @@ pub fn persist_session_in_dir(
                 let msg = format!("Failed to serialize session JSON: {err}");
                 return (
                     ArchiveOutcome {
+                        transcription_issue: None,
                         status: ArchiveStatus::Failed,
                         session_id: session.session_id.clone(),
                         local_path: None,
@@ -364,6 +404,7 @@ pub fn persist_session_in_dir(
             }
             return (
                 ArchiveOutcome {
+                    transcription_issue: None,
                     status: ArchiveStatus::Failed,
                     session_id: session.session_id.clone(),
                     local_path: None,
@@ -395,6 +436,7 @@ pub fn persist_session_in_dir(
                 }
                 return (
                     ArchiveOutcome {
+                        transcription_issue: None,
                         status: ArchiveStatus::Failed,
                         session_id: session.session_id.clone(),
                         local_path: None,
@@ -421,19 +463,12 @@ pub fn persist_session_in_dir(
     }
 
     // Only remove stale snapshot attachments after local session files are safely written.
-    if cleanup_stale_snapshot_dirs && local_saved.is_some() && local_write_error.is_none() {
-        let snap_dir = dir.join(&stem).join("snapshots");
-        if snap_dir.is_dir() {
-            if let Err(err) = fs::remove_dir_all(&snap_dir) {
-                partial_failure = true;
-                snapshot_error = Some(format!("Failed to remove old snapshot images: {err}"));
-                snapshot_note = format!(" Failed to remove old snapshot images: {err}");
-            }
-        }
-        let attach_dir = dir.join(&stem);
-        if attach_dir.is_dir() {
-            let _ = fs::remove_dir(&attach_dir);
-        }
+    if cleanup_stale_snapshot_dirs && local_saved.is_some() && local_write_error.is_none()
+        && let Err(err) = remove_snapshots(&dir.join(&stem))
+    {
+        partial_failure = true;
+        snapshot_error = Some(format!("Failed to remove old snapshot images: {err}"));
+        snapshot_note = format!(" Failed to remove old snapshot images: {err}");
     }
 
     let mut mirror_status_note = String::new();
@@ -519,6 +554,7 @@ pub fn persist_session_in_dir(
 
     (
         ArchiveOutcome {
+            transcription_issue: filtered.transcription_issue,
             status: if partial_failure {
                 ArchiveStatus::PartialFailure
             } else {
@@ -545,7 +581,7 @@ fn parse_markdown_summary(raw: &str) -> Option<SessionSummary> {
     let mut lines = raw.lines();
     let first = lines.next()?.trim();
     let session_id = first.strip_prefix("# OpenGlance Session ")?.trim().to_string();
-    if session_id.is_empty() {
+    if !valid_id(&session_id) {
         return None;
     }
     let mut started_at: Option<DateTime<Utc>> = None;
@@ -555,8 +591,22 @@ fn parse_markdown_summary(raw: &str) -> Option<SessionSummary> {
     let mut answer_count = 0usize;
     let mut snapshot_count = 0usize;
 
+    let mut section = None;
     for line in lines {
         let trimmed = line.trim();
+        if let Some(title) = trimmed.strip_prefix("## ") {
+            section = Some(title);
+            continue;
+        }
+        if let Some(title) = section {
+            match title {
+                "Transcript" if trimmed.starts_with("- **[") => segment_count += 1,
+                "Answers" if trimmed.starts_with("### Q:") => answer_count += 1,
+                "Snapshots" if trimmed.starts_with("### Snapshot ") => snapshot_count += 1,
+                _ => {}
+            }
+            continue;
+        }
         if let Some(rest) = trimmed.strip_prefix("- Started: `") {
             if let Some(ts) = rest.strip_suffix('`') {
                 started_at = DateTime::parse_from_rfc3339(ts)
@@ -577,12 +627,6 @@ fn parse_markdown_summary(raw: &str) -> Option<SessionSummary> {
                     _ => ModelMode::Local,
                 };
             }
-        } else if trimmed.starts_with("- **[") {
-            segment_count += 1;
-        } else if trimmed.starts_with("### Q:") {
-            answer_count += 1;
-        } else if trimmed.starts_with("### Snapshot ") {
-            snapshot_count += 1;
         }
     }
 
@@ -602,47 +646,86 @@ pub fn list_sessions(app: &AppHandle) -> Result<Vec<SessionSummary>, String> {
     list_sessions_in_dir(&dir)
 }
 
-fn list_sessions_in_dir(dir: &Path) -> Result<Vec<SessionSummary>, String> {
-    let mut by_id: HashMap<String, SessionSummary> = HashMap::new();
-    let mut md_candidates: Vec<PathBuf> = Vec::new();
-    let entries = fs::read_dir(dir).map_err(|e| e.to_string())?;
-    for entry in entries.flatten() {
-        let path = entry.path();
-        match path.extension().and_then(|s| s.to_str()) {
-            Some("json") => {
-                let Ok(raw) = fs::read_to_string(&path) else {
-                    continue;
-                };
-                let Ok(session) = serde_json::from_str::<SessionRecord>(&raw) else {
-                    continue;
-                };
-                by_id.insert(
-                    session.session_id.clone(),
-                    SessionSummary {
-                        session_id: session.session_id,
-                        started_at: session.started_at,
-                        ended_at: session.ended_at,
-                        mode: session.mode,
-                        segment_count: session.segments.len(),
-                        answer_count: session.answers.len(),
-                        snapshot_count: session.snapshots.len(),
-                    },
-                );
-            }
-            Some("md") => md_candidates.push(path),
-            _ => {}
+#[derive(serde::Serialize)]
+#[serde(tag = "format", content = "data", rename_all = "lowercase")]
+pub enum SavedDetail {
+    Json(SessionRecord),
+    Markdown(String),
+}
+
+pub(crate) fn read_session_in_dir(dir: &Path, session_id: &str) -> Result<SavedDetail, String> {
+    if !valid_id(session_id) { return Err("Invalid session ID.".into()); }
+    let mut result = None;
+    visit_sessions(dir, Some(session_id), |summary, detail| {
+        if summary.session_id == session_id {
+            result = Some(detail);
         }
-    }
-    for md_path in md_candidates {
-        let Ok(raw) = fs::read_to_string(&md_path) else {
+    })?;
+    result.ok_or_else(|| "Saved session unavailable.".to_string())
+}
+
+// Only use files discovered in the local archive. A filename prefix is not an ID.
+fn visit_sessions(
+    dir: &Path,
+    filter: Option<&str>,
+    mut visit: impl FnMut(SessionSummary, SavedDetail),
+) -> Result<(), String> {
+    let mut pairs = HashMap::<PathBuf, [Option<std::time::SystemTime>; 2]>::new();
+    for entry in fs::read_dir(dir).map_err(|e| e.to_string())?.flatten() {
+        if !entry.file_type().is_ok_and(|t| t.is_file()) {
             continue;
+        }
+        let path = entry.path();
+        let idx = match path.extension().and_then(|s| s.to_str()) {
+            Some("json") => 0,
+            Some("md") => 1,
+            _ => continue,
         };
-        if let Some(summary) = parse_markdown_summary(&raw) {
-            by_id.entry(summary.session_id.clone()).or_insert(summary);
+        if filter.is_some_and(|id| !entry.file_name().to_string_lossy().contains(&id[..8])) {
+            continue;
+        }
+        let stamp = entry.metadata().and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH);
+        pairs.entry(path.with_extension("json")).or_default()[idx] = Some(stamp);
+    }
+    // Visit older duplicate exports first so both the list and detail use the newest.
+    let mut pairs: Vec<_> = pairs.into_iter().collect();
+    pairs.sort_unstable_by(|(pa, a), (pb, b)| a.iter().max().cmp(&b.iter().max()).then(pa.cmp(pb)));
+    for (path, [json_time, md_time]) in pairs {
+        let json = json_time.and_then(|_| fs::read(&path).ok())
+            .and_then(|bytes| serde_json::from_slice::<SessionRecord>(&bytes).ok())
+            .filter(|rec| valid_id(&rec.session_id));
+        // A newer Markdown-only save may exclude previously exported content.
+        if (json.is_none() || md_time >= json_time)
+            && let Some(raw) = md_time.and_then(|_| fs::read_to_string(path.with_extension("md")).ok())
+            && let Some(summary) = parse_markdown_summary(&raw)
+            && !json.as_ref().is_some_and(|s| s.session_id == summary.session_id && render_markdown(s, true, true) == raw)
+        {
+            let same = json.as_ref().is_some_and(|s| s.session_id == summary.session_id);
+            visit(summary, SavedDetail::Markdown(raw));
+            if same { continue; }
+        }
+        if let Some(session) = json {
+            visit(SessionSummary {
+                session_id: session.session_id.clone(),
+                started_at: session.started_at,
+                ended_at: session.ended_at,
+                mode: session.mode.clone(),
+                segment_count: session.segments.len(),
+                answer_count: session.answers.len(),
+                snapshot_count: session.snapshots.len(),
+            }, SavedDetail::Json(session));
         }
     }
+    Ok(())
+}
+
+fn list_sessions_in_dir(dir: &Path) -> Result<Vec<SessionSummary>, String> {
+    let mut by_id = HashMap::new();
+    visit_sessions(dir, None, |summary, _| {
+        by_id.insert(summary.session_id.clone(), summary);
+    })?;
     let mut items: Vec<SessionSummary> = by_id.into_values().collect();
-    items.sort_by(|a, b| b.started_at.cmp(&a.started_at));
+    items.sort_by(|a, b| b.started_at.cmp(&a.started_at).then(a.session_id.cmp(&b.session_id)));
     Ok(items)
 }
 
@@ -655,78 +738,134 @@ pub fn delete_session(app: &AppHandle, session_id: &str) -> Result<bool, String>
     delete_session_in_dir(&dir, trimmed)
 }
 
-fn delete_session_in_dir(dir: &Path, session_id: &str) -> Result<bool, String> {
+pub(crate) fn delete_session_in_dir(dir: &Path, session_id: &str) -> Result<bool, String> {
+    if !valid_id(session_id) { return Err("Invalid session ID.".into()); }
     let mut matched_files: Vec<PathBuf> = Vec::new();
-    let mut matched_dirs: Vec<PathBuf> = Vec::new();
+    let mut matched_dirs = Vec::new();
     let entries = fs::read_dir(dir).map_err(|e| e.to_string())?;
-    for entry in entries.flatten() {
+    for entry in entries {
+        let entry = entry.map_err(|e| e.to_string())?;
+        if !entry.file_type().map_err(|e| e.to_string())?.is_file() {
+            continue;
+        }
         let path = entry.path();
-        match path.extension().and_then(|s| s.to_str()) {
-            Some("json") => {
-                let Ok(raw) = fs::read_to_string(&path) else {
-                    continue;
-                };
-                let Ok(rec) = serde_json::from_str::<SessionRecord>(&raw) else {
-                    continue;
-                };
-                if rec.session_id == session_id {
-                    matched_files.push(path.clone());
-                    let md_path = path.with_extension("md");
-                    if md_path.exists() {
-                        matched_files.push(md_path);
-                    }
-                    if let Some(stem) = path.file_stem() {
-                        let attach_dir = dir.join(stem);
-                        if attach_dir.is_dir() {
-                            matched_dirs.push(attach_dir);
-                        }
-                    }
-                }
+        let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else { continue };
+        if !stem.contains(&session_id[..8]) {
+            continue;
+        }
+        let matches = match path.extension().and_then(|s| s.to_str()) {
+            Some("json") => serde_json::from_slice::<SessionRecord>(
+                &fs::read(&path).map_err(|e| e.to_string())?,
+            ).is_ok_and(|rec| rec.session_id == session_id),
+            Some("md") => fs::read_to_string(&path).map_err(|e| e.to_string())?
+                .lines().next().is_some_and(|line| line.trim() == format!("# OpenGlance Session {session_id}")),
+            _ => false,
+        };
+        if matches {
+            if stem.starts_with("session-")
+                && (stem.ends_with(session_id) || stem.ends_with(&session_id[..8]))
+            {
+                matched_dirs.push(dir.join(stem));
             }
-            Some("md") => {
-                let Ok(raw) = fs::read_to_string(&path) else {
-                    continue;
-                };
-                if let Some(first_line) = raw.lines().next() {
-                    if first_line.trim() == format!("# OpenGlance Session {session_id}") {
-                        if let Some(stem) = path.file_stem() {
-                            let attach_dir = dir.join(stem);
-                            if attach_dir.is_dir() {
-                                matched_dirs.push(attach_dir);
-                            }
-                        }
-                        matched_files.push(path);
-                    }
-                }
-            }
-            _ => {}
+            matched_files.push(path);
         }
     }
 
-    let mut deleted = false;
-    matched_files.sort();
-    matched_files.dedup();
-    for target in matched_files {
-        if target.exists() {
-            fs::remove_file(&target).map_err(|e| e.to_string())?;
-            deleted = true;
-        }
+    if matched_files.is_empty() {
+        return Ok(false);
     }
+    // Keep the record available for retry if image removal fails.
     matched_dirs.sort();
     matched_dirs.dedup();
     for target_dir in matched_dirs {
-        if target_dir.is_dir() {
-            fs::remove_dir_all(&target_dir).map_err(|e| e.to_string())?;
-            deleted = true;
-        }
+        remove_snapshots(&target_dir)?;
     }
-    Ok(deleted)
+    crate::review::remove(dir, session_id)?;
+    for target in matched_files {
+        fs::remove_file(&target).map_err(|e| e.to_string())?;
+    }
+    Ok(true)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::state::{AiRequestStatus, AnswerRecord, SnapshotRecord, TranscriptSegment};
+
+    #[test]
+    fn same_second_same_prefix_sessions_remain_independent() {
+        let dir = std::env::temp_dir().join(format!("og-pair-{}", uuid::Uuid::new_v4()));
+        let mirror = dir.join("mirror");
+        fs::create_dir_all(&mirror).unwrap();
+        let mut a = SessionRecord::new(ModelMode::Local);
+        a.session_id = "12345678-aaaa-bbbb-cccc-000000000001".into();
+        let mut b = a.clone();
+        b.session_id = "12345678-aaaa-bbbb-cccc-000000000002".into();
+        for (rec, label) in [(&mut a, "First"), (&mut b, "Second")] {
+            rec.segments.push(TranscriptSegment {
+                segment_id: "seg".into(), channel: "microphone".into(),
+                text: label.into(), timestamp: rec.started_at,
+            });
+        }
+        let settings = Settings {
+            export_json: true, export_markdown: true, save_transcripts: true,
+            mirror_folder: Some(mirror.to_string_lossy().into_owned()),
+            ..Default::default()
+        };
+        for rec in [&a, &b, &a] {
+            let (out, _) = persist_session_in_dir(&dir, rec, &settings, &HashMap::new());
+            assert_eq!(out.status, ArchiveStatus::Saved);
+        }
+        for base in [&dir, &mirror] {
+            assert_eq!(list_sessions_in_dir(base).unwrap().len(), 2);
+            for rec in [&a, &b] {
+                let SavedDetail::Json(saved) = read_session_in_dir(base, &rec.session_id).unwrap() else {panic!()};
+                assert_eq!(saved.segments[0].text, rec.segments[0].text);
+            }
+        }
+        assert!(delete_session_in_dir(&dir, &a.session_id).unwrap());
+        assert!(read_session_in_dir(&dir, &a.session_id).is_err());
+        assert!(read_session_in_dir(&dir, &b.session_id).is_ok());
+        assert!(read_session_in_dir(&mirror, &a.session_id).is_ok());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn deleting_a_meeting_keeps_unrelated_attachment_files() {
+        let dir = std::env::temp_dir().join(format!("og-keep-{}", uuid::Uuid::new_v4()));
+        let rec = SessionRecord::new(ModelMode::Local);
+        let settings = Settings { export_json: true, ..Default::default() };
+        let (out, _) = persist_session_in_dir(&dir, &rec, &settings, &HashMap::new());
+        let folder = PathBuf::from(out.local_path.unwrap()).with_extension("");
+        let images = folder.join("snapshots");
+        fs::create_dir_all(&images).unwrap();
+        fs::write(folder.join("user.txt"), b"keep").unwrap();
+        fs::write(images.join("custom.png"), b"keep").unwrap();
+        fs::write(images.join("snap-001.png"), b"fixture").unwrap();
+        assert!(delete_session_in_dir(&dir, &rec.session_id).unwrap());
+        assert!(!images.join("snap-001.png").exists());
+        assert!(images.join("custom.png").exists());
+        assert!(folder.join("user.txt").exists());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn archive_writes_private_files_and_leaves_existing_temp_files_alone() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("og-private-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("record.json");
+        let temp = dir.join("record.json.tmp");
+        fs::write(&temp, b"keep").unwrap();
+        for text in [b"old", b"new"] {
+            atomic_write(&file, text).unwrap();
+            assert_eq!(fs::read(&file).unwrap(), text);
+            assert_eq!(fs::read(&temp).unwrap(), b"keep");
+            assert_eq!(file.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn deletes_only_matching_full_session_id() {
@@ -742,14 +881,63 @@ mod tests {
         let p2 = dir.join("session-2-12345678.json");
         let m2 = dir.join("session-2-12345678.md");
         atomic_write(&p1, serde_json::to_vec(&s1).unwrap().as_slice()).unwrap();
-        atomic_write(&m1, b"# s1").unwrap();
+        atomic_write(&m1, render_markdown(&s1, true, true).as_bytes()).unwrap();
         atomic_write(&p2, serde_json::to_vec(&s2).unwrap().as_slice()).unwrap();
-        atomic_write(&m2, b"# s2").unwrap();
+        atomic_write(&m2, render_markdown(&s2, true, true).as_bytes()).unwrap();
+        assert!(matches!(read_session_in_dir(&dir, &s2.session_id), Ok(SavedDetail::Json(s)) if s.session_id == s2.session_id));
+        assert!(read_session_in_dir(&dir, "12345678").is_err());
+        assert!(read_session_in_dir(&dir, "../bad").is_err());
+        assert!(read_session_in_dir(&dir, "12345678-aaaa-bbbb-cccc-000000000003").is_err());
 
         assert!(delete_session_in_dir(&dir, &s1.session_id).unwrap());
         assert!(!p1.exists() && !m1.exists());
         assert!(p2.exists() && m2.exists());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn invalid_id_never_creates_a_file_and_markdown_body_cannot_replace_the_header() {
+        let dir = std::env::temp_dir().join(format!("og-invalid-{}", uuid::Uuid::new_v4()));
+        let mut rec = SessionRecord::new(ModelMode::Local);
+        let mut md = render_markdown(&rec, true, true);
+        md.push_str("## Answers\n\n### Q: Mock\n\n- Mode: `Cloud`\n- Started: `bad date`\n");
+        let summary = parse_markdown_summary(&md).unwrap();
+        assert_eq!(summary.mode, ModelMode::Local);
+        assert_eq!(summary.answer_count, 1);
+        rec.session_id = "../../not-valid".into();
+        let (result, _) = persist_session_in_dir(&dir, &rec, &Settings::default(), &HashMap::new());
+        assert_eq!(result.status, ArchiveStatus::Failed);
+        assert!(!result.missing_format && !dir.exists());
+    }
+
+    #[test]
+    fn newer_markdown_and_symlink_isolation() {
+        let dir = std::env::temp_dir().join(format!("og-reopen-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let mut session = SessionRecord::new(ModelMode::Local);
+        let prefix = &session.session_id[..8];
+        let path = dir.join(format!("session-export-{prefix}.json"));
+        session.segments.push(TranscriptSegment {
+            segment_id: "a".into(),
+            channel: "microphone".into(),
+            text: "excluded test content".into(),
+            timestamp: Utc::now(),
+        });
+        atomic_write(&path, &serde_json::to_vec(&session).unwrap()).unwrap();
+        let md = path.with_extension("md");
+        atomic_write(&md, render_markdown(&session, false, false).as_bytes()).unwrap();
+        assert!(matches!(read_session_in_dir(&dir, &session.session_id), Ok(SavedDetail::Markdown(raw)) if !raw.contains("excluded test content")));
+        assert_eq!(list_sessions_in_dir(&dir).unwrap()[0].segment_count, 0);
+        #[cfg(unix)]
+        {
+            let original = dir.join("other.data");
+            fs::rename(&path, &original).unwrap();
+            fs::remove_file(&md).unwrap();
+            std::os::unix::fs::symlink(&original, &path).unwrap();
+            assert!(read_session_in_dir(&dir, &session.session_id).is_err());
+            assert!(list_sessions_in_dir(&dir).unwrap().is_empty());
+        }
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -795,6 +983,8 @@ mod tests {
         assert_eq!(found_s1.mode, ModelMode::Hybrid);
         assert_eq!(found_s1.segment_count, 1);
         assert_eq!(found_s1.answer_count, 1);
+        assert!(matches!(read_session_in_dir(&dir, &s1.session_id), Ok(SavedDetail::Markdown(md)) if md.contains("Hello")));
+        assert!(matches!(read_session_in_dir(&dir, &s2.session_id), Ok(SavedDetail::Markdown(md)) if !md.contains("Hello")));
 
         assert!(delete_session_in_dir(&dir, &s1.session_id).unwrap());
         assert!(!m1.exists());
@@ -887,8 +1077,8 @@ mod tests {
         assert!(sessions.join(rel).exists());
 
         let stem = format!(
-            "session-{}-99999999",
-            session.started_at.format("%Y%m%d-%H%M%S")
+            "session-{}-{}",
+            session.started_at.format("%Y%m%d-%H%M%S"), session.session_id
         );
         let local_md = fs::read_to_string(sessions.join(format!("{stem}.md"))).unwrap();
         assert!(local_md.contains("## Snapshots"));
@@ -902,10 +1092,55 @@ mod tests {
         assert_eq!(mirror_json.answers[0].answer_id, "ans-text");
         assert!(!mirror.join(&stem).exists());
 
+        // A stale attachment path must never redirect a write outside the archive.
+        session.snapshots[0].image_rel_path = Some("../foreign.png".into());
+        let (resaved, _) = persist_session_in_dir(&sessions, &session, &settings, &blobs);
+        assert_eq!(resaved.status, ArchiveStatus::Saved);
+        assert!(!base.join("foreign.png").exists());
+        #[cfg(unix)]
+        {
+            let folder = sessions.join(&stem).join("snapshots");
+            let outside = base.join("outside");
+            fs::rename(&folder, &outside).unwrap();
+            std::os::unix::fs::symlink(&outside, &folder).unwrap();
+            blobs.insert("snap-1".to_string(), b"replacement".to_vec());
+            let (partial, _) = persist_session_in_dir(&sessions, &session, &settings, &blobs);
+            assert!(partial.snapshot_error.is_some());
+            assert!(delete_session_in_dir(&sessions, &session.session_id).is_err());
+            assert!(read_session_in_dir(&sessions, &session.session_id).is_ok());
+            assert_ne!(fs::read(outside.join("snap-001.png")).unwrap(), b"replacement");
+            fs::remove_file(folder).unwrap();
+        }
+
         assert!(delete_session_in_dir(&sessions, &session.session_id).unwrap());
         assert!(!sessions.join(&stem).exists());
 
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn partial_transcript_survives_reopening_and_respects_saving_preferences() {
+        use crate::state::TranscriptionIssue;
+        let dir = std::env::temp_dir().join(format!("og-final-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let mut session = SessionRecord::new(ModelMode::Local);
+        let mut settings = Settings::default();
+        settings.export_json = true;
+        settings.export_markdown = true;
+        for enabled in [true, false] {
+            settings.save_transcripts = enabled;
+            session.transcription_issue = Some(TranscriptionIssue::Timeout);
+            let (outcome, _) = persist_session_in_dir(&dir, &session, &settings, &HashMap::new());
+            let issue = enabled.then_some(TranscriptionIssue::Timeout);
+            assert_eq!(outcome.transcription_issue, issue);
+            assert_eq!(outcome.status, if enabled { ArchiveStatus::PartialFailure } else { ArchiveStatus::Saved });
+            let SavedDetail::Json(saved) = read_session_in_dir(&dir, &session.session_id).unwrap() else {
+                panic!("Missing JSON archive");
+            };
+            assert_eq!(saved.transcription_issue, issue);
+            assert_eq!(render_markdown(&saved, enabled, true).contains("could not be transcribed"), enabled);
+        }
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -944,8 +1179,8 @@ mod tests {
         assert!(img1.is_none());
         assert!(path1.is_some());
         let stem = format!(
-            "session-{}-88888888",
-            session.started_at.format("%Y%m%d-%H%M%S")
+            "session-{}-{}",
+            session.started_at.format("%Y%m%d-%H%M%S"), session.session_id
         );
         assert!(!dir.join(&stem).exists());
 
@@ -988,6 +1223,9 @@ mod tests {
         assert!(rec3.answers.is_empty());
         assert_eq!(rec3.snapshots.len(), 1);
         assert!(rec3.snapshots[0].observations.is_empty());
+        assert!(rec3.snapshots[0].question.is_empty());
+        let text = fs::read_to_string(dir.join(format!("{stem}.md"))).unwrap();
+        assert!(!text.contains("Check spec") && !text.contains("Looks consistent."));
         assert!(rec3.snapshots[0].answer_id.is_none());
 
         // Disabled mode removes both snapshots and snapshot-derived answers.
@@ -1081,8 +1319,8 @@ mod tests {
         assert!(!outcome.mirror_copied);
 
         let stem = format!(
-            "session-{}-66666666",
-            session.started_at.format("%Y%m%d-%H%M%S")
+            "session-{}-{}",
+            session.started_at.format("%Y%m%d-%H%M%S"), session.session_id
         );
         let saved: SessionRecord =
             serde_json::from_str(&fs::read_to_string(dir.join(format!("{stem}.json"))).unwrap())

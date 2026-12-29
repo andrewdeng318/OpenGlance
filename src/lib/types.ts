@@ -10,6 +10,26 @@ export type AiRequestStatus = 'idle' | 'queued' | 'streaming' | 'completed' | 'c
 export type ArchiveStatus = 'unsaved' | 'saving' | 'saved' | 'partial_failure' | 'failed';
 export type SnapshotArchiveMode = 'image_and_summary' | 'summary_only' | 'disabled';
 
+export interface MeetingTemplate {
+  id: 'interview' | 'interviewer' | 'client' | 'review' | 'team' | 'custom';
+  name: string;
+  source: AutoAnswerSource;
+  trigger: 'manual' | 'question' | 'response' | 'client';
+  sections: string[];
+  manual: boolean;
+  ephemeral: boolean;
+  cloud: boolean;
+}
+
+export interface MeetingStart {
+  template: MeetingTemplate;
+  instruction: string;
+  packs: Pick<ContextPack, 'id' | 'updatedAt'>[];
+  destinationKey: string;
+  expectedSystemMode: SystemAudioMode;
+  enableSystem: boolean;
+}
+
 export interface ShortcutConfig {
   toggleOverlay: string;
   resumeInteraction: string;
@@ -55,6 +75,7 @@ export interface Settings {
   mirrorFolder: string | null;
   saveTranscripts: boolean;
   saveAnswers: boolean;
+  autoLocalSummary: boolean;
   snapshotConfirmBeforeSend: boolean;
   snapshotArchiveMode: SnapshotArchiveMode;
 
@@ -178,10 +199,13 @@ export interface ShortcutRegistration {
 }
 
 export interface AppSnapshot {
+  template?: MeetingTemplate | null;
+  localDestination: LlmDestination;
   version: string;
   settings: Settings;
   sessionPhase: SessionPhase;
   sessionId: string | null;
+  recordingElapsedMs: number;
   segments: TranscriptSegment[];
   answers: AnswerRecord[];
   aiStatus: AiRequestStatus;
@@ -252,9 +276,40 @@ export interface ArchiveOutcome {
   mirrorExcludedSnapshots?: boolean;
   mirrorError?: string | null;
   snapshotError?: string | null;
+  transcriptionIssue?: 'timeout' | 'failed' | 'interrupted' | null;
   missingFormat?: boolean;
   localWriteError?: string | null;
 }
+
+export type ReviewScope = 'summary' | 'transcript' | 'all';
+export type ReviewAction =
+  | { kind: 'summarize'; automatic: boolean }
+  | { kind: 'ask'; scope: ReviewScope; question: string }
+  | { kind: 'edit'; text: string };
+
+export interface MeetingReview {
+  sessionId: string;
+  revision: string;
+  summary: string;
+  model: string;
+  edited: boolean;
+  sourceFingerprint?: string | null;
+  followups: { sourceFingerprint?: string | null; question: string; answer: string; scope: ReviewScope; model: string }[];
+}
+
+export type SavedDetail = { fingerprint: string; review: MeetingReview | null } & (
+  | { format: 'markdown'; data: string }
+  | { format: 'json'; data: {
+      template?: MeetingTemplate;
+      mode: ModelMode;
+      sessionId: string;
+      startedAt: string;
+      endedAt: string | null;
+      transcriptionIssue?: ArchiveOutcome['transcriptionIssue'];
+      segments: TranscriptSegment[];
+      answers: AnswerRecord[];
+      snapshots: { capturedAt: string; appName: string; windowTitle: string; question: string; observations: string }[];
+    } });
 
 export interface SessionSummary {
   sessionId: string;
