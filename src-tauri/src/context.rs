@@ -582,6 +582,13 @@ impl StoredPack {
     }
 }
 
+// Order the directory entries for the marker, index and pack library on macOS.
+pub(crate) fn sync_directory(dir: &Path) -> Result<(), String> {
+    #[cfg(unix)]
+    fs::File::open(dir).and_then(|f| f.sync_all()).map_err(|_| "storage")?;
+    Ok(())
+}
+
 // The private marker contains only an ID. The series index is the commit point.
 // Never drop a retained revision until its series has been durably removed.
 pub fn recover_unlink(path: &Path, exists: impl FnOnce(Uuid) -> Result<bool, String>) -> Result<(), String> {
@@ -597,22 +604,20 @@ pub fn recover_unlink(path: &Path, exists: impl FnOnce(Uuid) -> Result<bool, Str
         for p in &mut library { changed |= p.unlink(series); }
         if changed { save_packs_to_path(path, &library)?; }
     }
+    sync_directory(path.parent().ok_or("storage")?)?;
     fs::remove_file(pending).map_err(|_| "storage".into())
 }
 
 pub fn unlink_series(path: &Path, series: Uuid, commit: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
-    let mut library = load_packs_from_path(path)?;
+    let library = load_packs_from_path(path)?;
     if !library.iter().any(|p| p.pins.contains_key(&series)) { return commit(); }
     let pending = path.with_extension("pending-unlink");
     if pending.try_exists().map_err(|_| "storage")? { return Err("storage".into()); }
     atomic_write_private(&pending, series.as_bytes())?;
-    if let Err(err) = commit() {
-        fs::remove_file(pending).map_err(|_| "storage")?;
-        return Err(err);
-    }
-    for p in &mut library { p.unlink(series); }
-    save_packs_to_path(path, &library)?;
-    fs::remove_file(pending).map_err(|_| "storage".into())
+    sync_directory(path.parent().ok_or("storage")?)?;
+    // Keep the marker if an index write or sync fails. Recovery checks the actual index.
+    commit()?;
+    recover_unlink(path, |_| Ok(false))
 }
 
 pub fn references(path: &Path, series: Uuid, edit: Option<Pin>) -> Result<Vec<Reference>, String> {
@@ -761,7 +766,7 @@ mod tests {
         assert!(unlink_series(&path,b,|| Err("storage".into())).is_err());
         assert_eq!(references(&path,b,None).unwrap()[0].approved.as_ref().unwrap().content, v1.content);
         let marker = path.with_extension("pending-unlink");
-        fs::write(&marker, b.as_bytes()).unwrap();
+        assert!(marker.exists());
         recover_unlink(&path, |id| Ok(id == b)).unwrap();
         assert_eq!(references(&path,b,None).unwrap()[0].approved.as_ref().unwrap().content, v1.content);
         fs::write(&marker, b.as_bytes()).unwrap();

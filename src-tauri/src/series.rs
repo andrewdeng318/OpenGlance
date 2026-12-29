@@ -127,7 +127,10 @@ fn update(dir: &Path, expected: Option<Uuid>, change: Option<Change>) -> Result<
 
 fn update_with_packs(dir: &Path, expected: Option<Uuid>, change: Option<Change>, packs: &Path) -> Result<Library, String> {
     let mut lib = load(dir)?;
-    context::recover_unlink(packs, |id| Ok(lib.series.contains_key(&id)))?;
+    context::recover_unlink(packs, |id| {
+        context::sync_directory(dir)?;
+        Ok(lib.series.contains_key(&id))
+    })?;
     let Some(change) = change else { return Ok(lib) };
     if lib.revision != expected {
         return Err("stale".into());
@@ -162,7 +165,10 @@ fn update_with_packs(dir: &Path, expected: Option<Uuid>, change: Option<Change>,
             lib.vocabulary.remove(&id);
             lib.briefs.remove(&id);
             lib.titles.retain(|id, _| lib.members.contains_key(id));
-            context::unlink_series(packs, id, || save(dir, &mut lib))?;
+            context::unlink_series(packs, id, || {
+                save(dir, &mut lib)?;
+                context::sync_directory(dir)
+            })?;
             return Ok(lib);
         }
         Change::Assign { from, to, sessions } => {
@@ -443,7 +449,9 @@ pub async fn meeting_series(
 
 pub(crate) fn recover_materials(app: &AppHandle) -> Result<(), String> {
     context::recover_unlink(&context::context_packs_path(app)?, |id| {
-        Ok(load(&archive::sessions_dir(app)?)?.series.contains_key(&id))
+        let dir = archive::sessions_dir(app)?;
+        context::sync_directory(&dir)?;
+        Ok(load(&dir)?.series.contains_key(&id))
     })
 }
 
