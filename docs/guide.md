@@ -14,6 +14,16 @@ The system meter waits for actual playback before showing an active signal. Six 
 
 To verify audio-only capture, use a test Mac on 14.2 or later with screen access off. Start a system-only meeting and play a fictional phrase from a second process. Check that the system meter reacts and the system transcript contains the phrase. Pause, resume and repeat. Confirm that the microphone is inactive and that screen access remains off. Record the OS, outcome and any gaps on [issue #31](https://github.com/andrewdeng318/OpenGlance/issues/31). Do not attach recordings or device identifiers.
 
+## Call reminders
+
+On macOS 14.2 or later, open **Models & Audio → Call reminders**, enable the switch, select desktop apps and save settings. Reminders are off by default. The available apps are Zoom, Microsoft Teams and FaceTime. Browser tabs and unrecognized helper processes are outside the allowlist.
+
+OpenGlance checks local audio activity flags every two seconds while enabled. It does not read audio samples, window titles, attendees or calendar details for detection. It does not send activity to a model or keep a history of detected calls. An app testing its microphone can also trigger a reminder.
+
+- After two consecutive microphone checks, **Prepare meeting** opens the normal picker. Choose the template, sources and context before starting. **Ignore** suppresses another prompt until the tracked apps have been idle for about 25 seconds.
+- During an audio meeting, a sustained stop in both microphone and playback activity offers **Keep recording** or **Save and end**. Continuing suppresses further end reminders for this recording. Resumed playback dismisses a stale reminder even if the microphone stays muted. A brief device switch or a failed activity check does not end a meeting. An app that keeps audio active can delay the reminder. The manual End button stays available.
+- A hidden, collapsed or click-through overlay uses a small non-activating panel without meeting text. A live-only meeting offers a return to the meeting instead of saving or discarding it. A failed archive write leaves the meeting paused. Use **Retry save** or **Return to meeting**. A successful save opens the existing review with its back action.
+
 ## Mouse interaction
 
 Click the pointer icon in the macOS overlay toolbar to let clicks reach the window behind it. Click that same icon again to restore interaction. You can also use Resume Interaction in the menu bar, the configured recovery shortcut (Command-Shift-I by default), or Open Overlay in Preferences. Resizing, changing display scale or reopening the overlay restores interaction. On macOS, collapsing and expanding keeps your custom window size within the available desktop area. None of these actions ends the recording.

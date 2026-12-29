@@ -33,7 +33,7 @@ interface OverlayState {
   sysStatus: ChannelStatus;
   notice: string | null;
   noticeTone: NoticeTone;
-  endPrompt: 'end' | 'quit' | 'discard' | null;
+  endPrompt: 'end' | 'quit' | 'discard' | 'retry' | null;
   includeTranscript: boolean;
   questionDraft: string;
   copiedId: string | null;
@@ -994,7 +994,9 @@ function render(): void {
     return;
   }
 
-  const prompt = state.endPrompt === 'discard' ? d.ovConfirmDiscard
+  const retry = state.endPrompt === 'retry';
+  const prompt = retry ? (zh ? '未能保存，会议已暂停' : 'Save failed. Meeting paused.')
+    : state.endPrompt === 'discard' ? d.ovConfirmDiscard
     : state.endPrompt === 'quit' ? d.ovQuitPrompt : d.ovEndPrompt;
   const focused = document.activeElement;
   const promptFocus = focused instanceof HTMLButtonElement && focused.closest('#meeting-end')
@@ -1109,18 +1111,28 @@ function render(): void {
 
       ${
         state.endPrompt && !isSaving
-          ? `<div class="end-confirm-bar" id="meeting-end" role="group" aria-labelledby="meeting-end-title" data-session="${esc(snap.sessionId ?? '')}">
+          ? `<div class="end-confirm-bar${retry ? ' is-rose' : ''}" id="meeting-end" role="group" aria-labelledby="meeting-end-title" data-session="${esc(snap.sessionId ?? '')}">
               ${state.endPrompt === 'discard'
                 ? `<button class="btn btn-xs btn-danger" data-action="end-confirm-discard">${esc(d.ovDiscardEnd)}</button>`
                 : ''}
               <span id="meeting-end-title" role="status">${esc(prompt)}</span>
               <div class="row-wrap">
-                ${state.endPrompt === 'discard' ? '' : `
+                ${retry ? `<button class="btn btn-xs btn-primary" data-action="end-save">${zh ? '重试保存' : 'Retry save'}</button>`
+                  : state.endPrompt === 'discard' ? '' : `
                   <button class="btn btn-xs btn-primary" data-action="end-save">${esc(d.ovSaveEnd)}</button>
                   <button class="btn btn-xs btn-danger" data-action="end-discard">${esc(d.ovDiscardEnd)}</button>`}
-                <button class="btn btn-xs btn-ghost" data-action="end-cancel">${esc(d.ovCancel)}</button>
+                <button class="btn btn-xs btn-ghost" data-action="end-cancel">${retry ? (zh ? '返回会议' : 'Return to meeting') : esc(d.ovCancel)}</button>
               </div>
             </div>`
+          : snap.callEndId != null && (isActive || isPaused)
+            ? `<div class="end-confirm-bar call-end" id="meeting-end" role="group" data-session="${esc(snap.sessionId ?? '')}" data-call="${snap.callEndId}">
+                <span role="status"><strong>${zh ? '通话可能已结束' : 'The call may have ended'}</strong>
+                  ${isPaused ? (zh ? '录音已暂停' : 'Recording paused') : (zh ? '录音仍在继续' : 'Recording continues')}</span>
+                <div class="row-wrap">
+                  <button class="btn btn-xs" data-action="call-keep">${isPaused ? (zh ? '保持暂停' : 'Stay paused') : (zh ? '继续录音' : 'Keep recording')}</button>
+                  <button class="btn btn-xs btn-primary" data-action="call-finish">${tpl?.ephemeral ? (zh ? '返回会议' : 'Return to meeting') : esc(d.ovSaveEnd)}</button>
+                </div>
+              </div>`
           : ''
       }
 
@@ -1279,6 +1291,12 @@ root.addEventListener('click', async (event) => {
         state.endPrompt = null;
         render();
         break;
+      case 'call-keep':
+      case 'call-finish': {
+        const id = Number(target.closest<HTMLElement>('[data-call]')?.dataset.call);
+        if (promptSession && id === state.snapshot?.callEndId) await api.answerCallReminder(id, action === 'call-finish');
+        break;
+      }
       case 'end-save':
         if (!promptSession || !state.endPrompt || state.endPrompt === 'discard') return;
         state.endPrompt = null;
@@ -1288,6 +1306,7 @@ root.addEventListener('click', async (event) => {
           if (outcome) {
             applyArchiveOutcomeNotice(outcome);
             if (outcome.status === 'failed') {
+              if (state.snapshot?.sessionId === promptSession) state.endPrompt = 'retry';
               render();
             }
           }
@@ -1623,6 +1642,11 @@ function transcriptChoice(previous: AppSnapshot | null, next: AppSnapshot, check
 }
 
 function syncFromSnapshot(snap: AppSnapshot): void {
+  if (snap.sessionPhase === 'paused' && snap.retryEndId != null && snap.retryEndId !== state.snapshot?.retryEndId) {
+    state.endPrompt = 'retry';
+  } else if (snap.sessionPhase !== 'paused' && state.endPrompt === 'retry') {
+    state.endPrompt = null;
+  }
   clockSync = performance.now();
   const sessionChanged = state.snapshot?.sessionId !== snap.sessionId;
   if (sessionChanged || snap.sessionPhase !== 'active' || snap.captionEpoch !== state.snapshot?.captionEpoch) {
