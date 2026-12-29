@@ -23,9 +23,20 @@ type Change = {kind: 'create'; name: string} | {kind: 'rename'; id: string; name
 export const seriesApi = {
   book: (revision: string | null = null, change: Change | null = null) =>
     invoke<Book>('meeting_series', {revision, change}),
-  evidence: (seriesId: string) => invoke<Evidence>('series_evidence', {seriesId}),
+  evidence: (seriesId: string, focusId?: string) =>
+    invoke<Evidence>('series_evidence', {seriesId, focusId: focusId ?? null}),
   suggest: (seriesId: string, revision: string, requestId: string, destinationKey: string) =>
     invoke<{labels: Label[]; batchCount: number}>('draft_series_brief', {request: {seriesId, revision, requestId, destinationKey}}),
   approve: (seriesId: string, data: Evidence, labels: Record<string, Label>) =>
     invoke<string>('approve_series_brief', {request: {seriesId, revision: data.revision, expected: data.approved?.version ?? null, labels}}),
 };
+
+export function followUpIds(data?: Evidence | null): string[] {
+  const approved = data?.approved;
+  if (!approved || !data) return [];
+  const open = new Set(data.items.flatMap(item => {
+    const label = approved.labels[item.key];
+    return label === 'open' || label === 'conflicting' ? item.sources : [];
+  }));
+  return approved.sourceIds.filter(id => open.has(id)).reverse();
+}
