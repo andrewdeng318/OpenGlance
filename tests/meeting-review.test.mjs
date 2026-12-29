@@ -41,6 +41,24 @@ test('the series draft groups changed values without changing source order or ap
   assert.equal(after.labels['3'], 'current');
 });
 
+test('a revised pilot headcount flags both source meetings without changing the approved brief', () => {
+  const { reviewDraft } = load('series-comparison');
+  const items = [
+    ['桌面版试点 20 人。', 'first'], ['Invite 20 desktop users.', 'first'],
+    ['桌面版试点30人', 'later'], ['Invite 30 desktop users.', 'later'],
+    ['20-person pilot', 'first'], ['30-person pilot', 'later'],
+    ['Invite 20 pilot participants', 'first'], ['Invite 30 pilot participants', 'later'],
+    ['Invite 20 mobile users.', 'later'], ['Model A20 users', 'first'], ['Model A30 users', 'later'],
+  ].map(([text, source], key) => ({ key: String(key), text, sources: [source], heading: 'Decisions' }));
+  const approved = { labels: { 0: 'current', 1: 'current' } };
+  const draft = reviewDraft({ items, approved });
+  assert.deepEqual(Array.from(draft.items, i => i.key), ['0', '2', '1', '3', '4', '5', '6', '7', '8', '9', '10']);
+  assert.deepEqual(Object.values(draft.labels), [
+    ...Array(8).fill('conflicting'), 'current', 'current', 'current',
+  ]);
+  assert.deepEqual(approved.labels, { 0: 'current', 1: 'current' });
+});
+
 test('formatting, different subjects, a single source and already reviewed terms stay separate', () => {
   const { reviewDraft } = load('series-comparison');
   const items = [
@@ -49,6 +67,8 @@ test('formatting, different subjects, a single source and already reviewed terms
     ['Model A15', 'a'], ['Model A20', 'b'], ['Rate 5%', 'a'], ['Rate 7%', 'a'],
     ['Tax .5%', 'a'], ['Tax .50%', 'b'], ['Tax 0.5%', 'b'],
     ['SKU2027-01-02-A', 'a'], ['SKU2027-01-03-A', 'b'],
+    ['Survey Windows 10 users', 'a'], ['Survey Windows 11 users', 'b'],
+    ['回访 Orion 10 用户', 'a'], ['回访 Orion 11 用户', 'b'],
   ].map(([text, source], key) => ({ key: String(key), text, sources: [source], heading: 'Actions' }));
   assert.deepEqual(Object.values(reviewDraft({ items }).labels), Array(items.length).fill('open'));
   items[8].sources = ['b'];
