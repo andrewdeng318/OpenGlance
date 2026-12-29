@@ -73,6 +73,9 @@ type Change = {kind: 'create'; name: string} | {kind: 'rename'; id: string; name
   | {kind: 'delete'; id: string} | {kind: 'assign'; from: string | null; to: string | null; sessions: string[]};
 
 export const seriesApi = {
+  access: (seriesId:string,action:string,label?:string,expected?:string) =>
+    invoke<{label:string|null,version:string|null,text:string|null,token:string|null}>('agent_access',
+      {seriesId,action,label:label??null,expected:expected??null}),
   previewNote: (seriesId: string, id?: string) =>
     invoke<NotePreview | null>('preview_note', {seriesId, id:id ?? null}),
   updateNote: (seriesId: string, token: string | null, remove: string | null = null) =>

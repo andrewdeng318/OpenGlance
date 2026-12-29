@@ -77,6 +77,10 @@ Follow the [board](https://github.com/users/andrewdeng318/projects/5/views/1) fr
 
 [#54](https://github.com/andrewdeng318/OpenGlance/issues/54) · [Interrupted questions and overlay recovery](docs/guide.md#automatic-answers). A short hesitation keeps the question open. A delayed caption cannot repeat the same manual question during the echo window.
 
+## Local agent access
+
+The [read-only MCP resource](docs/guide.md#local-agent-access) (#48) exposes one reviewed project brief with source numbers. Replacing or revoking a key affects the next request on an open client.
+
 ## Contribute
 
 1. Find or open an issue and check existing PRs before starting. Describe a missing use case in a [feature request](https://github.com/andrewdeng318/OpenGlance/issues/new?template=feature.yml).

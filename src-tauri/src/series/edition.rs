@@ -56,7 +56,7 @@ pub(super) struct View {
     pub(super) labels: BTreeMap<String, Label>,
     open_sources: BTreeMap<String, Vec<Uuid>>,
     comparisons: Comparisons,
-    text: String,
+    pub(super) text: String,
     estimated_tokens: usize,
     source_ids: Vec<Uuid>,
 }
