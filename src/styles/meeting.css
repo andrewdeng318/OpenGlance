@@ -48,3 +48,4 @@ pre { font:inherit; user-select:text; white-space:pre-wrap; overflow-wrap:anywhe
 .preview strong { color:var(--accent) }
 .preview p { white-space:pre-line; color:var(--tx) }
 @media(max-width:820px) { #app{grid-template-columns:164px minmax(0,1fr)} .content,.bar,.bottom{padding-inline:14px} .row{gap:7px} .group button{padding-inline:8px} }
+button[data-do^="link-"] { white-space: normal; overflow-wrap: anywhere; text-align: left }

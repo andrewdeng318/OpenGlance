@@ -2,6 +2,7 @@ import './styles/tokens.css';
 import './styles/app.css';
 import { api } from './lib/api';
 import { chooseMeeting } from './lib/meeting';
+import { openSeries } from './lib/series';
 import { ReviewPanel } from './lib/review';
 import { applyAppearance, esc } from './lib/dom';
 import { formatArchiveOutcome, getDict } from './lib/i18n';
@@ -1386,6 +1387,10 @@ async function openSavedSession(id: string, justEnded = false): Promise<void> {
 }
 
 function renderMeeting(d: ReturnType<typeof getDict>, view: MeetingView, banner: string): string {
+  const outcome=state.snapshot?.archiveOutcome;
+  const recent=outcome?.sessionId===view.id ? outcome : null;
+  const zh=state.draft!.language==='zh';
+  if(recent?.seriesLinkFailed)banner+=`<div class="notice notice-amber" role="status">${zh?'会议已保存，未能自动归入系列。请手动归入。':'Meeting saved. Automatic linking failed. Add it to a series manually.'}</div>`;
   const detail = view.detail;
   const record = detail?.format === 'json' ? detail.data : null;
   const started = record?.startedAt ?? state.sessions.find(s => s.sessionId === view.id)?.startedAt;
@@ -1425,6 +1430,7 @@ function renderMeeting(d: ReturnType<typeof getDict>, view: MeetingView, banner:
       ${tx.length + answers.length + snaps.length ? '' : `<div class="card">${esc(d.emptyDetail)}</div>`}`;
   return `<div class="section-head">
     <button class="btn btn-sm" data-action="back-sessions">‹ ${esc(d.backSessions)}</button>
+    ${!isSessionOpen()?`<button class="btn btn-sm" data-action="open-series" data-id="${esc(view.id)}">${recent?.seriesId?(zh?'更新系列简报':'Update series brief'):(zh?'会议系列':'Meeting series')}</button>`:''}
     ${record?.template && !isSessionOpen() ? `<button class="btn btn-sm" data-action="reuse-template">${state.draft!.language==='zh'?'复用模板':'Reuse template'}</button>`:''}
     <h2 id="meeting-title" tabindex="-1">${esc(record?.template?.name || d.localMeeting)}${started ? ' · ' + esc(meetingTime(started)) : ''}</h2>
   </div>${banner}<div id="meeting-review">${view.panel?.html(state.draft!.language) ?? ''}</div>${body}`;
@@ -1674,6 +1680,7 @@ function renderPreferences(): string {
     <div class="pref-layout">
       <aside class="pref-sidebar">
         <div class="pref-brand"><span class="logo-inline">${logoSvg(14)}</span><span>${esc(d.appName)}</span></div>
+        <button class="pref-nav-btn" data-action="open-series">${ICON.folder(16)}<span>${s.language==='zh'?'会议系列':'Meeting series'}</span></button>
         ${navItems
           .map(
             (item) => `<button class="pref-nav-btn ${state.tab === item.id ? 'is-active' : ''}" data-action="set-tab" data-tab="${item.id}">
@@ -2196,6 +2203,12 @@ root.addEventListener('click', async (event) => {
     case 'save-settings':
       await commitSettings(cloneSettings(s), false);
       break;
+    case 'open-series':
+      try {
+        await openSeries({sessionId:target.dataset.id, open:id=>{state.tab='archive';void openSavedSession(id);},
+          continue:id=>void newMeeting(undefined,id)});
+      } catch { showToast(s.language==='zh'?'无法读取会议系列，请检查本地归档。':'Could not load meeting series. Check your archive.'); }
+      break;
     case 'reuse-template':
       if (state.meeting?.detail?.format === 'json') await newMeeting(state.meeting.detail.data.template);
       break;
@@ -2382,13 +2395,13 @@ window.matchMedia('(prefers-color-scheme: light)').addEventListener('change', ()
   }
 });
 
-async function newMeeting(reuse?: import('./lib/types').MeetingTemplate): Promise<void> {
+async function newMeeting(reuse?: import('./lib/types').MeetingTemplate, seriesId?:string): Promise<void> {
   if (isSessionOpen() || document.querySelector('.meeting-picker')) return;
   if (isOnboarding()) { showToast(state.draft?.language === 'zh' ? '请先完成初始设置。' : 'Complete setup first.'); return; }
   try {
     await chooseMeeting(tab => {
       root.querySelector<HTMLButtonElement>(`[data-action="set-tab"][data-tab="${tab}"]`)?.click();
-    }, reuse);
+    }, reuse, seriesId);
   } catch (e) { showToast(String(e)); }
 }
 
