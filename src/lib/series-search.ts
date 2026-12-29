@@ -1,4 +1,5 @@
 import { api } from './api';
+import { searchReason } from './model-selection';
 import { esc } from './dom';
 import { searchNotes, seriesApi, type Evidence, type Label, type SeriesAnswer } from './series-api';
 import type { LlmDestination } from './types';
@@ -6,7 +7,7 @@ import type { LlmDestination } from './types';
 interface Options {
   id: string;
   data: Evidence;
-  local: LlmDestination;
+  local?: LlmDestination;
   tr: (zh: string, en: string) => string;
   names: Record<Label, string>;
   heading: (id: string) => string;
@@ -15,7 +16,7 @@ interface Options {
 export function mountSearch(root: HTMLElement, { id, data, local, tr, names, heading }: Options) {
   const chosen = new Set<number>();
   const ready = data.sources.filter(s => s.status === 'ready').length;
-  const available = local.configured && !local.isCloud;
+  const reason = searchReason(local, tr);
   let pending = '';
   let stopping = false;
   let answer: SeriesAnswer | undefined;
@@ -34,8 +35,7 @@ export function mountSearch(root: HTMLElement, { id, data, local, tr, names, hea
     <div class="es-row"><input class="text-input" id="es-question" maxlength="1500"
       placeholder="${tr('这个决定后来有什么变化？','What changed since the original decision?')}">
     <button type="submit" class="btn btn-primary"></button></div>
-    <small>${available ? esc(local.model)+' · '+esc(local.endpoint)+' · '+tr('仅发送问题和勾选的摘录','Question and selected excerpts only')
-      : tr('仅搜索。请先配置本地模型。','Search only. Configure a local model to ask questions.')}</small>
+    <small>${reason || !local ? reason : esc(local.model)+' · '+esc(local.endpoint)+' · '+tr('仅发送问题和勾选的摘录','Question and selected excerpts only')}</small>
     <div role="status"></div></form>`;
   const query = root.querySelector<HTMLInputElement>('[type=search]')!;
   const question = root.querySelector<HTMLInputElement>('#es-question')!;
@@ -52,7 +52,7 @@ export function mountSearch(root: HTMLElement, { id, data, local, tr, names, hea
     root.querySelector('.es-count')!.textContent = `${chosen.size} / 8`;
     selection.innerHTML = [...chosen].map(chip).join('');
     submit.textContent = stopping ? tr('正在停止…','Stopping…') : pending ? tr('停止','Stop') : tr('询问本地模型','Ask locally');
-    submit.disabled = stopping || (!pending && (!available || !chosen.size || !question.value.trim()));
+    submit.disabled = stopping || (!pending && (!!reason || !chosen.size || !question.value.trim()));
     query.disabled = question.disabled = !!pending;
     tools.inert = selection.inert = results.inert = !!pending;
     root.querySelector<HTMLElement>('.es-tags')!.inert = !!pending;
@@ -140,7 +140,7 @@ export function mountSearch(root: HTMLElement, { id, data, local, tr, names, hea
   }
   root.querySelector('form')!.onsubmit = async e => {
     e.preventDefault();
-    if (submit.disabled) return;
+    if (submit.disabled || !local || reason) return;
     if (pending) return cancel();
     const prompt = question.value.trim();
     const request = pending = crypto.randomUUID();

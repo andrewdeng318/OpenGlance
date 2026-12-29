@@ -239,7 +239,9 @@ export async function openSeries(options: Options) {
           tr('打开已有会议生成纪要，再返回这里更新简报。','Prepare notes for a saved meeting, then return to update this brief.'),'records',tr('查看会议记录','View meetings'))}
       </div></main>`;
     if (page === 'search' && data) {
-      disposePanel = mountSearch(board.querySelector<HTMLElement>('.ws-body')!, { id, data, local, tr, names, heading });
+      disposePanel = mountSearch(board.querySelector<HTMLElement>('.ws-body')!, {
+        id, data, local: snap.settings.saveAnswers ? local : undefined, tr, names, heading,
+      });
     }
     if (page === 'agenda' && data?.approved && tasks) {
       agenda = mountAgenda(board.querySelector<HTMLElement>('.ws-body')!, id, data, tasks, book.series[id], startBlocked, tr);
