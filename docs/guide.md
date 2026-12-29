@@ -8,6 +8,16 @@ In Models & Audio, select the native macOS system audio source and save the sett
 
 Native capture starts only when you start or resume a meeting. The stream attaches only an audio output. It never provides screen frames to the app. A snapshot is a separate action with a preview. Microphone permission is independent. If native capture fails, check the system channel and pause and resume to retry. You can also select a virtual input device between meetings.
 
+## Call reminders
+
+On macOS 14.2 or later, open **Models & Audio → Call reminders**, enable the switch, select desktop apps and save settings. Reminders are off by default. The available apps are Zoom, Microsoft Teams and FaceTime. Browser tabs and unrecognized helper processes are outside the allowlist.
+
+OpenGlance checks local audio activity flags every two seconds while enabled. It does not read audio samples, window titles, attendees or calendar details for detection. It does not send activity to a model or keep a history of detected calls. An app testing its microphone can also trigger a reminder.
+
+- After two consecutive microphone checks, **Prepare meeting** opens the normal picker. Choose the template, sources and context before starting. **Ignore** suppresses another prompt until the tracked apps have been idle for about 25 seconds.
+- During an audio meeting, a sustained stop in both microphone and playback activity offers **Keep recording** or **Save and end**. A mute with continuing playback, a brief device switch or a failed activity check does not end a meeting. An app that keeps audio active can delay the reminder. The manual End button stays available.
+- A hidden, collapsed or click-through overlay uses a small non-activating panel without meeting text. A live-only meeting offers a return to the meeting instead of saving or discarding it. A failed archive write leaves the meeting paused. Use **Retry save** or **Return to meeting**. A successful save opens the existing review with its back action.
+
 ## Mouse interaction
 
 Click the pointer icon in the macOS overlay toolbar to let clicks reach the window behind it. Click that same icon again to restore interaction. You can also use Resume Interaction in the menu bar, the configured recovery shortcut (Command-Shift-I by default), or Open Overlay in Preferences. Resizing, changing display scale or reopening the overlay restores interaction. On macOS, collapsing and expanding keeps your custom window size within the available desktop area. None of these actions ends the recording.

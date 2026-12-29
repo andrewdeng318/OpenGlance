@@ -182,6 +182,8 @@ pub struct Settings {
     pub system_audio_mode: SystemAudioMode,
     pub loopback_device: Option<String>,
     pub exclude_current_process_audio: bool,
+    #[serde(default)]
+    pub call_reminders: crate::calls::Preferences,
 
     // Overlay behavior
     pub request_screen_share_exclusion: bool,
@@ -240,6 +242,7 @@ impl Default for Settings {
             system_audio_mode: SystemAudioMode::Disabled,
             loopback_device: None,
             exclude_current_process_audio: true,
+            call_reminders: Default::default(),
 
             request_screen_share_exclusion: true,
             overlay_opacity: 92,
@@ -586,6 +589,8 @@ pub struct AppSnapshot {
     pub click_through: bool,
     pub overlay_visible: bool,
     pub overlay_mode: String, // "expanded" | "pill"
+    pub call_end_id: Option<u32>,
+    pub retry_end_id: Option<u32>,
     pub protection: ProtectionStatus,
     pub shortcuts: Vec<ShortcutRegistration>,
     pub mic_status: ChannelStatus,
@@ -714,6 +719,8 @@ pub struct PendingCapture {
 }
 
 pub struct RuntimeInner {
+    pub calls: crate::calls::Detector,
+    pub retry_end_id: Option<u32>,
     pub captions: Option<crate::captions::Stream>,
     pub caption_epoch: u32,
     pub series_link: Option<(uuid::Uuid, String)>,
@@ -826,6 +833,8 @@ impl AppState {
 
         Self {
             inner: Mutex::new(RuntimeInner {
+                calls: Default::default(),
+                retry_end_id: None,
                 captions: None,
                 caption_epoch: 0,
                 series_link: None,

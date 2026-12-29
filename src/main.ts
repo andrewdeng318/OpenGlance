@@ -1006,6 +1006,9 @@ function renderPermissionsSection(d: ReturnType<typeof getDict>): string {
 
 function renderModelsSection(d: ReturnType<typeof getDict>): string {
   const s = state.draft!;
+  const zh = s.language === 'zh';
+  const reminders = s.callReminders;
+  const clients = { zoom: 'Zoom', teams: 'Microsoft Teams', facetime: 'FaceTime' } as const;
   const locked = isSessionOpen();
   const dis = locked ? 'disabled' : '';
   const micOptions = [
@@ -1110,6 +1113,24 @@ function renderModelsSection(d: ReturnType<typeof getDict>): string {
           ? `<div class="notice">${ICON.info(13)}<span>${esc(d.sckNote)}</span></div>`
           : ''
       }
+    </div>
+
+    <div class="card">
+      <div class="row-between">
+        <div class="field-meta">
+          <div class="field-title" id="reminder-label">${zh ? '通话提醒' : 'Call reminders'}</div>
+          <div class="field-desc">${zh ? '仅在本机检测所选应用的麦克风和播放活动，不采集声音。' : 'Checks microphone and playback activity locally, without capturing audio.'}</div>
+        </div>
+        <label class="switch">
+          <input type="checkbox" role="switch" aria-labelledby="reminder-label" data-bind="call-enabled" ${reminders.enabled ? 'checked' : ''} />
+          <span class="switch-track"></span>
+        </label>
+      </div>
+      ${reminders.enabled ? `<div class="call-clients" role="group" aria-labelledby="reminder-label">
+        ${(Object.keys(clients) as (keyof typeof clients)[]).map(key => `
+          <label class="row-between">${clients[key]}<input type="checkbox" data-bind="call-${key}" ${reminders[key] ? 'checked' : ''} /></label>`).join('')}
+      </div>` : ''}
+      <div class="muted-small">${zh ? '需要 macOS 14.2 或更高版本。仅支持桌面应用，提醒不会自动开始或结束录音。' : 'Requires macOS 14.2 or later. Desktop apps only. Reminders never start or stop recording.'}</div>
     </div>
 
     ${
@@ -2375,7 +2396,12 @@ root.addEventListener('change', async (event) => {
   if (!bind) return;
 
   if (el instanceof HTMLInputElement && el.type === 'checkbox') {
-    if (bind === 'cloudDisclosureAccepted') s.cloudDisclosureAccepted = el.checked;
+    if (bind.startsWith('call-')) {
+      const key = bind.slice(5);
+      if (key === 'enabled' || key === 'zoom' || key === 'teams' || key === 'facetime') {
+        s.callReminders = { ...s.callReminders, [key]: el.checked };
+      }
+    } else if (bind === 'cloudDisclosureAccepted') s.cloudDisclosureAccepted = el.checked;
     else if (bind === 'requestScreenShareExclusion') s.requestScreenShareExclusion = el.checked;
     else if (bind === 'showMenuBarIcon') s.showMenuBarIcon = el.checked;
     else if (bind === 'saveTranscripts') s.saveTranscripts = el.checked;
