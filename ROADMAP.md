@@ -12,6 +12,12 @@ Try a call with synthetic audio on a Mac. Can you record both sides without shar
 
 [Prepare a meeting #32](https://github.com/andrewdeng318/OpenGlance/issues/32) and [protect a recording #33](https://github.com/andrewdeng318/OpenGlance/issues/33) share one [opt-in setting](docs/guide.md#call-reminders). A local activity check offers a choice at each end of a call. Recording and saving always require a user action. See the issues for verification and supported apps.
 
+## Meeting preparation and record ownership
+
+[#34](https://github.com/andrewdeng318/OpenGlance/issues/34) · [Prepare the next meeting](docs/meeting-series.md#organize-existing-meetings-once) with the approved brief and selected materials. Open a flagged record to prepare missing notes.
+
+[#52](https://github.com/andrewdeng318/OpenGlance/issues/52) · [Correct an assignment](docs/meeting-series.md#correct-a-meeting-assignment) without deleting the local record. Permanent deletion stays in the archive.
+
 ## Planned outcomes
 
 Each link opens a public issue with a user scenario, acceptance criteria and data boundaries. GitHub Issues holds the current status. Milestones group proposed work and may change. Check Releases for what has shipped.
