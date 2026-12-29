@@ -61,3 +61,35 @@ export function followUpIds(data?: Evidence | null): string[] {
   }));
   return approved.sourceIds.filter(id => open.has(id)).reverse();
 }
+
+// A note can recur in a newly linked meeting before its inclusion is approved.
+// Compare citations by stable ID, never by their position in the current series.
+export function briefChanges(
+  items: Evidence['items'], edition: Pick<Edition, 'sourceIds' | 'labels'>, previous: Edition | null,
+  tr: (zh: string, en: string) => string
+) {
+  const included = new Set(edition.sourceIds);
+  const prior = new Set(previous?.sourceIds);
+  const lastKnown = previous?.sourceIds.at(-1);
+  const cutoff = lastKnown ? edition.sourceIds.indexOf(lastKnown) : 0;
+  const historical = new Set(edition.sourceIds.slice(0, Math.max(0, cutoff)));
+  const changes = new Map<string, string>();
+  for (const item of items) {
+    const label = edition.labels[item.key];
+    if (!label) continue;
+    const before = previous?.labels[item.key];
+    if (before && before !== label) {
+      const reopened = before === 'retired' && (label === 'open' || label === 'conflicting');
+      changes.set(item.key, reopened ? tr('重新跟进', 'Reopened') : tr('分类已更新', 'Reclassified'));
+      continue;
+    }
+    const added = item.sources.filter(id => included.has(id) && !prior.has(id));
+    if (!added.length) continue;
+    if (added.every(id => historical.has(id))) {
+      changes.set(item.key, tr('补入历史来源', 'Earlier evidence added'));
+    } else {
+      changes.set(item.key, before ? tr('再次提及', 'Mentioned again') : tr('新增', 'Added'));
+    }
+  }
+  return changes;
+}

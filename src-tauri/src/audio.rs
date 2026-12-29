@@ -685,7 +685,8 @@ async fn maybe_transcribe_chunk(
         let fallback = (language == Some("auto") && mode != ModelMode::Cloud)
             .then(|| wav_bytes.clone());
         let form = speech_form(wav_bytes, &stt_model, language)?;
-        let mut req = state.http.post(&endpoint).multipart(form);
+        let http = state.http.for_endpoint(&base_url);
+        let mut req = http.post(&endpoint).multipart(form);
         if matches!(mode, ModelMode::Cloud) {
             if let Ok(Some(key)) = load_api_key_internal(cloud_stt_provider.as_str(), &base_url) {
                 req = req.bearer_auth(key);
@@ -704,7 +705,7 @@ async fn maybe_transcribe_chunk(
             ) {
                 return None;
             }
-            response = state.http.post(&endpoint)
+            response = http.post(&endpoint)
                 .multipart(speech_form(wav, &stt_model, None)?)
                 .timeout(deadline.checked_duration_since(Instant::now())?)
                 .send().await.ok()?;

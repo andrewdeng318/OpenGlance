@@ -21,6 +21,64 @@ function load(name, imports = {}) {
 const dom = load('dom');
 const i18n = load('i18n');
 
+test('the series draft groups changed values without changing source order or approval', () => {
+  const { reviewDraft } = load('series-comparison');
+  const items = [
+    ['日志保留 30 天。', 'm1'], ['预算 ¥2,500.00', 'm1'], ['Ship by 2027-01-02.', 'm2'],
+    ['日志保留90天', 'm4'], ['Ship by 2027-01-12.', 'm5'], ['预算 ¥3500', 'm8'],
+  ].map(([text, source], key) => ({ key: String(key), text, sources: [source], heading: 'Decisions' }));
+  const data = { items, approved: { labels: { 0: 'current' } } };
+  const original = structuredClone(data);
+  for (const model of [undefined, ['retired', 'current', 'open', 'current', 'open', 'current']]) {
+    const draft = reviewDraft(data, model);
+    assert.deepEqual(Array.from(draft.items, i => i.key), ['0', '3', '1', '5', '2', '4']);
+    assert.deepEqual(Object.values(draft.labels), Array(6).fill('conflicting'));
+    assert.deepEqual(data, original);
+  }
+  data.approved.labels = { 0: 'retired', 3: 'current' };
+  const after = reviewDraft(data);
+  assert.equal(after.labels['0'], 'retired');
+  assert.equal(after.labels['3'], 'current');
+});
+
+test('formatting, different subjects, a single source and already reviewed terms stay separate', () => {
+  const { reviewDraft } = load('series-comparison');
+  const items = [
+    ['成本 ¥1,500.00', 'a'], ['成本 ¥1500', 'b'], ['本地成本 ¥1200', 'b'],
+    ['Ship 2027/1/2', 'a'], ['Ship 2027-01-02', 'b'],
+    ['Model A15', 'a'], ['Model A20', 'b'], ['Rate 5%', 'a'], ['Rate 7%', 'a'],
+    ['Tax .5%', 'a'], ['Tax .50%', 'b'], ['Tax 0.5%', 'b'],
+    ['SKU2027-01-02-A', 'a'], ['SKU2027-01-03-A', 'b'],
+  ].map(([text, source], key) => ({ key: String(key), text, sources: [source], heading: 'Actions' }));
+  assert.deepEqual(Object.values(reviewDraft({ items }).labels), Array(items.length).fill('open'));
+  items[8].sources = ['b'];
+  const reviewed = reviewDraft({items, approved: { labels: { 7: 'current', 8: 'open' } } });
+  assert.equal(reviewed.labels['7'], 'current');
+  assert.equal(reviewed.labels['8'], 'open');
+});
+
+test('brief changes compare approved citations across batches without pulling in pending notes', () => {
+  const { briefChanges } = load('series-api');
+  const previous = {
+    sourceIds: ['m1', 'm2'],
+    labels: { done: 'retired', repeat: 'open', steady: 'open', conflict: 'open' },
+  };
+  const edition = {
+    sourceIds: ['older', 'm1', 'm2', 'm3', 'm4'],
+    labels: { ...previous.labels, done: 'open', conflict: 'conflicting', old: 'current', new: 'current' },
+  };
+  const items = Object.entries({
+    steady: ['m2', 'pending'], old: ['older'], repeat: ['m1', 'm3', 'm4'],
+    done: ['m1', 'm3'], new: ['m3'], conflict: ['m2'], extra: ['pending'],
+  }).map(([key, sources]) => ({ key, sources }));
+  const changes = briefChanges(items, edition, previous, (_, en) => en);
+  assert.deepEqual(Object.fromEntries(changes), {
+    old: 'Earlier evidence added', repeat: 'Mentioned again', done: 'Reopened',
+    new: 'Added', conflict: 'Reclassified',
+  });
+  assert.equal(briefChanges(items, edition, edition, zh => zh).size, 0);
+});
+
 function fixture() {
   const sent = [];
   const api = { async updateReview(request) {

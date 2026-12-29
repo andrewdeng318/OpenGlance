@@ -1,5 +1,5 @@
 import { esc } from './dom';
-import { followUpIds, seriesApi, type Book, type Edition, type Evidence, type Label } from './series-api';
+import { briefChanges, followUpIds, seriesApi, type Book, type Edition, type Evidence, type Label } from './series-api';
 
 export interface SeriesChoice {
   id: string;
@@ -53,7 +53,8 @@ export async function prepareBrief(
   function draw(brief:Edition, focusId?:string) {
     const numbers = new Map(brief.sourceIds.map((key,i)=>[key,i+1]));
     const previous = data?.previous;
-    const latest = data?.sources.at(-1)?.sessionId;
+    const changes = previous ? briefChanges(data!.items, brief, previous, tr) : null;
+    const latest = brief.sourceIds.at(-1);
     const names = {
       current:tr('当前决定','Current decisions'), open:tr('待跟进','Open work'),
       conflicting:tr('待确认的分歧','Unresolved conflicts'), retired:tr('已完成或替代','Closed or superseded'),
@@ -63,16 +64,18 @@ export async function prepareBrief(
     const sections=order.map(label=>{
       const items=data!.items.filter(i=>brief.labels[i.key]===label && (!focusId||label==='current'||i.sources.includes(focusId)));
       if(!items.length)return '';
+      if(changes)items.sort((a,b)=>Number(changes.has(b.key))-Number(changes.has(a.key)));
       const rows=items.map(item=>{
         const refs=item.sources.filter(key=>numbers.has(key));
-        const prior=previous?.labels[item.key];
-        const change=latest&&refs.length===1&&refs[0]===latest?tr('上次新增','New last meeting'):
-          prior&&prior!==label?tr('分类已更新','Reclassified'):'';
+        const change=changes ? changes.get(item.key) :
+          latest&&refs.length===1&&refs[0]===latest?tr('最近纳入的会议新增','New in latest included meeting'):'';
         return `<li>${change?`<span class="prep-tag">${change}</span>`:''}${esc(item.text)}
           <span class="prep-links">${refs.map(key=>`<button type="button" data-source="${esc(key)}" title="${source(key)}"
             aria-label="${tr('查看来源','Source')} M${numbers.get(key)} · ${source(key)}">M${numbers.get(key)}</button>`).join('')}</span></li>`;
       }).join('');
-      return `<h3>${names[label]} · ${items.length}</h3><ul>${rows}</ul>`;
+      const prompt=label==='open'?tr('进展如何，下一步由谁跟进？','What changed and who takes the next step?'):
+        label==='conflicting'?tr('本次以哪个方案为准？','Which option should we adopt?'):'';
+      return `<h3>${names[label]} · ${items.length}${prompt?' · '+prompt:''}</h3><ul>${rows}</ul>`;
     }).join('');
     const closed=previous&&!focusId?data!.items.filter(i=>brief.labels[i.key]==='retired'&&
       ['current','open','conflicting'].includes(previous.labels[i.key])):[];
