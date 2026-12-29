@@ -741,6 +741,34 @@ pub struct RuntimeInner {
     pub snapshot_blobs: HashMap<String, Vec<u8>>,
 }
 
+pub struct ModelClients {
+    local: reqwest::Client,
+    remote: reqwest::Client,
+}
+
+impl ModelClients {
+    fn new() -> Self {
+        let builder = || {
+            reqwest::Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .timeout(std::time::Duration::from_secs(90))
+        };
+        Self {
+            local: builder().no_proxy().build().expect("local HTTP client"),
+            remote: builder().build().expect("remote HTTP client"),
+        }
+    }
+
+    // Use the validated destination even when a custom provider points at localhost.
+    pub fn for_endpoint(&self, base: &str) -> &reqwest::Client {
+        if crate::ai::validate_local_endpoint(base).is_ok() {
+            &self.local
+        } else {
+            &self.remote
+        }
+    }
+}
+
 pub struct AppState {
     pub inner: Mutex<RuntimeInner>,
     pub context_lock: Mutex<()>,
@@ -748,18 +776,11 @@ pub struct AppState {
     pub auto_worker: Mutex<()>,
     pub archive_lock: Mutex<()>,
     pub review_jobs: Mutex<HashMap<String, (String, Arc<CancelHandle>)>>,
-    pub http: reqwest::Client,
+    pub http: ModelClients,
 }
 
 impl AppState {
     pub fn new(settings: Settings) -> Self {
-        // Block cross-origin redirects so Authorization headers cannot leak.
-        let http = reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .timeout(std::time::Duration::from_secs(90))
-            .build()
-            .expect("failed to construct HTTP client");
-
         let protection = ProtectionStatus {
             requested: settings.request_screen_share_exclusion,
             readback_sharing_none: None,
@@ -806,7 +827,7 @@ impl AppState {
             auto_worker: Mutex::new(()),
             archive_lock: Mutex::new(()),
             review_jobs: Mutex::new(HashMap::new()),
-            http,
+            http: ModelClients::new(),
         }
     }
 }
