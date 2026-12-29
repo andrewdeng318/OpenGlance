@@ -487,6 +487,8 @@ pub async fn series_evidence(
     series_id: Uuid,
     focus_id: Option<Uuid>,
     agenda_keys: Option<BTreeSet<String>>,
+    preparation: Option<bool>,
+    inspect: Option<Uuid>,
 ) -> Result<Evidence, String> {
     crate::require_main_window(&window)?;
     let _lock = state.archive_lock.lock().await;
@@ -494,7 +496,11 @@ pub async fn series_evidence(
         return Err("disabled".into());
     }
     tauri::async_runtime::spawn_blocking(move || {
-        scoped_evidence(&archive::sessions_dir(&app)?, series_id, focus_id, agenda_keys.as_ref())
+        let mut data = scoped_evidence(&archive::sessions_dir(&app)?, series_id, focus_id, agenda_keys.as_ref())?;
+        if preparation == Some(true) || inspect.is_some() {
+            edition::Edition::preparation(&mut data, inspect)?;
+        }
+        Ok(data)
     })
     .await
     .map_err(|_| "storage")?
