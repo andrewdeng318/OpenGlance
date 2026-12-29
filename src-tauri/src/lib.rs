@@ -3,6 +3,7 @@ mod archive;
 mod audio;
 mod context;
 mod credentials;
+mod imports;
 mod platform;
 mod meeting;
 mod review;
@@ -1495,6 +1496,11 @@ pub fn run() {
             save_current_session,
             list_saved_sessions,
             read_saved_session,
+            imports::choose_audio,
+            imports::transcribe_audio,
+            imports::discard_audio,
+            imports::preview_turn,
+            imports::save_audio_transcript,
             review::update_review,
             review::cancel_review,
             series::meeting_series,

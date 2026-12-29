@@ -6,6 +6,7 @@ fn main() {
         use std::process::Command;
 
         println!("cargo:rerun-if-changed=src/platform/capture.m");
+        println!("cargo:rerun-if-changed=src/platform/import.m");
         println!("cargo:rerun-if-changed=src/platform/system_audio.m");
         println!("cargo:rerun-if-changed=src/platform/quit.m");
         println!("cargo:rerun-if-changed=src/platform/interaction.m");
@@ -13,7 +14,7 @@ fn main() {
         let mut objects = Vec::new();
         let lib_path = out_dir.join("libog_capture.a");
 
-        for name in ["capture", "system_audio", "quit", "interaction"] {
+        for name in ["capture", "system_audio", "quit", "interaction", "import"] {
             let obj_path = out_dir.join(format!("og_{name}.o"));
             let status = Command::new("clang")
                 .args([
@@ -43,6 +44,7 @@ fn main() {
         println!("cargo:rustc-link-search=native={}", out_dir.display());
         println!("cargo:rustc-link-lib=static=og_capture");
         for fw in [
+            "AudioToolbox",
             "ScreenCaptureKit",
             "CoreMedia",
             "CoreVideo",

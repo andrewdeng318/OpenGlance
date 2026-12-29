@@ -483,6 +483,8 @@ pub struct MountedContext {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionRecord {
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub speaker_names: HashMap<String, String>,
     #[serde(default,skip_serializing_if = "Option::is_none")]
     pub template: Option<crate::meeting::Template>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -501,6 +503,7 @@ pub struct SessionRecord {
 impl SessionRecord {
     pub fn new(mode: ModelMode) -> Self {
         Self {
+            speaker_names: HashMap::new(),
             schema_version: SCHEMA_VERSION,
             session_id: Uuid::new_v4().to_string(),
             template: None,
@@ -770,6 +773,7 @@ impl ModelClients {
 }
 
 pub struct AppState {
+    pub audio_import: Mutex<Option<crate::imports::Recording>>,
     pub inner: Mutex<RuntimeInner>,
     pub context_lock: Mutex<()>,
     pub pointer_lock: Mutex<()>,
@@ -826,6 +830,7 @@ impl AppState {
             pointer_lock: Mutex::new(()),
             auto_worker: Mutex::new(()),
             archive_lock: Mutex::new(()),
+            audio_import: Mutex::new(None),
             review_jobs: Mutex::new(HashMap::new()),
             http: ModelClients::new(),
         }

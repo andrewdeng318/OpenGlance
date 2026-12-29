@@ -588,6 +588,10 @@ fn encode_wav_16k_mono(samples: &[f32], input_rate: u32) -> Vec<u8> {
         pcm.push((v * i16::MAX as f32) as i16);
     }
 
+    pcm_wav(&pcm)
+}
+
+pub(crate) fn pcm_wav(pcm: &[i16]) -> Vec<u8> {
     let data_bytes = (pcm.len() * 2) as u32;
     let mut wav = Vec::with_capacity(44 + data_bytes as usize);
     wav.extend_from_slice(b"RIFF");
@@ -618,7 +622,7 @@ fn speech_language<'a>(mode: &ModelMode, language: &'a str) -> Option<&'a str> {
     }
 }
 
-fn speech_form(wav: Vec<u8>, model: &str, language: Option<&str>) -> Option<Form> {
+pub(crate) fn speech_form(wav: Vec<u8>, model: &str, language: Option<&str>) -> Option<Form> {
     let file = Part::bytes(wav).file_name("chunk.wav").mime_str("audio/wav").ok()?;
     let mut form = Form::new().part("file", file).text("model", model.to_owned());
     if let Some(language) = language {
