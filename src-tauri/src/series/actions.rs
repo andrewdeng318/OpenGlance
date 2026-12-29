@@ -41,8 +41,8 @@ enum Change {
         id: Option<Uuid>,
         fields: Fields,
         keys: BTreeSet<String>,
-        #[serde(default, rename = "refreshSources")]
-        refresh_sources: bool,
+        #[serde(default, rename = "repairSources")]
+        repair_sources: bool,
     },
     Remove {
         id: Uuid,
@@ -128,7 +128,7 @@ fn board(dir: &Path, req: Request) -> Result<Board, String> {
             id,
             mut fields,
             keys,
-            refresh_sources,
+            repair_sources,
         }) => {
             let original = id.and_then(|id| tasks.get(&id));
             if keys.is_empty() || id.is_some() && original.is_none() {
@@ -136,7 +136,7 @@ fn board(dir: &Path, req: Request) -> Result<Board, String> {
             }
             if let Some(task) = original {
                 let active = active_keys(task);
-                if active.is_empty() || active.len() != task.sources.len() && !refresh_sources {
+                if active.is_empty() || active.len() != task.sources.len() && !repair_sources {
                     return Err("stale".into());
                 }
             }
@@ -144,10 +144,10 @@ fn board(dir: &Path, req: Request) -> Result<Board, String> {
             for key in keys {
                 let ids = current.get(&key).ok_or("stale")?;
                 // Changing a status must never bind a later meeting by accident.
-                let bound = original
-                    .filter(|_| !refresh_sources)
-                    .and_then(|t| t.sources.get(&key))
-                    .unwrap_or(ids);
+                let bound = original.and_then(|t| t.sources.get(&key)).unwrap_or(ids);
+                if bound.is_disjoint(ids) {
+                    return Err("stale".into());
+                }
                 if tasks.iter().any(|(other, t)| {
                     Some(*other) != id
                         && t.sources.get(&key).is_some_and(|prior| {
@@ -280,7 +280,7 @@ mod tests {
                 due: None,
             },
             keys: BTreeSet::from([key.clone()]),
-            refresh_sources: false,
+            repair_sources: false,
         };
         let result = query(first, Some(put(None, Status::Blocked))).unwrap();
         let id = *result.actions.keys().next().unwrap();
@@ -320,19 +320,10 @@ mod tests {
         assert!(partial.actions[&id].needs_relink);
         assert_eq!(partial.actions[&id].sessions, BTreeSet::from([b]));
         assert!(query(first, Some(put(Some(id), Status::Open))).is_err());
-        let mut repair = put(Some(id), Status::Open);
-        if let Change::Put {
-            refresh_sources, ..
-        } = &mut repair
-        {
-            *refresh_sources = true;
-        }
-        let repaired = query(first, Some(repair)).unwrap();
-        assert!(!repaired.actions[&id].needs_relink);
         let later = add(&dir, 1, "- Prepare demo");
         update(
             &dir,
-            repaired.revision,
+            partial.revision,
             Some(Membership::Assign {
                 from: None,
                 to: Some(first),
@@ -340,6 +331,13 @@ mod tests {
             }),
         )
         .unwrap();
+        let mut repair = put(Some(id), Status::Open);
+        if let Change::Put { repair_sources, .. } = &mut repair {
+            *repair_sources = true;
+        }
+        let repaired = query(first, Some(repair)).unwrap();
+        assert!(!repaired.actions[&id].needs_relink);
+        assert_eq!(repaired.actions[&id].sessions, BTreeSet::from([b]));
         let edited = query(first, Some(put(Some(id), Status::Closed))).unwrap();
         assert_eq!(edited.actions[&id].sessions, BTreeSet::from([b]));
         fs::rename(dir.join(format!("{b}.review")), dir.join("away")).unwrap();

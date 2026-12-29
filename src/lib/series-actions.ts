@@ -21,7 +21,7 @@ export interface ActionBoard {
   actions: Record<string, TrackedAction>;
 }
 
-type Edit = {kind: 'put'; id: string | null; fields: ActionFields; keys: string[]; refreshSources?: boolean}
+type Edit = {kind: 'put'; id: string | null; fields: ActionFields; keys: string[]; repairSources?: boolean}
   | {kind: 'remove'; id: string};
 
 export function seriesActions(seriesId: string, evidenceRevision: string,
