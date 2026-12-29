@@ -2403,6 +2403,7 @@ mod tests {
         guard.current_session = Some(session);
         guard.mic_stop_flags.insert("microphone".into(), stop_flag);
         guard.mounted_context = Some(crate::state::MountedContext {
+            series_brief: None,
             source_ids: Vec::new(),
             in_flight: Default::default(),
             pack_id: "pack-1".into(),

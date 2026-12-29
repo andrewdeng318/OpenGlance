@@ -151,6 +151,8 @@ export const I18N = {
       snap > 0 ? `${tx} tx · ${ans} ans · ${snap} snap` : `${tx} tx · ${ans} ans`,
     deleteBtn: 'Delete',
     openOverlayBtn: 'Open Overlay',
+    hideOverlayBtn: 'Hide Overlay',
+    hideOverlayHint: 'Hide the overlay without ending the meeting or stopping transcription',
     rerunSetup: 'Run First-Launch Setup Again',
     saveSettings: 'Save Changes',
     // Overlay
@@ -459,6 +461,8 @@ export const I18N = {
       snap > 0 ? `${tx} 条转写 · ${ans} 条问答 · ${snap} 张截图` : `${tx} 条转写 · ${ans} 条问答`,
     deleteBtn: '删除',
     openOverlayBtn: '打开悬浮窗',
+    hideOverlayBtn: '隐藏悬浮窗',
+    hideOverlayHint: '仅隐藏悬浮窗，不结束会议或停止转写',
     rerunSetup: '重新运行首次设置向导',
     saveSettings: '保存设置',
     // Overlay

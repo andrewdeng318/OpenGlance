@@ -745,6 +745,7 @@ mod tests {
         assert!(dest.configured);
 
         let mounted = MountedContext {
+            series_brief: None,
             source_ids: Vec::new(),
             in_flight: Default::default(),
             pack_id: "p1".into(),

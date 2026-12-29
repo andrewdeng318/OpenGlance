@@ -1,0 +1,59 @@
+.overlay-status-bar [data-action="materials"] {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent-text);
+}
+.live-materials[open] {
+  display: flex;
+  flex-direction: column;
+  position: fixed;
+  inset: 46px 4px 4px;
+  margin: 0;
+  width: auto;
+  height: auto;
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  background: var(--win-bg-solid);
+  color: var(--text-1);
+  border: 0;
+  border-top: 1px solid var(--win-divider);
+  border-radius: 0 0 12px 12px;
+  font-size: 11px;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.live-materials::backdrop { background: transparent; }
+.live-materials :is(header, footer, label) { display: flex; align-items: center; gap: 6px; }
+.live-materials :is(header, footer) { padding: 7px 10px; justify-content: space-between; }
+.live-materials :is(header div div, small, h3, [role="status"]) { color: var(--text-2); font-size: 11px; }
+.live-materials header strong { font-size: 13px; }
+.live-materials h3 { margin: 7px 0 4px; }
+.live-materials :is(output, small) { margin-left: auto; flex: none; font-variant-numeric: tabular-nums; }
+.live-materials footer { border-top: 1px solid var(--win-divider); }
+.live-materials footer span { flex: 1; }
+.live-materials input { margin: 0; accent-color: var(--accent-solid); flex: none; }
+.live-materials label:has(input), .live-materials summary { cursor: pointer; }
+.live-materials summary { margin-top: 4px; color: var(--accent-text); font-weight: 600; }
+.live-materials pre { font: 12px/1.5 var(--font-sans); user-select: text; white-space: pre-wrap; margin: 5px 0; }
+.lm-list { flex: 1; padding: 0 10px 8px; overflow-y: auto; }
+.lm-budget, .lm-card, .lm-cloud {
+  margin-top: 5px;
+  background: var(--surface-1);
+  padding: 7px 9px;
+  border: 1px solid var(--win-divider);
+  border-radius: 8px;
+}
+.lm-budget { margin: 0 10px; }
+.lm-budget progress { display: block; width: 100%; height: 6px; margin-top: 4px; accent-color: var(--accent-solid); }
+.live-materials.over :is(output, [role="status"]) { color: var(--rose-text); }
+.lm-card:has(:checked), .lm-card:not(:has(input)) { background: var(--accent-soft); border-color: var(--accent-border); }
+.lm-cloud { background: var(--amber-soft); border-color: var(--amber-border); }
+.lm-cloud label { margin-top: 6px; }
+@media (max-width: 465px) {
+  .overlay-status-bar [data-action="capture-snapshot"] span,
+  .overlay-status-bar:has([data-action="materials"]) .ctx-chip { display: none; }
+}
+@media (max-width: 365px) {
+  .overlay-topbar .level-meter, .overlay-pill .level-meter { display: none; }
+}

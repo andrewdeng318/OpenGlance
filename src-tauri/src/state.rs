@@ -466,6 +466,7 @@ pub struct MountedContextMeta {
 
 #[derive(Debug, Clone)]
 pub struct MountedContext {
+    pub series_brief: Option<ContextPack>,
     // Runtime-only provenance for the reviewed set. Direct mounts use pack_id.
     pub source_ids: Vec<String>,
     pub in_flight: std::sync::Weak<CancelHandle>,

@@ -6,6 +6,7 @@ mod captions;
 mod context;
 mod credentials;
 mod imports;
+mod live_materials;
 mod platform;
 mod meeting;
 mod review;
@@ -1253,6 +1254,7 @@ async fn mount_context_pack(
             }
         }
         let mounted = MountedContext {
+            series_brief: None,
             source_ids: Vec::new(),
             in_flight: Default::default(),
             pack_id: pack.id,
@@ -1533,6 +1535,7 @@ pub fn run() {
             save_context_pack,
             delete_context_pack,
             mount_context_pack,
+            live_materials::meeting_materials,
             detach_context_pack,
         ])
         .build(tauri::generate_context!())
