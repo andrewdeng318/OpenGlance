@@ -172,6 +172,10 @@ pub async fn ask_materials(
     let dir = archive::sessions_dir(&app)?;
     let library = context::context_packs_path(&app)?;
     run_job(&state, target, async |job| {
+        // Register before taking the lease so a writer can interrupt even a slow
+        // model request. Writers never wait while holding a library/archive lock.
+        let changed = state.material_change.notified();
+        let _lease = state.material_access.read().await;
         let packs = snapshot(&dir, &library, &state, target).await?;
         let candidates = passages(&packs, &question);
         let mut answer = None;
@@ -183,6 +187,7 @@ pub async fn ask_materials(
             let body = json!({"question":question,"passages":evidence}).to_string();
             let response = tokio::select! {
                 biased;
+                _ = changed => return Err("stale".into()),
                 _ = job.cancelled() => return Err("cancelled".into()),
                 result = review::complete(&state.http, &settings, prompt, body) => result,
             };
@@ -206,6 +211,23 @@ pub async fn ask_materials(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn a_material_edit_interrupts_readers_before_it_commits() {
+        let state = AppState::new(Default::default());
+        let changed = state.material_change.notified();
+        let lease = state.material_access.read().await;
+        let mut edit = std::pin::pin!(state.edit_materials());
+        tokio::select! {
+            biased;
+            _ = &mut edit => panic!("mutation raced the reader"),
+            _ = changed => (),
+            _ = tokio::time::sleep(std::time::Duration::from_secs(1)) => panic!("missed revocation"),
+        }
+        drop(lease);
+        let _edit = edit.await;
+        assert!(state.material_access.try_read().is_err());
+    }
+
     fn pack(id: &str, content: &str) -> ContextPack {
         serde_json::from_value(json!({"id":id,"title":"Test","updatedAt":"v1","content":content,
             "sourceKind":"text","sourceLabel":"","redactedCount":0,"estimatedTokens":5,"overBudget":false})).unwrap()

@@ -1182,6 +1182,7 @@ async fn save_context_pack(
     input: SaveContextPackInput,
 ) -> Result<context::SaveContextPackResult, String> {
     require_main_window(&window)?;
+    let _edit = state.edit_materials().await;
     let _io = state.context_lock.lock().await;
     let mut guard = state.inner.lock().await;
     let result = context::save_pack(&app, input)?;
@@ -1201,6 +1202,7 @@ async fn delete_context_pack(
     id: String,
 ) -> Result<Vec<ContextPack>, String> {
     require_main_window(&window)?;
+    let _edit = state.edit_materials().await;
     let _io = state.context_lock.lock().await;
     let mut guard = state.inner.lock().await;
     let packs = context::delete_pack(&app, &id)?;
