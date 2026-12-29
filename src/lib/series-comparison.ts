@@ -8,6 +8,15 @@ function initialLabel(heading: string): Label {
   return 'check';
 }
 
+function isHeadcount(left: string, right: string) {
+  if (/^(?:人(?!民币|日|月|年|次)|[名位个]\s*用户|[名位个]?\s*(?:成员|员工|参与者|参会者))/.test(right)) return true;
+  if (/^(?:-person|people|participants?|attendees?|members?|employees?)\b/i.test(right)) return true;
+  if (!/^(?:用户|(?:(?:desktop|mobile|pilot)\s+)?users?\b)/i.test(right)) return false;
+
+  // "Invite 20 users" is a count. In "Survey Windows 10 users" the number could be a version.
+  return !/[\w.-]$/.test(left) || /\b(?:invite|recruit|onboard|include|target|survey|interview|add|for|to|of|with|from)$/i.test(left);
+}
+
 // Compare only explicit quantities and dates. Keep product codes and all other words literal.
 function comparable(item: Item) {
   const text = item.text.normalize('NFKC').trim().replace(/[.。]$/, '');
@@ -22,11 +31,7 @@ function comparable(item: Item) {
     const right = text.slice(end, end + 40).trimStart();
     const money = /(?:[$€£¥]|\b(?:USD|EUR|CNY|RMB))$/i.test(left);
     const unit = /^(?:[%元万亿年月日天周秒]|小时|分钟|个月|(?:days?|weeks?|months?|years?|hours?|minutes?|seconds?|USD|EUR|CNY|RMB)\b)/i.test(right);
-    // Keep qualifiers such as "desktop" in the pattern and leave model IDs like A20 literal.
-    const headcount = !/[\w.-]/.test(text.charAt(offset - 1)) && (
-      /^(?:人(?!民币|日|月|年|次)|[名位个]?\s*(?:用户|成员|员工|参与者|参会者))/.test(right)
-      || /^(?:-person|(?:(?:desktop|mobile|pilot)\s+)?(?:people|users?|participants?|attendees?|members?|employees?))\b/i.test(right)
-    );
+    const headcount = !/[\w.-]/.test(text.charAt(offset - 1)) && isHeadcount(left, right);
     const date = m[1] !== undefined;
     if (!money && !unit && !headcount && !date) continue;
     if (date && /[a-z0-9_-]/i.test(text.charAt(offset - 1) + text.charAt(end))) continue;

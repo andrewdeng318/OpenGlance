@@ -66,6 +66,8 @@ test('formatting, different subjects, a single source and already reviewed terms
     ['Model A15', 'a'], ['Model A20', 'b'], ['Rate 5%', 'a'], ['Rate 7%', 'a'],
     ['Tax .5%', 'a'], ['Tax .50%', 'b'], ['Tax 0.5%', 'b'],
     ['SKU2027-01-02-A', 'a'], ['SKU2027-01-03-A', 'b'],
+    ['Survey Windows 10 users', 'a'], ['Survey Windows 11 users', 'b'],
+    ['回访 Orion 10 用户', 'a'], ['回访 Orion 11 用户', 'b'],
   ].map(([text, source], key) => ({ key: String(key), text, sources: [source], heading: 'Actions' }));
   assert.deepEqual(Object.values(reviewDraft({ items }).labels), Array(items.length).fill('open'));
   items[8].sources = ['b'];
