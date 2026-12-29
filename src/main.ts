@@ -1309,10 +1309,10 @@ function renderModelsSection(d: ReturnType<typeof getDict>): string {
             </label>
             <div class="field-desc">${esc(state.snapshot?.llmDestination.label ?? '')} · ${esc(state.snapshot?.llmDestination.endpoint ?? '')}</div>
             <label class="checkbox-label">
-              <input type="checkbox" data-bind="rememberManualMount" ${s.rememberManualMount ? 'checked' : ''} ${dis} ${s.cloudDisclosureAccepted && state.snapshot?.llmDestination.isCloud ? '' : 'disabled'} />
+              <input type="checkbox" data-bind="rememberManualMount" ${s.rememberManualMount ? 'checked' : ''} ${!state.saving && (locked ? state.snapshot?.settings.rememberManualMount : s.cloudDisclosureAccepted && state.snapshot?.llmDestination.isCloud) ? '' : 'disabled'} />
               <span>${esc(d.ctxRemember)}</span>
             </label>
-            <p class="field-desc">${esc(d.ctxRememberHint)}</p>`
+            <p class="field-desc">${esc(locked && state.snapshot?.settings.rememberManualMount ? d.ctxRevokeLive : d.ctxRememberHint)}</p>`
           : ''
       }
     </div>
@@ -2431,7 +2431,24 @@ root.addEventListener('change', async (event) => {
       s.cloudDisclosureAccepted = el.checked;
       if (!el.checked) s.rememberManualMount = false;
     }
-    else if (bind === 'rememberManualMount') s.rememberManualMount = el.checked;
+    else if (bind === 'rememberManualMount') {
+      if (isSessionOpen() && !el.checked) {
+        state.saving = true;
+        render();
+        try {
+          state.snapshot = await api.revokeManualApproval();
+          if (state.draft) {
+            state.draft.rememberManualMount = false;
+            state.draft.manualApproval = null;
+          }
+          state.ctxMountCloudConfirmedKey = null;
+        } catch (err) {
+          showToast(String(err));
+        } finally {
+          state.saving = false;
+        }
+      } else s.rememberManualMount = el.checked;
+    }
     else if (bind === 'requestScreenShareExclusion') s.requestScreenShareExclusion = el.checked;
     else if (bind === 'showMenuBarIcon') s.showMenuBarIcon = el.checked;
     else if (bind === 'saveTranscripts') s.saveTranscripts = el.checked;

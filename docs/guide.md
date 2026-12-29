@@ -52,6 +52,8 @@ In **Models & Audio**, choose a cloud model, review its destination and save. To
 
 OpenGlance remembers one pack revision and destination on this device. You must still choose the pack and mount it each time. Edits, another pack or a different destination require new approval. Automatic answers and materials for a template meeting have separate controls. To revoke reuse, turn the option off and save. You can also choose local processing.
 
+During a meeting, turning off remembered approval takes effect immediately. It detaches the manual cloud pack and cancels pending work using it. This cannot retract text a provider has already received. Other settings remain locked.
+
 ## Automatic answers
 
 With automatic answers enabled, the selected input can trigger a question. If another question arrives during an automatic reply or its 2.5-second cooldown, only the newest distinct follow-up waits. It expires after ten seconds. Repeated questions across inputs are suppressed for ten seconds, including changes in case, spacing and trailing punctuation. A manual request, pause, cancellation, failure, settings change or meeting end clears the waiting question.

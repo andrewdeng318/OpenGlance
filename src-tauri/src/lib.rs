@@ -709,6 +709,31 @@ async fn get_snapshot(app: AppHandle, state: State<'_, Arc<AppState>>) -> Result
 }
 
 #[tauri::command]
+async fn revoke_manual_approval(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: State<'_, Arc<AppState>>,
+) -> Result<AppSnapshot, String> {
+    require_main_window(&window)?;
+    {
+        let mut guard = state.inner.lock().await;
+        let mut next = guard.settings.clone();
+        next.remember_manual_mount = false;
+        next.manual_approval = None;
+        archive::save_settings(&app, &next)?;
+        // Template meetings and automatic answers have separate grants.
+        if guard.meeting_settings.is_none() && guard.mounted_context.as_ref()
+            .is_some_and(|m| !m.allow_auto_answer && m.cloud_consent_destination.is_some()) {
+            guard.detach_context();
+        }
+        guard.settings = next;
+    }
+    let snap = build_snapshot(&app, state.inner()).await;
+    let _ = app.emit("app-snapshot", snap.clone());
+    Ok(snap)
+}
+
+#[tauri::command]
 async fn save_settings(
     app: AppHandle,
     window: WebviewWindow,
@@ -1537,6 +1562,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_snapshot,
             save_settings,
+            revoke_manual_approval,
             check_permissions,
             request_screen_permission,
             request_mic_permission,
