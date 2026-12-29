@@ -114,8 +114,8 @@ export function mountMaterials(board: HTMLElement, { id, series, packs, local, t
       mode.textContent = result.model || lookup;
       const warning = !points.length ? tr('没有找到足够的依据。请换个关键词或补充资料。','Insufficient evidence. Try other keywords or add materials.')
         : result.model ? tr('部分问题缺少资料支持。','Part of the question lacks supporting evidence.')
-        : model ? tr('未获得有效的模型回答，以下仅为匹配原文。','No usable model answer. Showing matching passages only.')
-        : tr('仅按关键词匹配，请核对原文。','Keyword matches only. Check the source.');
+        : model ? tr('未获得有效的 AI 回答，当前仅显示原文摘录。','No usable AI answer. Showing source excerpts only.')
+        : tr('当前为原文摘录。使用 AI 总结需配置本地模型并开启保存回答。','Source excerpts only. AI summaries require a local model and saved answers enabled.');
       response.innerHTML = points.map(({text,source},i)=>`<div>${esc(text)} <button class="badge badge-accent"
         aria-label="${esc(tr('查看原文','Read source')+' '+source.document+' · '+packs[source.document-1].title)}"
         data-cite="${i}">[${source.document}]</button></div>`).join('')+

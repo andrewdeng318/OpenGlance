@@ -29,6 +29,10 @@ Each link opens a public issue with a user scenario, acceptance criteria and dat
 
 For v1.0, the aim is a stable installation and upgrade path, dependable capture and clear user documentation. Longer-term ideas include cross-device sync, shared team spaces, enterprise controls and role-specific interview practice. These ideas have no assigned release.
 
+## Project questions in progress
+
+- **[Cross-source answers #35](https://github.com/andrewdeng318/OpenGlance/issues/35)** [Material overviews #30](https://github.com/andrewdeng318/OpenGlance/pull/30) cover general questions about [selected files](docs/meeting-series.md). Combining meeting dates and file revisions in one answer still needs verification.
+
 ## How to read progress
 
 Follow the [board](https://github.com/users/andrewdeng318/projects/5/views/1) from Backlog to Ready, In progress, In review and Done. Use [open issues](https://github.com/andrewdeng318/OpenGlance/issues?q=is%3Aissue%20is%3Aopen) to find remaining work, [pull requests](https://github.com/andrewdeng318/OpenGlance/pulls) for reviews and [completed issues](https://github.com/andrewdeng318/OpenGlance/issues?q=is%3Aissue%20is%3Aclosed%20reason%3Acompleted) for accepted outcomes. Each issue records its checks, limitations and implementation links. Look at the linked guide for current behavior. Only [published releases](https://github.com/andrewdeng318/OpenGlance/releases) describe distributed versions.
