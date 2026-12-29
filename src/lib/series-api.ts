@@ -2,6 +2,11 @@ import { invoke } from '@tauri-apps/api/core';
 import type { ContextPack } from './types';
 
 export interface Reference { current: ContextPack; approved: ContextPack | null }
+export interface MaterialAnswer {
+  model: string | null;
+  points: {text: string; source: {document: number; quote: string}}[];
+  missing: boolean;
+}
 export function upToDate(ref: Reference) {
   return ref.approved?.updatedAt === ref.current.updatedAt && !ref.current.overBudget;
 }
@@ -47,6 +52,10 @@ type Change = {kind: 'create'; name: string} | {kind: 'rename'; id: string; name
   | {kind: 'delete'; id: string} | {kind: 'assign'; from: string | null; to: string | null; sessions: string[]};
 
 export const seriesApi = {
+  askMaterials: (seriesId: string, packs: ContextPack[], requestId: string, destinationKey: string, question: string) =>
+    invoke<MaterialAnswer>('ask_materials', {request: {
+      target: {seriesId, revision: JSON.stringify(packs.map(p => [p.id,p.updatedAt])), requestId, destinationKey}, question,
+    }}),
   materials: (seriesId: string, ref?: Reference, remove = false) =>
     invoke<Reference[]>('series_materials', {seriesId, edit:ref ? {
       id:ref.current.id, updatedAt:ref.current.updatedAt, expected:ref.approved?.updatedAt ?? null, remove,

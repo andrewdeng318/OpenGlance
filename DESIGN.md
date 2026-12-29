@@ -28,6 +28,8 @@ Use the existing meeting dialog with a 188px series rail (164px at 800px and bel
 
 In meeting setup, use the existing segmented control for the entire series or a single follow-up. Show eligible meetings newest first. The follow-up card puts open work and disputes first, then current decisions. Its numbered references open the source notes locally. A separate link-only checkbox removes the brief from the next request. Keep the selection action visible while long notes scroll.
 
+In **Ask materials**, keep the series selector and numbered approved sources in the rail. Show the answer above the selected excerpt, with a timestamp and a text badge for its status. Keep the question field and destination visible while scrolling. Blue citation buttons select an exact passage. Amber flags incomplete evidence or keyword-only matches. Clear the question and answer when switching series.
+
 ## Acceptance
 
 Use synthetic sessions with distinct IDs and long labels. Exercise 340, 400 and 520px overlays, light and dark, plus the 760px minimum preferences window. Verify keyboard and pointer resizing, pending requests, archive navigation, empty states and failures. Browser results do not establish macOS capture permissions, microphone behavior or native signing.

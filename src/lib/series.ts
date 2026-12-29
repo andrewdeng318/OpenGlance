@@ -4,6 +4,7 @@ import { api } from './api';
 import { briefChanges, briefItems, seriesApi, followUpIds, type Comparisons, type Evidence, type Label } from './series-api';
 import { decisionPairs, reviewDraft } from './series-comparison';
 import { mountSearch } from './series-search';
+import { mountMaterials } from './material-qa';
 import { seriesActions, type ActionBoard } from './series-actions';
 import { mountActions } from './series-tasks';
 import { mountAgenda } from './series-agenda';
@@ -49,7 +50,7 @@ export async function openSeries(options: Options) {
   let draftItems: Evidence['items'] = [];
   let comparisons: Comparisons = {};
   let pairs: ReturnType<typeof decisionPairs> = [];
-  let page: 'brief' | 'records' | 'search' | 'tasks' | 'agenda' | 'materials' = 'brief';
+  let page: 'brief' | 'records' | 'search' | 'tasks' | 'agenda' | 'materials' | 'sources' = 'brief';
   let references: Reference[] = [];
   let agenda: ReturnType<typeof mountAgenda> | undefined;
   let vocabulary: Awaited<ReturnType<typeof seriesApi.vocabulary>>;
@@ -172,7 +173,8 @@ export async function openSeries(options: Options) {
         ${button('unpin:'+i,tr('移除引用','Unlink'),'compact')}</div>`;
     }).join('');
     return `<section class="brief-section"><div class="section-head"><h2 class="section-title">${tr('常用资料','Recurring materials')}</h2>
-      ${button('library','＋ '+tr('引用资料库','Link from library'),'compact')}</div>
+      <div class="header-actions">${button('library','＋ '+tr('引用资料库','Link from library'),'compact')}
+      ${button('sources',tr('资料问答','Ask materials'),'btn-primary compact',!references.some(upToDate))}</div></div>
       <p class="quiet">${tr('下次开会默认勾选，可逐项取消。移除引用不会删除原文。','Preselected next time. Uncheck items for one meeting. Unlinking keeps the original.')}</p>
       ${pinned||`<p>${tr('暂未引用资料。','No linked materials yet.')}</p>`}</section>`;
   }
@@ -193,6 +195,14 @@ export async function openSeries(options: Options) {
     disposePanel?.();
     disposePanel = undefined;
     agenda = undefined;
+    if(page==='sources') {
+      disposePanel = mountMaterials(board, {
+        id, series: book.series, packs: references.filter(upToDate).map(r=>r.current),
+        local: snap.settings.saveAnswers ? local : undefined, tr, date,
+        switchTo: key=>void execute('sources',key)
+      });
+      return;
+    }
     if(!id) {
       board.innerHTML=navigation()+`<main class="workspace">${empty(tr('把相关会议整理到一起','Bring related meetings together'),
         tr('为一个项目、客户或主题建立系列。加入已有会议后，下次只需选择一个系列。','Group a project, customer or topic, then choose one series for your next meeting.'),
@@ -312,9 +322,13 @@ export async function openSeries(options: Options) {
         if(!selection?.keys.length)return;
         close();options.continue(id,selection);return;
       }
-      case 'materials':
-        references=await seriesApi.materials(id);
-        page='materials';break;
+      case 'sources':case 'materials':{
+        const next=key || id;
+        const refs=await seriesApi.materials(next);
+        if(next!==id) await load(next);
+        references=refs;
+        page=action;break;
+      }
       case 'library':
         sheet(tr('引用资料库','Link from library'),references.map(({current:p,approved},i)=>approved?'':`<div class="entry">
           <span>${esc(p.title)} · ${p.estimatedTokens} tokens</span>${button('inspect:'+i,tr('查看并引用','Review and link'))}</div>`).join('')||
@@ -445,10 +459,13 @@ export async function openSeries(options: Options) {
     render();
     board.querySelector<HTMLSelectElement>(`[data-item="${CSS.escape(key)}"]`)?.focus();
   });
-  root.addEventListener('click', async event=>{
+  root.addEventListener('click', event=>{
     const control=(event.target as HTMLElement).closest<HTMLButtonElement>('button[data-do]');
     if(!control || control.disabled)return;
     const [action,key]=control.dataset.do!.split(':');
+    void execute(action,key);
+  });
+  async function execute(action:string,key:string) {
     if(action==='stop'){cancel();return;}
     if(busy)return;
     busy=true;
@@ -471,7 +488,7 @@ export async function openSeries(options: Options) {
       if(pop.open&&!requestId)pop.querySelector('[role=alert]')!.textContent=error;
       else sheet(tr('会议系列','Meeting series'),`<p>${esc(error)}</p>`);
     } finally { busy=false;requestId='';board.inert=false;board.removeAttribute('aria-busy'); }
-  });
+  }
   try {
     document.body.append(dialog);
     await load(id);
