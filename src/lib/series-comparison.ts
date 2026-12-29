@@ -19,11 +19,16 @@ function comparable(item: Item) {
     const offset = m.index;
     const end = offset + m[0].length;
     const left = text.slice(Math.max(0, offset - 12), offset).trimEnd();
-    const right = text.slice(end, end + 12).trimStart();
+    const right = text.slice(end, end + 40).trimStart();
     const money = /(?:[$€£¥]|\b(?:USD|EUR|CNY|RMB))$/i.test(left);
     const unit = /^(?:[%元万亿年月日天周秒]|小时|分钟|个月|(?:days?|weeks?|months?|years?|hours?|minutes?|seconds?|USD|EUR|CNY|RMB)\b)/i.test(right);
+    // Keep qualifiers such as "desktop" in the pattern and leave model IDs like A20 literal.
+    const headcount = !/[\w.-]/.test(text.charAt(offset - 1)) && (
+      /^(?:人(?!民币|日|月|年|次)|[名位个]?\s*(?:用户|成员|员工|参与者|参会者))/.test(right)
+      || /^(?:-person|(?:(?:desktop|mobile|pilot)\s+)?(?:people|users?|participants?|attendees?|members?|employees?))\b/i.test(right)
+    );
     const date = m[1] !== undefined;
-    if (!money && !unit && !date) continue;
+    if (!money && !unit && !headcount && !date) continue;
     if (date && /[a-z0-9_-]/i.test(text.charAt(offset - 1) + text.charAt(end))) continue;
     parts.push(text.slice(start, offset).trim(), date ? 'date' : 'quantity');
     if (date) {
