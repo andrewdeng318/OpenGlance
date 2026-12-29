@@ -53,22 +53,32 @@ impl Hook {
 
 impl Grants {
     // Consume the opt-in before dispatch. Repeated approvals and errors never replay a POST.
-    fn take_hook(&self, id: Uuid, revision: &str) -> Option<Hook> {
+    fn take_hook(
+        &self,
+        id: Uuid,
+        revision: &str,
+    ) -> Option<(Hook, std::sync::Arc<crate::state::CancelHandle>)> {
         let mut map = self.0.lock().ok()?;
-        if map.get(&id)?.version == revision {
+        let grant = map.get_mut(&id)?;
+        if grant.version == revision {
             return None;
         }
-        map.remove(&id)?.hook
+        let hook = grant.hook.take()?;
+        let pending = std::sync::Arc::new(crate::state::CancelHandle::new());
+        grant.pending = Some(pending.clone());
+        Some((hook, pending))
     }
 
-    pub(crate) fn completed(&self, id: Uuid, revision: &str) {
-        if let Some(hook) = self.take_hook(id, revision) {
-            let version = revision.to_owned();
-            tauri::async_runtime::spawn(async move {
-                if hook.deliver(id, &version).await.is_err() {
+    pub(crate) async fn completed(&self, id: Uuid, revision: &str) {
+        if let Some((hook, pending)) = self.take_hook(id, revision) {
+            // Keep cancellation reachable from revoke and privacy changes until the POST ends.
+            tokio::select! {
+                biased;
+                _ = pending.cancelled() => {},
+                result = hook.deliver(id,revision) => if result.is_err() {
                     eprintln!("Local review notification failed");
                 }
-            });
+            }
         }
     }
 }
@@ -169,13 +179,26 @@ mod tests {
                 label: "Demo".into(),
                 version: "r1".into(),
                 _endpoint: endpoint,
+                pending: None,
                 hook: Some(hook),
             },
         );
         assert!(grants.take_hook(id, "r1").is_none());
         assert!(grants.take_hook(Uuid::new_v4(), "r2").is_none());
-        let hook = grants.take_hook(id, "r2").unwrap();
-        assert!(grants.take_hook(id, "r2").is_none());
+        let (hook, pending) = grants.take_hook(id, "r2").unwrap();
+        grants.clear();
+        assert!(pending.is_cancelled());
+        let (endpoint, _) = agent::serve(|_| None).unwrap();
+        grants.0.lock().unwrap().insert(
+            id,
+            super::super::Grant {
+                label: "Demo".into(),
+                version: "r1".into(),
+                _endpoint: endpoint,
+                pending: None,
+                hook: Some(hook),
+            },
+        );
         let receiver = std::thread::spawn(move || {
             let (client, _) = listener.accept().unwrap();
             client
@@ -219,7 +242,8 @@ mod tests {
                 .write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
                 .unwrap();
         });
-        hook.deliver(id, "r2").await.unwrap();
+        grants.completed(id, "r2").await;
+        assert!(grants.take_hook(id, "r2").is_none());
         receiver.join().unwrap();
     }
 }

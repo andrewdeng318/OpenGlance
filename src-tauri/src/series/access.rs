@@ -15,9 +15,18 @@ pub(crate) mod tools;
 
 struct Grant {
     hook: Option<tools::Hook>,
+    pending: Option<Arc<crate::state::CancelHandle>>,
     label: String,
     version: String,
     _endpoint: agent::Endpoint,
+}
+
+impl Drop for Grant {
+    fn drop(&mut self) {
+        if let Some(request) = &self.pending {
+            request.cancel();
+        }
+    }
 }
 
 #[derive(Default)]
@@ -135,6 +144,7 @@ pub(crate) async fn agent_access(
             series_id,
             Grant {
                 label,
+                pending: None,
                 hook: None,
                 version: version.clone().ok_or("stale")?,
                 _endpoint: endpoint,
@@ -226,6 +236,7 @@ mod tests {
             id,
             Grant {
                 label: "Test".into(),
+                pending: None,
                 hook: None,
                 version: "A".into(),
                 _endpoint: endpoint,

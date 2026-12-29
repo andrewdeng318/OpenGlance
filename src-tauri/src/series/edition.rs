@@ -351,7 +351,7 @@ pub async fn approve_series_brief(
             .await
             .map_err(|_| "storage")??;
     use tauri::Manager;
-    app.state::<super::access::Grants>().completed(id, &version);
+    app.state::<super::access::Grants>().completed(id, &version).await;
     invalidate(&app, &state, &format!("series:{id}")).await;
     Ok(version)
 }
