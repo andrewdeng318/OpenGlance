@@ -6,6 +6,7 @@ mod credentials;
 mod platform;
 mod meeting;
 mod review;
+mod series;
 mod state;
 
 use crate::state::{
@@ -1484,6 +1485,8 @@ pub fn run() {
             read_saved_session,
             review::update_review,
             review::cancel_review,
+            series::meeting_series,
+            series::series_evidence,
             delete_saved_session,
             list_context_packs,
             preview_context_pack,

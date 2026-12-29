@@ -1,0 +1,477 @@
+//! Private, explicit series membership. The index never stores meeting content or consent.
+use crate::{archive, context, review, state::AppState};
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
+    fs,
+    path::Path,
+    sync::Arc,
+};
+use tauri::{AppHandle, State, WebviewWindow};
+use uuid::Uuid;
+
+const FILE: &str = ".meeting-series";
+
+#[derive(Default, Serialize, Deserialize)]
+pub struct Library {
+    revision: Option<Uuid>,
+    series: BTreeMap<Uuid, String>,
+    members: BTreeMap<Uuid, Uuid>,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum Change {
+    Create {
+        name: String,
+    },
+    Rename {
+        id: Uuid,
+        name: String,
+    },
+    Delete {
+        id: Uuid,
+    },
+    Assign {
+        from: Option<Uuid>,
+        to: Option<Uuid>,
+        sessions: BTreeSet<Uuid>,
+    },
+}
+
+fn load(dir: &Path) -> Result<Library, String> {
+    let path = dir.join(FILE);
+    match fs::symlink_metadata(&path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Library::default()),
+        Ok(meta) if meta.is_file() => {
+            let data = fs::read(path).map_err(|_| "storage")?;
+            let lib: Library = serde_json::from_slice(&data).map_err(|_| "storage")?;
+            if lib.revision.is_none() || lib.members.values().any(|id| !lib.series.contains_key(id))
+            {
+                return Err("storage".into());
+            }
+            Ok(lib)
+        }
+        _ => Err("storage".into()),
+    }
+}
+
+fn save(dir: &Path, lib: &mut Library) -> Result<(), String> {
+    lib.revision = Some(Uuid::new_v4());
+    let data = serde_json::to_vec(lib).map_err(|_| "storage")?;
+    context::atomic_write_private(&dir.join(FILE), &data).map_err(|_| "storage".into())
+}
+
+pub(crate) fn forget(dir: &Path, session: &str) -> Result<(), String> {
+    let mut lib = load(dir)?;
+    if lib
+        .members
+        .remove(&Uuid::parse_str(session).map_err(|_| "invalid")?)
+        .is_some()
+    {
+        save(dir, &mut lib)?;
+    }
+    Ok(())
+}
+
+// Narrow file discovery by prefix, then validate the full ID from the archive itself.
+fn visit(
+    dir: &Path,
+    ids: &BTreeSet<Uuid>,
+    mut found: impl FnMut(Uuid, DateTime<Utc>, bool, archive::SavedDetail),
+) -> Result<(), String> {
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let prefixes: HashSet<_> = ids
+        .iter()
+        .map(|id| id.to_string()[..8].to_owned())
+        .collect();
+    archive::visit_sessions(
+        dir,
+        |name| name.split(['-', '.']).any(|part| prefixes.contains(part)),
+        |summary, detail| {
+            if let Ok(id) = Uuid::parse_str(&summary.session_id)
+                && ids.contains(&id)
+            {
+                found(id, summary.started_at, summary.ended_at.is_some(), detail);
+            }
+        },
+    )
+    .map_err(|_| "storage".into())
+}
+
+fn update(dir: &Path, expected: Option<Uuid>, change: Option<Change>) -> Result<Library, String> {
+    let mut lib = load(dir)?;
+    let Some(change) = change else { return Ok(lib) };
+    if lib.revision != expected {
+        return Err("stale".into());
+    }
+    match change {
+        Change::Create { ref name } | Change::Rename { ref name, .. } => {
+            let id = match change {
+                Change::Rename { id, .. } if lib.series.contains_key(&id) => id,
+                Change::Create { .. } => Uuid::new_v4(),
+                _ => return Err("invalid".into()),
+            };
+            let name = name.trim();
+            if name.is_empty() || name.chars().count() > 120 || name.chars().any(char::is_control) {
+                return Err("invalid".into());
+            }
+            if lib
+                .series
+                .iter()
+                .any(|(key, other)| *key != id && other.eq_ignore_ascii_case(name))
+            {
+                return Err("duplicate".into());
+            }
+            if lib.series.get(&id).is_some_and(|old| old == name) {
+                return Ok(lib);
+            }
+            lib.series.insert(id, name.into());
+        }
+        Change::Delete { id } => {
+            lib.series.remove(&id).ok_or("invalid")?;
+            lib.members.retain(|_, parent| *parent != id);
+        }
+        Change::Assign { from, to, sessions } => {
+            if sessions.is_empty()
+                || from == to
+                || [from, to]
+                    .into_iter()
+                    .flatten()
+                    .any(|id| !lib.series.contains_key(&id))
+            {
+                return Err("invalid".into());
+            }
+            let mut pending = BTreeSet::new();
+            for id in sessions {
+                let current = lib.members.get(&id).copied();
+                if current == to {
+                    continue;
+                }
+                if current != from {
+                    return Err("conflict".into());
+                }
+                pending.insert(id);
+            }
+            if pending.is_empty() {
+                return Ok(lib);
+            }
+            if to.is_some() {
+                let mut saved = HashMap::new();
+                visit(dir, &pending, |id, _, ended, _| {
+                    saved.insert(id, ended);
+                })?;
+                if pending.iter().any(|id| saved.get(id) != Some(&true)) {
+                    return Err("unavailable".into());
+                }
+            }
+            for id in pending {
+                if let Some(parent) = to {
+                    lib.members.insert(id, parent);
+                } else {
+                    lib.members.remove(&id);
+                }
+            }
+        }
+    }
+    save(dir, &mut lib)?;
+    Ok(lib)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Source {
+    session_id: Uuid,
+    started_at: Option<DateTime<Utc>>,
+    status: &'static str,
+}
+
+#[derive(Serialize)]
+struct Item {
+    heading: String,
+    text: String,
+    sources: Vec<Uuid>,
+}
+
+#[derive(Serialize)]
+pub struct Evidence {
+    sources: Vec<Source>,
+    items: Vec<Item>,
+}
+
+fn evidence(dir: &Path, series_id: Uuid) -> Result<Evidence, String> {
+    let lib = load(dir)?;
+    if !lib.series.contains_key(&series_id) {
+        return Err("invalid".into());
+    }
+    let ids: BTreeSet<_> = lib
+        .members
+        .iter()
+        .filter_map(|(id, parent)| (*parent == series_id).then_some(*id))
+        .collect();
+    let mut rows = HashMap::new();
+    visit(dir, &ids, |id, started, ended, detail| {
+        let notes = if ended {
+            review::series_notes(dir, &id.to_string(), &detail)
+        } else {
+            Err("unavailable".into())
+        };
+        rows.insert(id, (started, notes));
+    })?;
+    let mut sources = Vec::new();
+    let mut notes = BTreeMap::new();
+    for session_id in ids {
+        let row = rows.remove(&session_id);
+        let started_at = row.as_ref().map(|r| r.0);
+        let status = match row {
+            Some((time, Ok(Some(text)))) => {
+                notes.insert((time, session_id), text);
+                "ready"
+            }
+            Some((_, Ok(None))) => "pending",
+            Some((_, Err(e))) if e == "stale" => "stale",
+            _ => "unavailable",
+        };
+        sources.push(Source {
+            session_id,
+            started_at,
+            status,
+        });
+    }
+    sources.sort_by_key(|s| (s.started_at, s.session_id));
+
+    // Only combine exact duplicates under the same heading. Conflicts remain visible.
+    let mut items: Vec<Item> = Vec::new();
+    let mut positions = HashMap::new();
+    for ((_, id), summary) in notes {
+        let mut heading = "";
+        for line in summary.lines().map(str::trim).filter(|s| !s.is_empty()) {
+            if let Some(title) = line.strip_prefix("## ") {
+                heading = title.trim();
+                continue;
+            }
+            let text = line
+                .strip_prefix("- ")
+                .or_else(|| line.strip_prefix("* "))
+                .unwrap_or(line)
+                .trim();
+            let key = (heading.to_owned(), text.to_owned());
+            let index = *positions.entry(key).or_insert_with(|| {
+                items.push(Item {
+                    heading: heading.into(),
+                    text: text.into(),
+                    sources: Vec::new(),
+                });
+                items.len() - 1
+            });
+            let refs = &mut items[index].sources;
+            if refs.last() != Some(&id) {
+                refs.push(id);
+            }
+        }
+    }
+    Ok(Evidence { sources, items })
+}
+
+#[tauri::command]
+pub async fn meeting_series(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: State<'_, Arc<AppState>>,
+    revision: Option<Uuid>,
+    change: Option<Change>,
+) -> Result<Library, String> {
+    crate::require_main_window(&window)?;
+    let _lock = state.archive_lock.lock().await;
+    tauri::async_runtime::spawn_blocking(move || {
+        update(&archive::sessions_dir(&app)?, revision, change)
+    })
+    .await
+    .map_err(|_| "storage")?
+}
+
+#[tauri::command]
+pub async fn series_evidence(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: State<'_, Arc<AppState>>,
+    series_id: Uuid,
+) -> Result<Evidence, String> {
+    crate::require_main_window(&window)?;
+    let _lock = state.archive_lock.lock().await;
+    if !state.inner.lock().await.settings.save_answers {
+        return Err("disabled".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || evidence(&archive::sessions_dir(&app)?, series_id))
+        .await
+        .map_err(|_| "storage")?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::{ModelMode, SessionRecord, Settings};
+    use chrono::Duration;
+    use serde_json::json;
+
+    fn add(dir: &Path, age: i64, note: &str) -> Uuid {
+        let mut m = SessionRecord::new(ModelMode::Local);
+        m.started_at -= Duration::days(age);
+        m.ended_at = Some(m.started_at + Duration::minutes(age % 103 + 1));
+        let id = Uuid::parse_str(&m.session_id).unwrap();
+        archive::persist_session_in_dir(dir, &m, &Settings::default(), &Default::default());
+        let detail = serde_json::to_value(review::open(dir, &m.session_id).unwrap()).unwrap();
+        let file = dir.join(format!("{id}.review"));
+        let data = json!({
+            "sessionId":id,"revision":Uuid::new_v4(),"model":"test","edited":false,
+            "summary":note,"sourceFingerprint":detail["fingerprint"],"followups":[]
+        });
+        context::atomic_write_private(&file, data.to_string().as_bytes()).unwrap();
+        id
+    }
+
+    #[test]
+    fn combines_all_members_in_meeting_order_without_implicit_moves_or_duplicate_saves() {
+        let dir = std::env::temp_dir().join(format!("series-{}", Uuid::new_v4()));
+        fs::create_dir(&dir).unwrap();
+        let mut lib = load(&dir).unwrap();
+        let mut groups = Vec::new();
+        for (count, name) in [(24, "Project"), (7, "Weekly"), (2, "Workshop")] {
+            lib = update(
+                &dir,
+                lib.revision,
+                Some(Change::Create { name: name.into() }),
+            )
+            .unwrap();
+            let group = *lib.series.iter().find(|(_, n)| *n == name).unwrap().0;
+            groups.push(group);
+            let sessions = (1..=count).map(|n| {
+                add(&dir, n*n, &format!("## Actions\n- {name} task\n- {name} task\n## Decisions\n- {name} item {n}"))
+            }).collect::<BTreeSet<_>>();
+            let assign = || {
+                Some(Change::Assign {
+                    from: None,
+                    to: Some(group),
+                    sessions: sessions.clone(),
+                })
+            };
+            lib = update(&dir, lib.revision, assign()).unwrap();
+            assert_eq!(
+                lib.revision,
+                update(&dir, lib.revision, assign()).unwrap().revision
+            );
+            assert_eq!(evidence(&dir, group).unwrap().sources.len(), count as usize);
+        }
+        let group = groups[0];
+        let latest = add(&dir, 0, "## Decisions\n- New item");
+        let oldest = add(&dir, 740, "## Decisions\n- Older item");
+        let rev = lib.revision;
+        for (id, total) in [(latest, 25), (oldest, 26)] {
+            lib = update(
+                &dir,
+                lib.revision,
+                Some(Change::Assign {
+                    from: None,
+                    to: Some(group),
+                    sessions: BTreeSet::from([id]),
+                }),
+            )
+            .unwrap();
+            assert_eq!(evidence(&dir, group).unwrap().sources.len(), total);
+        }
+        assert!(update(&dir, rev, Some(Change::Delete { id: group })).is_err());
+        let out = evidence(&dir, group).unwrap();
+        assert_eq!(out.sources.first().unwrap().session_id, oldest);
+        assert_eq!(out.sources.last().unwrap().session_id, latest);
+        assert_eq!(out.items.len(), 27);
+        assert_eq!(
+            out.items
+                .iter()
+                .find(|item| item.text == "Project task")
+                .unwrap()
+                .sources
+                .len(),
+            24
+        );
+        assert!(
+            out.items
+                .iter()
+                .all(|item| !item.text.contains("Weekly") && !item.text.contains("Workshop"))
+        );
+        for (i, n) in [(1, 7), (2, 2)] {
+            assert_eq!(evidence(&dir, groups[i]).unwrap().sources.len(), n);
+        }
+        assert!(!fs::read_to_string(dir.join(FILE)).unwrap().contains("task"));
+        let move_one = |from| {
+            Some(Change::Assign {
+                from,
+                to: Some(groups[1]),
+                sessions: BTreeSet::from([latest]),
+            })
+        };
+        assert!(update(&dir, lib.revision, move_one(None)).is_err());
+        update(&dir, lib.revision, move_one(Some(group))).unwrap();
+        assert!(
+            !evidence(&dir, group)
+                .unwrap()
+                .items
+                .iter()
+                .any(|i| i.text == "New item")
+        );
+        archive::delete_session_in_dir(&dir, &oldest.to_string()).unwrap();
+        assert_eq!(evidence(&dir, group).unwrap().sources.len(), 24);
+        assert!(!load(&dir).unwrap().members.contains_key(&oldest));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn incomplete_or_changed_notes_never_appear_as_current_evidence() {
+        let dir = std::env::temp_dir().join(format!("series-{}", Uuid::new_v4()));
+        fs::create_dir(&dir).unwrap();
+        let lib = update(
+            &dir,
+            None,
+            Some(Change::Create {
+                name: "Group".into(),
+            }),
+        )
+        .unwrap();
+        let group = *lib.series.keys().next().unwrap();
+        let pending = add(&dir, 1, "");
+        let stale = add(&dir, 2, "Obsolete decision");
+        let bad = dir.join(format!("{stale}.review"));
+        let mut notes: serde_json::Value =
+            serde_json::from_slice(&fs::read(&bad).unwrap()).unwrap();
+        notes["sourceFingerprint"] = json!("changed");
+        fs::write(&bad, notes.to_string()).unwrap();
+        let assign = |sessions| {
+            Some(Change::Assign {
+                from: None,
+                to: Some(group),
+                sessions,
+            })
+        };
+        assert!(
+            update(
+                &dir,
+                lib.revision,
+                assign(BTreeSet::from([pending, Uuid::new_v4()]))
+            )
+            .is_err()
+        );
+        assert!(load(&dir).unwrap().members.is_empty());
+        let lib = update(&dir, lib.revision, assign(BTreeSet::from([pending, stale]))).unwrap();
+        let out = evidence(&dir, group).unwrap();
+        assert!(out.items.is_empty());
+        assert_eq!(
+            [out.sources[0].status, out.sources[1].status],
+            ["stale", "pending"]
+        );
+        update(&dir, lib.revision, Some(Change::Delete { id: group })).unwrap();
+        assert!(review::open(&dir, &pending.to_string()).is_ok());
+        fs::remove_dir_all(dir).unwrap();
+    }
+}

@@ -656,7 +656,7 @@ pub enum SavedDetail {
 pub(crate) fn read_session_in_dir(dir: &Path, session_id: &str) -> Result<SavedDetail, String> {
     if !valid_id(session_id) { return Err("Invalid session ID.".into()); }
     let mut result = None;
-    visit_sessions(dir, Some(session_id), |summary, detail| {
+    visit_sessions(dir, |name| name.contains(&session_id[..8]), |summary, detail| {
         if summary.session_id == session_id {
             result = Some(detail);
         }
@@ -665,9 +665,9 @@ pub(crate) fn read_session_in_dir(dir: &Path, session_id: &str) -> Result<SavedD
 }
 
 // Only use files discovered in the local archive. A filename prefix is not an ID.
-fn visit_sessions(
+pub(crate) fn visit_sessions(
     dir: &Path,
-    filter: Option<&str>,
+    include: impl Fn(&str) -> bool,
     mut visit: impl FnMut(SessionSummary, SavedDetail),
 ) -> Result<(), String> {
     let mut pairs = HashMap::<PathBuf, [Option<std::time::SystemTime>; 2]>::new();
@@ -681,7 +681,7 @@ fn visit_sessions(
             Some("md") => 1,
             _ => continue,
         };
-        if filter.is_some_and(|id| !entry.file_name().to_string_lossy().contains(&id[..8])) {
+        if !include(&entry.file_name().to_string_lossy()) {
             continue;
         }
         let stamp = entry.metadata().and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH);
@@ -721,7 +721,7 @@ fn visit_sessions(
 
 fn list_sessions_in_dir(dir: &Path) -> Result<Vec<SessionSummary>, String> {
     let mut by_id = HashMap::new();
-    visit_sessions(dir, None, |summary, _| {
+    visit_sessions(dir, |_| true, |summary, _| {
         by_id.insert(summary.session_id.clone(), summary);
     })?;
     let mut items: Vec<SessionSummary> = by_id.into_values().collect();
@@ -780,6 +780,7 @@ pub(crate) fn delete_session_in_dir(dir: &Path, session_id: &str) -> Result<bool
     for target_dir in matched_dirs {
         remove_snapshots(&target_dir)?;
     }
+    crate::series::forget(dir, session_id)?;
     crate::review::remove(dir, session_id)?;
     for target in matched_files {
         fs::remove_file(&target).map_err(|e| e.to_string())?;
