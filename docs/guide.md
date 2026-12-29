@@ -46,7 +46,9 @@ With automatic answers enabled, the selected input can trigger a question. If an
 
 Automatic requests include the detected question and only explicitly permitted context packs. They omit previous transcript lines and snapshots.
 
-Template sessions ignore common greetings and audio checks. A likely unfinished question can be joined with the next fragment on the same input within six seconds. Pause, capture changes and manual questions prevent reuse across turns.
+Template sessions ignore common greetings and audio checks. A likely unfinished question can be joined with the next fragment on the same input within six seconds. A hesitation such as “um” or “嗯” does not restart the timer. Pause, capture changes and manual questions prevent reuse across turns.
+
+Sending a question manually clears pending fragments and starts the same cooldown and ten-second echo suppression for automatic answers. You can still explicitly ask again. Reopen the overlay from the main window to restore pointer input. The divider keeps its position while the app stays open. Focus it and press the up or down arrow to adjust it.
 
 ## Meeting review
 

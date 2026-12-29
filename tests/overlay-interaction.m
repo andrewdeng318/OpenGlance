@@ -64,6 +64,9 @@ int main(void) {
             assert(clicks == previous + 1);
             assert(og_pointer_mode(parent, NO, 0, 0, 0, 0, nil));
             assert(!parent.ignoresMouseEvents && parent.childWindows.count == 0);
+            [parent orderOut:nil];
+            [parent orderFront:nil];
+            assert(!parent.ignoresMouseEvents && parent.childWindows.count == 0);
         }
         [parent orderOut:nil];
         puts("PASS desktop bounds, collapse/expand and inactive first clicks at 520/400/340 pt");
