@@ -639,6 +639,40 @@ pub struct SnapshotRequest {
     pub expected_destination_key: String,
 }
 
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuestionScope {
+    session_id: Option<String>,
+    destination_key: String,
+    pack: Option<(String, String)>,
+}
+
+impl QuestionScope {
+    pub fn current(guard: &crate::state::RuntimeInner) -> Self {
+        Self {
+            session_id: guard.current_session.as_ref().map(|s| s.session_id.clone()),
+            destination_key: crate::context::current_llm_destination(guard.live()).key,
+            pack: guard.mounted_context.as_ref().map(|m| (m.pack_id.clone(), m.pack_updated_at.clone())),
+        }
+    }
+
+    fn validate(&self, guard: &crate::state::RuntimeInner) -> Result<(), String> {
+        if self == &Self::current(guard) {
+            return Ok(());
+        }
+        Err(if guard.live().language == crate::state::Language::Zh {
+            "会议、模型或上下文已更改。请核对后重新提问。".into()
+        } else {
+            "The meeting, model or context changed. Review them before asking again.".into()
+        })
+    }
+}
+
+pub enum QuestionOrigin {
+    Manual(QuestionScope),
+    Snapshot(SnapshotRequest),
+}
+
 struct ReservedRequest {
     target: (String, String, CloudProvider, bool, String),
     settings_prompt: String,
@@ -1122,36 +1156,8 @@ pub async fn ask_llm(
     state: Arc<AppState>,
     question: String,
     include_transcript: bool,
+    origin: QuestionOrigin,
 ) -> Result<AnswerRecord, String> {
-    ask_llm_inner(app, state, question, include_transcript, None)
-        .await?
-        .ok_or_else(|| "Request skipped.".into())
-}
-
-pub async fn ask_llm_with_snapshot(
-    app: AppHandle,
-    state: Arc<AppState>,
-    snapshot_id: String,
-    expected_destination_key: String,
-    question: String,
-    include_transcript: bool,
-) -> Result<AnswerRecord, String> {
-    let req = SnapshotRequest {
-        snapshot_id,
-        expected_destination_key,
-    };
-    ask_llm_inner(app, state, question, include_transcript, Some(req))
-        .await?
-        .ok_or_else(|| "Request skipped.".into())
-}
-
-async fn ask_llm_inner(
-    app: AppHandle,
-    state: Arc<AppState>,
-    question: String,
-    include_transcript: bool,
-    snapshot_req: Option<SnapshotRequest>,
-) -> Result<Option<AnswerRecord>, String> {
     let trimmed_q = question.trim().to_string();
     if trimmed_q.is_empty() {
         return Err("Enter a question first.".into());
@@ -1159,17 +1165,26 @@ async fn ask_llm_inner(
 
     let reserved = {
         let mut guard = state.inner.lock().await;
+        let snapshot_req = match &origin {
+            QuestionOrigin::Manual(scope) => {
+                scope.validate(&guard)?;
+                None
+            }
+            QuestionOrigin::Snapshot(req) => Some(req),
+        };
         try_reserve_request_locked(
             &mut guard,
             &trimmed_q,
             include_transcript,
             None,
-            snapshot_req.as_ref(),
+            snapshot_req,
             Instant::now(),
         )
     };
 
-    execute_reserved(app, state, trimmed_q, reserved).await
+    execute_reserved(app, state, trimmed_q, reserved)
+        .await?
+        .ok_or_else(|| "Request skipped.".into())
 }
 
 async fn execute_reserved(
@@ -2335,6 +2350,23 @@ mod tests {
             assert!(next.context_pack_body.is_none() && next.context_pack_title.is_none());
             assert!(!next.cancel_flag.is_cancelled());
         }
+    }
+
+    #[tokio::test]
+    async fn manual_scope_rejects_a_different_meeting_or_destination_before_reservation() {
+        let state = AppState::new(Settings::default());
+        let mut guard = state.inner.lock().await;
+        guard.session_phase = SessionPhase::Active;
+        guard.current_session = Some(crate::state::SessionRecord::new(ModelMode::Local));
+        let scope = QuestionScope::current(&guard);
+        assert!(scope.validate(&guard).is_ok());
+        guard.current_session = Some(crate::state::SessionRecord::new(ModelMode::Local));
+        assert!(scope.validate(&guard).is_err());
+        let scope = QuestionScope::current(&guard);
+        guard.settings.model_mode = ModelMode::Cloud;
+        guard.settings.cloud_disclosure_accepted = true;
+        assert!(scope.validate(&guard).is_err());
+        assert!(guard.active_request_id.is_none());
     }
 
     #[tokio::test]
