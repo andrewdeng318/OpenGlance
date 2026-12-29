@@ -163,7 +163,7 @@ pub async fn test_service_connection(
         }
     };
     let provider = provider.unwrap_or(CloudProvider::Openai);
-    let mut request = state.http.get(format!("{base}/models"));
+    let mut request = state.http.for_endpoint(&base).get(format!("{base}/models"));
     if is_cloud {
         let key = match load_api_key_internal(provider.as_str(), &base) {
             Ok(Some(key)) => key,
@@ -1203,6 +1203,7 @@ async fn execute_reserved(
     };
 
     let (base_url, model, provider, is_cloud, provider_label) = target;
+    let http = state.http.for_endpoint(&base_url);
     let api_key = if is_cloud {
         match load_api_key_internal(provider.as_str(), &base_url) {
             Ok(Some(k)) => Some(k),
@@ -1299,8 +1300,7 @@ async fn execute_reserved(
                 "system": settings_prompt,
                 "messages": [{ "role": "user", "content": content_val }]
             });
-            state
-                .http
+            http
                 .post(url)
                 .header("x-api-key", api_key.as_deref().unwrap_or(""))
                 .header("anthropic-version", "2023-06-01")
@@ -1328,8 +1328,7 @@ async fn execute_reserved(
                 "system_instruction": { "parts": [{ "text": settings_prompt }] },
                 "contents": [{ "role": "user", "parts": parts_val }]
             });
-            state
-                .http
+            http
                 .post(url)
                 .header("x-goog-api-key", api_key.as_deref().unwrap_or(""))
                 .json(&body)
@@ -1360,7 +1359,7 @@ async fn execute_reserved(
                     { "role": "user", "content": user_val }
                 ]
             });
-            let mut req = state.http.post(url).json(&body).timeout(Duration::from_secs(90));
+            let mut req = http.post(url).json(&body).timeout(Duration::from_secs(90));
             if let Some(key) = &api_key {
                 req = req.bearer_auth(key);
             }

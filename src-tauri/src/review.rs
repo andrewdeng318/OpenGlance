@@ -434,13 +434,14 @@ fn extract(provider: &CloudProvider, value: &Value) -> Result<String, String> {
 }
 
 pub(crate) async fn complete(
-    http: &reqwest::Client,
+    clients: &crate::state::ModelClients,
     settings: &Settings,
     prompt: String,
     data: String,
 ) -> Result<(String, String), String> {
     let (base, model, provider, cloud, _) =
         crate::ai::active_llm_target(settings).map_err(|_| "config")?;
+    let http = clients.for_endpoint(&base);
     let key = if cloud {
         crate::credentials::load_api_key_internal(provider.as_str(), &base)
             .map_err(|_| "key")?
