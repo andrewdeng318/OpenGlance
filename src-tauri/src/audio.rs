@@ -753,6 +753,9 @@ async fn maybe_transcribe_chunk(
     // Late text from before a pause is useful, but must not answer a question
     // after the user has already resumed a different part of the conversation.
     let start_answer = crate::ai::queue_auto_answer(&mut guard, &seg, &expected_session_id, stop_flag);
+    if let Some(stream) = &guard.captions {
+        stream.offer(&seg);
+    }
     drop(guard);
     let _ = app.emit("transcript-segment", serde_json::json!({
         "sessionId": expected_session_id,

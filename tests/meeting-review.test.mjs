@@ -172,3 +172,23 @@ test('automatic summaries require an opted-in local model and a completed meetin
   assert.equal(sent[0].action.automatic, true);
   assert.equal(sent[0].cloudConfirmed, false);
 });
+
+test('filtering saved notes stays local and sends only selected keys on ask', async () => {
+  const calls = [];
+  const { searchNotes, seriesApi } = load('series-api', {
+    '@tauri-apps/api/core': {invoke: (command, payload) => calls.push({ command, ...payload })},
+  });
+  const data = { revision: 'r1', approved: null, items: [
+    { key: 'a', heading: 'Budget', text: 'Private amount', sources: ['m1'] },
+    { key: 'b', heading: 'Pilot', text: '试点规模有变化', sources: ['m1', 'm2'] },
+  ] };
+  const matches = searchNotes(data, 'pilot 规模');
+  assert.equal(matches.length, 1);
+  assert.equal(matches[0].number, 2);
+  assert.equal(calls.length, 0);
+  await seriesApi.ask('series', data, 'request', 'local', [matches[0].key], 'How did it change?');
+  assert.equal(calls[0].command, 'ask_series');
+  assert.equal(calls[0].request.target.revision, 'r1');
+  assert.deepEqual(calls[0].request.keys, ['b']);
+  assert.doesNotMatch(JSON.stringify(calls), /Private amount|规模|m1/);
+});

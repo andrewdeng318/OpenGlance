@@ -1,6 +1,6 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
@@ -565,6 +565,8 @@ pub struct ShortcutRegistration {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSnapshot {
+    pub caption_epoch: u32,
+    pub question_scope: crate::ai::QuestionScope,
     pub template: Option<crate::meeting::Template>,
     pub local_destination: LlmDestination,
     pub version: String,
@@ -711,6 +713,8 @@ pub struct PendingCapture {
 }
 
 pub struct RuntimeInner {
+    pub captions: Option<crate::captions::Stream>,
+    pub caption_epoch: u32,
     pub series_link: Option<(uuid::Uuid, String)>,
     pub meeting_settings: Option<Settings>,
     pub settings: Settings,
@@ -772,6 +776,13 @@ impl ModelClients {
     }
 }
 
+#[derive(Default)]
+pub struct ReviewJobs {
+    pub active: HashMap<String, (String, Arc<CancelHandle>)>,
+    // A stop command can arrive before the corresponding IPC request.
+    pub early_stops: VecDeque<(Uuid, Uuid)>,
+}
+
 pub struct AppState {
     pub audio_import: Mutex<Option<crate::imports::Recording>>,
     pub inner: Mutex<RuntimeInner>,
@@ -779,7 +790,7 @@ pub struct AppState {
     pub pointer_lock: Mutex<()>,
     pub auto_worker: Mutex<()>,
     pub archive_lock: Mutex<()>,
-    pub review_jobs: Mutex<HashMap<String, (String, Arc<CancelHandle>)>>,
+    pub review_jobs: Mutex<ReviewJobs>,
     pub http: ModelClients,
 }
 
@@ -794,6 +805,8 @@ impl AppState {
 
         Self {
             inner: Mutex::new(RuntimeInner {
+                captions: None,
+                caption_epoch: 0,
                 series_link: None,
                 meeting_settings: None,
                 settings,
@@ -831,7 +844,7 @@ impl AppState {
             auto_worker: Mutex::new(()),
             archive_lock: Mutex::new(()),
             audio_import: Mutex::new(None),
-            review_jobs: Mutex::new(HashMap::new()),
+            review_jobs: Mutex::default(),
             http: ModelClients::new(),
         }
     }

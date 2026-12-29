@@ -1,6 +1,8 @@
+mod agenda;
 mod ai;
 mod archive;
 mod audio;
+mod captions;
 mod context;
 mod credentials;
 mod imports;
@@ -131,6 +133,8 @@ async fn build_snapshot(app: &AppHandle, state: &Arc<AppState>) -> AppSnapshot {
     let mut local = guard.settings.clone();
     local.model_mode = state::ModelMode::Local;
     AppSnapshot {
+        caption_epoch: guard.caption_epoch,
+        question_scope: ai::QuestionScope::current(&guard),
         local_destination: context::current_llm_destination(&local),
         template: guard.template().cloned(),
         version: app.package_info().version.to_string(),
@@ -356,6 +360,7 @@ fn routing_changed(old: &Settings, next: &Settings) -> bool {
         || old.cloud_stt_url.trim() != next.cloud_stt_url.trim()
         || old.cloud_stt_provider != next.cloud_stt_provider
         || old.local_llm_url.trim() != next.local_llm_url.trim()
+        || old.local_llm_model != next.local_llm_model
         || old.cloud_provider != next.cloud_provider
         || old.cloud_custom_url.trim() != next.cloud_custom_url.trim()
         || old.cloud_disclosure_accepted != next.cloud_disclosure_accepted
@@ -450,6 +455,9 @@ async fn pause_session_internal(app: &AppHandle, state: &Arc<AppState>) -> Resul
         audio::pause_capture(&mut guard);
         guard.recording_clock.pause();
         guard.session_phase = SessionPhase::Paused;
+        guard.captions = None;
+        // A rapid resume can coalesce the paused and active snapshots.
+        guard.caption_epoch = guard.caption_epoch.wrapping_add(1);
     }
     broadcast_snapshot(app, state);
     Ok(())
@@ -491,6 +499,7 @@ async fn end_session_internal(
         }
         guard.recording_clock.pause();
         guard.session_phase = SessionPhase::Stopping;
+        guard.captions = None;
         let save = save && !guard.ephemeral();
         let tasks = audio::finish_capture(&mut guard, save);
         if let Some(cancel) = guard.active_cancel.take() {
@@ -930,11 +939,14 @@ async fn end_session(
 #[tauri::command]
 async fn ask_question(
     app: AppHandle,
+    window: WebviewWindow,
     state: State<'_, Arc<AppState>>,
     question: String,
     include_transcript: bool,
+    scope: ai::QuestionScope,
 ) -> Result<AnswerRecord, String> {
-    ai::ask_llm(app, state.inner().clone(), question, include_transcript).await
+    require_overlay_window(&window)?;
+    ai::ask_llm(app, state.inner().clone(), question, include_transcript, ai::QuestionOrigin::Manual(scope)).await
 }
 
 #[tauri::command]
@@ -988,13 +1000,12 @@ async fn ask_snapshot_question(
     include_transcript: bool,
 ) -> Result<AnswerRecord, String> {
     require_overlay_window(&window)?;
-    ai::ask_llm_with_snapshot(
+    ai::ask_llm(
         app,
         state.inner().clone(),
-        snapshot_id,
-        expected_destination_key,
         question,
         include_transcript,
+        ai::QuestionOrigin::Snapshot(ai::SnapshotRequest { snapshot_id, expected_destination_key }),
     )
     .await
 }
@@ -1130,7 +1141,7 @@ async fn delete_saved_session(
 ) -> Result<bool, String> {
     require_main_window(&window)?;
     let _archive_guard = state.archive_lock.lock().await;
-    if let Some((_, job)) = state.review_jobs.lock().await.get(&session_id) {
+    if let Some((_, job)) = state.review_jobs.lock().await.active.get(&session_id) {
         job.cancel();
     }
     series::edition::invalidate(&app,&state,&format!("review:{session_id}")).await;
@@ -1485,6 +1496,7 @@ pub fn run() {
             pause_session,
             resume_session,
             end_session,
+            captions::set_live_captions,
             ask_question,
             capture_snapshot,
             get_pending_snapshot,
@@ -1504,8 +1516,10 @@ pub fn run() {
             review::update_review,
             review::cancel_review,
             series::meeting_series,
+            series::actions::series_actions,
             series::series_evidence,
             series::brief::draft_series_brief,
+            series::brief::ask::ask_series,
             series::edition::approve_series_brief,
             delete_saved_session,
             list_context_packs,
@@ -1531,6 +1545,16 @@ mod tests {
         }
         assert!(!has_open_meeting(&SessionPhase::Idle));
         assert!(!has_open_meeting(&SessionPhase::Ended));
+    }
+
+    #[test]
+    fn local_caption_destination_stays_fixed_during_a_meeting() {
+        let old = Settings { local_llm_model: "first".into(), ..Settings::default() };
+        let mut new = old.clone();
+        new.local_llm_model = "second".into();
+        assert!(routing_changed(&old, &new));
+        new.local_llm_model.clear();
+        assert!(routing_changed(&old, &new));
     }
 
     #[test]

@@ -1,6 +1,6 @@
 import './styles/tokens.css';
 import './styles/app.css';
-import { api } from './lib/api';
+import { api, type CaptionMode } from './lib/api';
 import { applyAppearance, esc, renderSafeMarkdown } from './lib/dom';
 import { formatAnswerError, formatArchiveOutcome, getDict } from './lib/i18n';
 import { ICON, logoSvg } from './lib/icons';
@@ -19,6 +19,7 @@ type NoticeTone = 'default' | 'emerald' | 'amber' | 'rose';
 interface OverlayState {
   snapshot: AppSnapshot | null;
   segments: TranscriptSegment[];
+  captions: Map<string, string>;
   answers: AnswerRecord[];
   activeAnswerIdx: number;
   activeRequestId: string | null;
@@ -49,6 +50,7 @@ interface OverlayState {
 const state: OverlayState = {
   snapshot: null,
   segments: [],
+  captions: new Map(),
   answers: [],
   activeAnswerIdx: -1,
   activeRequestId: null,
@@ -817,6 +819,64 @@ function renderAnswerContent(pane: HTMLElement): void {
   }
 }
 
+let captionStream: { id: string; mode: CaptionMode } | null = null;
+let captionPending = false;
+let captionSequence = 0;
+
+function showCaptionOptions(anchor: HTMLElement, snap: AppSnapshot) {
+  const session = snap.sessionId;
+  if (!session || snap.sessionPhase !== 'active' || captionPending) return;
+  const destination = snap.localDestination;
+  const available = destination?.configured && !destination.isCloud;
+  const zh = snap.settings.language === 'zh';
+  const choices = [
+    ['', zh ? '关闭' : 'Off', zh ? '仅显示原文' : 'Original only'],
+    ['auto', zh ? '中 ⇄ 英自动' : 'Chinese ⇄ English', zh ? '按每段原文选择方向' : 'Detect each turn'],
+    ['chinese', zh ? '仅译为中文' : 'To Chinese', zh ? '仅翻译英文原文' : 'English speech only'],
+    ['english', zh ? '仅译为英文' : 'To English', zh ? '仅翻译中文原文' : 'Chinese speech only'],
+  ] as const;
+  const menu = document.createElement('dialog');
+  menu.className = 'caption-menu';
+  menu.setAttribute('aria-label', zh ? '本地双语' : 'Local captions');
+  menu.innerHTML = `<strong>${zh ? '仅本地 · 本次会议临时启用' : 'Local only · This meeting'}</strong>
+    <small>${available ? esc(destination.model)+' · '+esc(destination.endpoint) :
+      zh ? '请先在设置中配置本地对话模型。' : 'Configure a local chat model in Settings.'}</small>
+    ${choices.map(([mode,label,hint]) => `<button type="button" data-mode="${mode}"
+      aria-pressed="${mode === (captionStream?.mode ?? '')}" ${mode && !available ? 'disabled' : ''}>
+      ${label}<small>${hint}</small></button>`).join('')}
+    <small>${zh ? '只翻译开启后的新发言。译文不写入纪要或 AI 问答，暂停或结束即清除。' :
+      'New speech only. Translations stay out of notes and answers. Pausing or ending clears them.'}</small>`;
+  menu.onclose = () => menu.remove();
+  menu.onclick = async event => {
+    const choice = (event.target as HTMLElement).closest<HTMLButtonElement>('button');
+    if (!choice) { if (event.target === menu) menu.close(); return; }
+    const mode = choice.dataset.mode as CaptionMode | '';
+    menu.close();
+    if (mode === (captionStream?.mode ?? '') || !anchor.isConnected || captionPending) return;
+    const seq = ++captionSequence;
+    captionPending = true;
+    anchor.setAttribute('disabled','');
+    try {
+      const id = await api.setLiveCaptions(session, mode || null, destination?.key ?? '', snap.captionEpoch);
+      if (seq !== captionSequence) return;
+      state.captions.clear();
+      captionStream = id && mode ? { id, mode } : null;
+    } catch {
+      if (seq === captionSequence) setNotice(zh ? '未能切换双语字幕，请核对本地模型。' : 'Could not switch captions. Check the local model.', 'amber');
+    } finally {
+      if (seq === captionSequence) {
+        captionPending = false;
+        render();
+        document.getElementById('ov-captions')?.focus();
+      }
+    }
+  };
+  const bounds = anchor.getBoundingClientRect();
+  root.appendChild(menu);
+  menu.showModal();
+  menu.style.top = Math.max(4, Math.min(bounds.bottom + 3, innerHeight - menu.offsetHeight - 5))+'px';
+}
+
 function renderTranscriptRows(restoreScrollTop?: number, append = false): void {
   const pane = document.getElementById('ov-transcript');
   const rows = document.getElementById('ov-transcript-rows');
@@ -850,6 +910,14 @@ function renderTranscriptRows(restoreScrollTop?: number, append = false): void {
     const txt = document.createElement('span');
     txt.className = 'tx-text';
     txt.textContent = seg.text;
+    txt.id = 'tx-' + seg.segmentId;
+    const translation = state.captions?.get(seg.segmentId);
+    if (translation) {
+      const subtitle = document.createElement('span');
+      subtitle.className = 'tx-translation';
+      subtitle.textContent = translation;
+      txt.appendChild(subtitle);
+    }
     row.append(ch, txt);
     rows.appendChild(row);
   }
@@ -1012,6 +1080,10 @@ function render(): void {
 
       <div class="overlay-split">
         <section id="ov-transcript" class="transcript-pane" aria-label="${esc(d.ovTranscriptLabel)}">
+          <div class="tx-heading"><span>${esc(d.ovTranscriptLabel)}</span>
+          ${isActive && !tpl?.manual ? `<button type="button" class="btn btn-xs" id="ov-captions" aria-haspopup="dialog"
+            aria-pressed="${!!captionStream}" ${captionPending ? 'disabled' : ''}>
+            ${zh ? '本地双语' : 'Local captions'} · ${captionStream ? {auto:'中 ⇄ EN',chinese:'→ 中',english:'→ EN'}[captionStream.mode] : zh ? '关' : 'Off'} ▾</button>` : ''}</div>
           <div id="ov-transcript-rows" class="tx-rows"></div>
           <button type="button" id="ov-jump-latest" class="btn btn-xs btn-ghost tx-jump-latest" data-action="jump-latest"${state.txHiddenBelow && state.segments.length > 0 ? '' : ' hidden'}>${esc(d.ovJumpLatest)}</button>
         </section>
@@ -1062,6 +1134,7 @@ function render(): void {
     </div>
   `;
 
+  document.getElementById('ov-captions')?.addEventListener('click', e => showCaptionOptions(e.currentTarget as HTMLElement, snap));
   const splitEl = root.querySelector('.overlay-split') as HTMLElement | null;
   const splitterEl = document.getElementById('ov-split');
   const txPane = document.getElementById('ov-transcript');
@@ -1104,7 +1177,7 @@ function render(): void {
     if (input) input.value = '';
     state.streamingError = null;
     try {
-      await api.askQuestion(question, state.includeTranscript);
+      await api.askQuestion(question, state.includeTranscript, snap.questionScope);
     } catch (err) {
       if (snap.sessionId !== state.snapshot?.sessionId) return;
       if (!state.questionDraft) state.questionDraft = question;
@@ -1385,6 +1458,10 @@ async function boot(): Promise<void> {
     if (timer) timer.textContent = elapsedTime(state.snapshot);
   }, 1000);
   const snap = await api.getSnapshot();
+  // The overlay may have reloaded while the native session stayed active.
+  if (snap.sessionId && snap.sessionPhase === 'active') {
+    await api.setLiveCaptions(snap.sessionId, null, '', snap.captionEpoch).catch(() => {});
+  }
   syncFromSnapshot(snap);
   if (snap.pendingSnapshotId) {
     await loadPendingSnapshot();
@@ -1447,6 +1524,19 @@ async function boot(): Promise<void> {
     render();
   });
 
+  await api.onLiveCaption(event => {
+    if (state.snapshot?.sessionId !== event.sessionId || captionStream?.id !== event.streamId) return;
+    const text = event.translation || (state.snapshot.settings.language === 'zh' ? '本段翻译不可用' : 'Translation unavailable');
+    state.captions.set(event.segmentId, text);
+    const line = document.getElementById('tx-' + event.segmentId);
+    if (!line || line.querySelector('.tx-translation')) return;
+    const sub = document.createElement('span');
+    sub.className = 'tx-translation';
+    sub.textContent = text;
+    line.appendChild(sub);
+    const pane = document.getElementById('ov-transcript');
+    if (pane && state.autoScrollTx) setScrollTopSafe(pane, pane.scrollHeight, 'tx');
+  });
   await api.onTranscriptSegment((seg, sessionId) => {
     if (!sessionId || state.snapshot?.sessionId !== sessionId || state.segments.some(s => s.segmentId === seg.segmentId)) return;
     const last = state.segments.at(-1);
@@ -1518,6 +1608,12 @@ function transcriptChoice(previous: AppSnapshot | null, next: AppSnapshot, check
 function syncFromSnapshot(snap: AppSnapshot): void {
   clockSync = performance.now();
   const sessionChanged = state.snapshot?.sessionId !== snap.sessionId;
+  if (sessionChanged || snap.sessionPhase !== 'active' || snap.captionEpoch !== state.snapshot?.captionEpoch) {
+    ++captionSequence;
+    captionPending = false;
+    captionStream = null;
+    state.captions.clear();
+  }
   state.includeTranscript = transcriptChoice(state.snapshot, snap, state.includeTranscript);
   state.snapshot = snap;
   state.micStatus = snap.micStatus;

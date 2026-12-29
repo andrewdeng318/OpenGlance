@@ -3,6 +3,9 @@ import styles from '../styles/series.css?inline';
 import { api } from './api';
 import { briefChanges, seriesApi, followUpIds, type Evidence, type Label } from './series-api';
 import { reviewDraft } from './series-comparison';
+import { mountSearch } from './series-search';
+import { seriesActions, type ActionBoard } from './series-actions';
+import { mountActions } from './series-tasks';
 import { esc } from './dom';
 import { ICON, logoSvg } from './icons';
 
@@ -41,7 +44,10 @@ export async function openSeries(options: Options) {
   let data: Evidence | undefined;
   let labels: Record<string,Label> = {};
   let draftItems: Evidence['items'] = [];
-  let records = false, busy = false, message = '', requestId = '';
+  let page: 'brief' | 'records' | 'search' | 'tasks' = 'brief';
+  let tasks: ActionBoard | undefined;
+  let disposePanel: (() => void) | undefined;
+  let busy = false, message = '', requestId = '';
   const dialog = document.createElement('dialog');
   dialog.className='meeting-picker series-picker';
   dialog.setAttribute('aria-label',tr('会议系列工作台','Meeting series'));
@@ -53,7 +59,7 @@ export async function openSeries(options: Options) {
   const pop = root.querySelector<HTMLDialogElement>('#popup')!;
   const close = () => { pop.close(); dialog.close(); dialog.remove(); };
   const cancel = () => { if(requestId) void api.cancelReview('series:'+id,requestId).catch(()=>{}); };
-  dialog.addEventListener('close',()=>{ cancel(); dialog.remove(); },{once:true});
+  dialog.addEventListener('close',()=>{ disposePanel?.(); cancel(); dialog.remove(); },{once:true});
   pop.addEventListener('cancel',e=>{if(busy){e.preventDefault();cancel();}});
   dialog.addEventListener('cancel',e=>{if(busy)e.preventDefault();});
   function sheet(title:string,body:string,action='',ok='',drawer=false) {
@@ -68,7 +74,8 @@ export async function openSeries(options: Options) {
     id=key;
     data=loaded;
     ({ labels, items: draftItems } = data ? reviewDraft(data) : { labels: {}, items: [] });
-    records=false;
+    page='brief';
+    tasks=undefined;
   }
   function navigation() {
     return `<aside class="sidebar"><div class="brand">
@@ -124,6 +131,8 @@ export async function openSeries(options: Options) {
     return `<div class="empty">${ICON.folder(26)}<h2>${title}</h2><p>${copy}</p>${button(action,label,'btn-primary')}</div>`;
   }
   function render() {
+    disposePanel?.();
+    disposePanel = undefined;
     if(!id) {
       board.innerHTML=navigation()+`<main class="workspace">${empty(tr('把相关会议整理到一起','Bring related meetings together'),
         tr('为一个项目、客户或主题建立系列。加入已有会议后，下次只需选择一个系列。','Group a project, customer or topic, then choose one series for your next meeting.'),
@@ -144,16 +153,27 @@ export async function openSeries(options: Options) {
       <div class="ws-status">${status} ${newCount?`<span class="scope-pill">${tr(`${newCount} 场待整理`,`${newCount} new`)}</span>`:''}</div></div>
       <div class="header-actions">${button('add','＋ '+tr('归入历史会议','Add meetings')+`<span class="btn-count">${available().length}</span>`)}
       ${button('continue',ICON.play(13)+tr('接续系列','Continue series'),'btn-primary',startBlocked)}</div></div>
-      <div class="tabs"><button class="tab-btn" aria-selected="${!records}" data-do="brief">${tr('系列简报','Brief')}</button>
-      <button class="tab-btn" aria-selected="${records}" data-do="records">${tr('会议记录','Meetings')} (${total})</button>
+      <div class="tabs"><button class="tab-btn" aria-selected="${page==='brief'}" data-do="brief">${tr('系列简报','Brief')}</button>
+      <button class="tab-btn" aria-selected="${page==='records'}" data-do="records">${tr('会议记录','Meetings')} (${total})</button>
+      <button class="tab-btn" aria-selected="${page==='search'}" data-do="search" ${data?'':'disabled'}>${tr('搜索与提问','Search & ask')}</button>
+      <button class="tab-btn" aria-selected="${page==='tasks'}" data-do="tasks" ${data?'':'disabled'}>${tr('待办','Actions')}</button>
       <button class="tab-btn" data-do="manage">${tr('管理系列','Manage')}</button></div></header>
       <div class="ws-body"><div role="status">${message?`<p class="notice-bar">${esc(message)}</p>`:''}</div>
       ${focus?`<div class="notice-bar">${heading(focusId)}${button('add',tr('将这场会议归入本系列','Add this meeting'),'compact')}</div>`:''}
-      ${hint?`<p class="quiet warn">${hint} ${!records&&total?button('records',tr('查看记录','View meetings'),'compact'):''}</p>`:''}
+      ${hint?`<p class="quiet warn">${hint} ${page!=='records'&&total?button('records',tr('查看记录','View meetings'),'compact'):''}</p>`:''}
       ${!total?empty(tr('先加入相关会议','Add related meetings'),tr('可一次选择多场。原始记录保留在归档中。','Select several at once. Original records stay in your archive.'),'add',tr('归入历史会议','Add meetings')):
-        records?list():data?.items.length?brief(data):empty(tr('还没有可整理的纪要','No notes to consolidate'),
+        page==='records'?list():page==='search'||page==='tasks'?'':data?.items.length?brief(data):empty(tr('还没有可整理的纪要','No notes to consolidate'),
           tr('打开已有会议生成纪要，再返回这里更新简报。','Prepare notes for a saved meeting, then return to update this brief.'),'records',tr('查看会议记录','View meetings'))}
       </div></main>`;
+    if (page === 'search' && data) {
+      disposePanel = mountSearch(board.querySelector<HTMLElement>('.ws-body')!, { id, data, local, tr, names, heading });
+    }
+    if (page === 'tasks' && data && tasks) {
+      mountActions(board.querySelector<HTMLElement>('.ws-body')!, tasks, {
+        id, data, tr, zh, heading, title:book.series[id], pop, sheet,
+        updated: next => { if (next) { tasks = next; book.revision = next.revision; } },
+      });
+    }
   }
   async function change(update:NonNullable<Parameters<typeof seriesApi.book>[1]>) {
     const next=await seriesApi.book(book.revision,update);
@@ -199,7 +219,12 @@ export async function openSeries(options: Options) {
       case 'follow':close();options.continue(id,key);return;
       case 'open':close();options.open(key);return;
       case 'series':if(id===key)return;await load(key);break;
-      case 'brief':case 'records':records=action==='records';break;
+      case 'brief':case 'records':case 'search':page=action;break;
+      case 'tasks':
+        if (!data) return;
+        tasks = await seriesActions(id, data.revision);
+        page='tasks';
+        break;
       case 'create':case 'manage':{
         const edit=action==='manage';
         sheet(edit?tr('管理系列','Manage series'):tr('新建系列','New series'),`<label class="field-label" for="name">${tr('系列名称','Series name')}</label>
@@ -228,7 +253,7 @@ export async function openSeries(options: Options) {
         sheet(tr('调整会议归属','Move meeting'),`<p>${heading(key)} · ${esc(book.series[id])}</p>
           <label>${tr('移至','Move to')} <select id="to"><option value="">${tr('移出此系列','No series')}</option>
           ${seriesIds().filter(s=>s!==id).map(s=>`<option value="${esc(s)}">${esc(book.series[s])}</option>`).join('')}</select></label>
-          <p class="quiet">${tr('原系列的简报需重新确认，原会议信息仍在归档中。','The original brief will need approval again. The archive is preserved.')}</p>`,
+          <p class="quiet">${tr('归档保留，原简报需重新确认。仅关联本场的待办会删除，失去部分证据的待办须重新核对。','The archive stays intact. Reapprove the original brief. Actions linked only to this meeting will be deleted. Review actions that lose part of their evidence.')}</p>`,
           'transfer:'+esc(key),tr('确认调整','Confirm move'));return;
       case 'transfer':return change({kind:'assign',from:id,to:pop.querySelector<HTMLSelectElement>('#to')!.value||null,sessions:[key]});
       case 'cite':{
