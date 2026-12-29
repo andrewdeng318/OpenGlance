@@ -562,6 +562,7 @@ pub struct ShortcutRegistration {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSnapshot {
+    pub caption_stream_id: Option<Uuid>,
     pub question_scope: crate::ai::QuestionScope,
     pub template: Option<crate::meeting::Template>,
     pub local_destination: LlmDestination,

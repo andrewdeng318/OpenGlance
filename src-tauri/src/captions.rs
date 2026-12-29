@@ -30,7 +30,7 @@ struct Caption {
 }
 
 pub(crate) struct Stream {
-    id: Uuid,
+    pub(crate) id: Uuid,
     since: DateTime<Utc>,
     tx: mpsc::Sender<TranscriptSegment>,
     cancel: Arc<CancelHandle>,
@@ -133,8 +133,10 @@ pub async fn set_live_captions(
     {
         return Err("stale".into());
     }
-    guard.captions = None;
-    let Some(mode) = mode else { return Ok(None) };
+    let Some(mode) = mode else {
+        guard.captions = None;
+        return Ok(None);
+    };
     let settings = local_settings(&guard, &session_id, &destination_key)?;
     let (stream, mut rx) = Stream::new();
     let id = stream.id;

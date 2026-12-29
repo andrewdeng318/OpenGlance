@@ -132,6 +132,7 @@ async fn build_snapshot(app: &AppHandle, state: &Arc<AppState>) -> AppSnapshot {
     let mut local = guard.settings.clone();
     local.model_mode = state::ModelMode::Local;
     AppSnapshot {
+        caption_stream_id: guard.captions.as_ref().map(|stream| stream.id),
         question_scope: ai::QuestionScope::current(&guard),
         local_destination: context::current_llm_destination(&local),
         template: guard.template().cloned(),
@@ -358,6 +359,7 @@ fn routing_changed(old: &Settings, next: &Settings) -> bool {
         || old.cloud_stt_url.trim() != next.cloud_stt_url.trim()
         || old.cloud_stt_provider != next.cloud_stt_provider
         || old.local_llm_url.trim() != next.local_llm_url.trim()
+        || old.local_llm_model != next.local_llm_model
         || old.cloud_provider != next.cloud_provider
         || old.cloud_custom_url.trim() != next.cloud_custom_url.trim()
         || old.cloud_disclosure_accepted != next.cloud_disclosure_accepted
@@ -1533,6 +1535,16 @@ mod tests {
         }
         assert!(!has_open_meeting(&SessionPhase::Idle));
         assert!(!has_open_meeting(&SessionPhase::Ended));
+    }
+
+    #[test]
+    fn local_caption_destination_stays_fixed_during_a_meeting() {
+        let old = Settings { local_llm_model: "first".into(), ..Settings::default() };
+        let mut new = old.clone();
+        new.local_llm_model = "second".into();
+        assert!(routing_changed(&old, &new));
+        new.local_llm_model.clear();
+        assert!(routing_changed(&old, &new));
     }
 
     #[test]

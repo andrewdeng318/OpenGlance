@@ -1608,7 +1608,8 @@ function transcriptChoice(previous: AppSnapshot | null, next: AppSnapshot, check
 function syncFromSnapshot(snap: AppSnapshot): void {
   clockSync = performance.now();
   const sessionChanged = state.snapshot?.sessionId !== snap.sessionId;
-  if (sessionChanged || snap.sessionPhase !== 'active') {
+  if (sessionChanged || snap.sessionPhase !== 'active' ||
+      (!captionPending && captionStream && snap.captionStreamId !== captionStream.id)) {
     ++captionSequence;
     captionPending = false;
     captionStream = null;
