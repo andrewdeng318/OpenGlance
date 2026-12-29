@@ -30,6 +30,38 @@ unsafe extern "C" {
     fn og_free_buffer(ptr: *mut u8);
 }
 
+pub fn layout_overlay(window: &WebviewWindow, collapsed: bool) -> Result<(), String> {
+    unsafe extern "C" {
+        fn og_layout_overlay(window: *mut std::ffi::c_void, collapsed: Bool) -> Bool;
+    }
+    let parent = window.ns_window().map_err(|e| e.to_string())?;
+    // The caller schedules all window geometry work on the AppKit main thread.
+    let ok = unsafe { og_layout_overlay(parent, Bool::new(collapsed)) };
+    ok.as_bool().then_some(()).ok_or_else(|| "Unable to resize the overlay.".into())
+}
+
+pub fn pointer_mode(
+    window: &WebviewWindow,
+    area: Option<[f64; 4]>,
+    resume: impl Fn() + 'static,
+) -> Result<(), String> {
+    unsafe extern "C" {
+        fn og_pointer_mode(
+            parent: *mut std::ffi::c_void, enabled: Bool,
+            right: f64, top: f64, width: f64, height: f64,
+            callback: &block2::DynBlock<dyn Fn()>,
+        ) -> Bool;
+    }
+    let parent = window.ns_window().map_err(|e| e.to_string())?;
+    let [right, top, width, height] = area.unwrap_or_default();
+    let callback = RcBlock::new(resume);
+    // The child panel owns a copied block until the parent resumes interaction.
+    let ok = unsafe {
+        og_pointer_mode(parent, Bool::new(area.is_some()), right, top, width, height, &callback)
+    };
+    ok.as_bool().then_some(()).ok_or_else(|| "Unable to register the recovery button.".into())
+}
+
 pub fn install_quit_guard(app: tauri::AppHandle) -> Result<(), &'static str> {
     unsafe extern "C" {
         fn og_install_quit_guard(callback: &block2::DynBlock<dyn Fn() -> Bool>) -> Bool;

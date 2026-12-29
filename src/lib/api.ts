@@ -46,7 +46,11 @@ export const api = {
   showOverlay: () => invoke<void>('show_overlay'),
   hideOverlay: () => invoke<void>('hide_overlay'),
   setOverlayMode: (mode: 'expanded' | 'pill') => invoke<void>('set_overlay_mode', { mode }),
-  setClickThrough: (enabled: boolean) => invoke<boolean>('set_click_through', { enabled }),
+  setClickThrough: (enabled: boolean) => {
+    const rect = document.querySelector('[data-action="click-through"]')?.getBoundingClientRect();
+    const area = enabled && rect ? [window.innerWidth - rect.right, rect.top, rect.width, rect.height] : null;
+    return invoke<boolean>('set_click_through', { enabled, area });
+  },
   openPreferences: () => invoke<void>('open_preferences'),
   startSession: () => invoke<void>('start_session'),
   pauseSession: () => invoke<void>('pause_session'),

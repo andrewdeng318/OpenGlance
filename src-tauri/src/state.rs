@@ -730,6 +730,7 @@ pub struct RuntimeInner {
 pub struct AppState {
     pub inner: Mutex<RuntimeInner>,
     pub context_lock: Mutex<()>,
+    pub pointer_lock: Mutex<()>,
     pub auto_worker: Mutex<()>,
     pub archive_lock: Mutex<()>,
     pub review_jobs: Mutex<HashMap<String, (String, Arc<CancelHandle>)>>,
@@ -784,6 +785,7 @@ impl AppState {
                 snapshot_blobs: HashMap::new(),
             }),
             context_lock: Mutex::new(()),
+            pointer_lock: Mutex::new(()),
             auto_worker: Mutex::new(()),
             archive_lock: Mutex::new(()),
             review_jobs: Mutex::new(HashMap::new()),

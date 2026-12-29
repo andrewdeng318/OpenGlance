@@ -19,7 +19,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter, LogicalSize, Manager, State, WebviewWindow};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 use uuid::Uuid;
 
@@ -202,7 +202,6 @@ fn register_shortcuts(app: &AppHandle, cfg: &ShortcutConfig) -> Vec<ShortcutRegi
                     }
                     "resume_interaction" => {
                         tauri::async_runtime::spawn(async move {
-                            let _ = set_click_through_internal(&ah, &st, false).await;
                             show_overlay_internal(&ah, &st).await;
                         });
                     }
@@ -229,11 +228,8 @@ fn register_shortcuts(app: &AppHandle, cfg: &ShortcutConfig) -> Vec<ShortcutRegi
                                     let mut guard = st.inner.lock().await;
                                     guard.overlay_mode = "expanded".into();
                                 }
-                                let _ = set_click_through_internal(&ah, &st, false).await;
                                 show_overlay_internal(&ah, &st).await;
                                 if let Some(ov) = ah.get_webview_window("overlay") {
-                                    let _ = ov.set_min_size(Some(LogicalSize::new(340.0, 320.0)));
-                                    let _ = ov.set_size(LogicalSize::new(520.0, 440.0));
                                     let _ = ov.set_focus();
                                 }
                                 let _ = ah.emit_to(
@@ -268,6 +264,9 @@ fn register_shortcuts(app: &AppHandle, cfg: &ShortcutConfig) -> Vec<ShortcutRegi
 }
 
 async fn show_overlay_internal(app: &AppHandle, state: &Arc<AppState>) {
+    // Reopening from preferences, the tray or a shortcut must always restore input.
+    let _ = set_click_through_internal(app, state, None).await;
+    let _ = layout_overlay_internal(app, state, None).await;
     if let Some(win) = app.get_webview_window("overlay") {
         let exclude = state.inner.lock().await.settings.request_screen_share_exclusion;
         let prot = configure_overlay_on_main(app, exclude).await;
@@ -282,54 +281,65 @@ async fn show_overlay_internal(app: &AppHandle, state: &Arc<AppState>) {
 }
 
 async fn toggle_overlay_internal(app: &AppHandle, state: &Arc<AppState>) -> Result<(), String> {
-    let Some(win) = app.get_webview_window("overlay") else {
-        return Err("Overlay window not available.".into());
-    };
-    let is_vis = win.is_visible().unwrap_or(false);
-    if is_vis {
+    let win = app.get_webview_window("overlay").ok_or("Overlay window not available.")?;
+    if win.is_visible().unwrap_or(false) {
+        set_click_through_internal(app, state, None).await?;
         win.hide().map_err(|e| e.to_string())?;
-        let mut guard = state.inner.lock().await;
-        guard.overlay_visible = false;
+        state.inner.lock().await.overlay_visible = false;
+        broadcast_snapshot(app, state);
     } else {
-        let exclude = state.inner.lock().await.settings.request_screen_share_exclusion;
-        let prot = configure_overlay_on_main(app, exclude).await;
-        win.show().map_err(|e| e.to_string())?;
-        let mut guard = state.inner.lock().await;
-        if let Some(p) = prot {
-            guard.protection = p;
-        }
-        guard.overlay_visible = true;
+        show_overlay_internal(app, state).await;
     }
-    broadcast_snapshot(app, state);
     Ok(())
 }
 
 async fn set_click_through_internal(
     app: &AppHandle,
     state: &Arc<AppState>,
-    enabled: bool,
+    area: Option<[f64; 4]>,
 ) -> Result<bool, String> {
-    if enabled {
+    let _lock = state.pointer_lock.lock().await;
+    let enabled = area.is_some();
+    {
         let guard = state.inner.lock().await;
-        let has_tray = guard.settings.show_menu_bar_icon;
-        let has_shortcut = guard
-            .shortcuts
-            .iter()
-            .any(|s| s.id == "resume_interaction" && s.registered);
-        if !has_tray && !has_shortcut {
-            return Err("Cannot enable click-through without either the menu bar icon or a registered Resume Interaction shortcut.".into());
+        if !enabled && !guard.click_through {
+            return Ok(false);
+        }
+        if enabled && !guard.overlay_visible {
+            return Err("Open the overlay before enabling click-through.".into());
+        }
+        let has_shortcut = guard.shortcuts.iter().any(|s| s.id == "resume_interaction" && s.registered);
+        if enabled && !guard.settings.show_menu_bar_icon && !has_shortcut {
+            return Err("Enable a recovery shortcut or the menu bar icon first.".into());
         }
     }
-    if let Some(win) = app.get_webview_window("overlay") {
-        win.set_ignore_cursor_events(enabled)
-            .map_err(|e| format!("Failed to update click-through: {e}"))?;
-    }
+    let win = app.get_webview_window("overlay").ok_or("Overlay window not available.")?;
+    #[cfg(target_os = "macos")]
     {
-        let mut guard = state.inner.lock().await;
-        guard.click_through = enabled;
+        let handle = app.clone();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        app.run_on_main_thread(move || {
+            let result = platform::pointer_mode(&win, area, move || resume_pointer(&handle));
+            let _ = tx.send(result);
+        }).map_err(|e| e.to_string())?;
+        rx.await.map_err(|e| e.to_string())??;
     }
+    #[cfg(not(target_os = "macos"))]
+    win.set_ignore_cursor_events(enabled).map_err(|e| e.to_string())?;
+    state.inner.lock().await.click_through = enabled;
     broadcast_snapshot(app, state);
     Ok(enabled)
+}
+
+fn resume_pointer(app: &AppHandle) {
+    let Some(state) = app.try_state::<Arc<AppState>>() else { return };
+    let state = state.inner().clone();
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        // A click can arrive after AppKit installs the child and before Rust
+        // records the enabled state. Always check it under the same lock.
+        let _ = set_click_through_internal(&handle, &state, None).await;
+    });
 }
 
 fn routing_changed(old: &Settings, next: &Settings) -> bool {
@@ -524,6 +534,7 @@ async fn end_session_internal(
     };
 
     if navigate_after_save || !save {
+        let _ = set_click_through_internal(app, state, None).await;
         if let Some(ov) = app.get_webview_window("overlay") {
             let _ = ov.hide();
         }
@@ -587,11 +598,8 @@ async fn capture_snapshot_internal(
         id
     };
 
-    let _ = set_click_through_internal(app, state, false).await;
     show_overlay_internal(app, state).await;
     if let Some(ov) = app.get_webview_window("overlay") {
-        let _ = ov.set_min_size(Some(LogicalSize::new(340.0, 320.0)));
-        let _ = ov.set_size(LogicalSize::new(520.0, 440.0));
         let _ = ov.set_focus();
     }
     // Emit only the snapshot ID; the overlay fetches preview bytes through the gated command.
@@ -676,7 +684,6 @@ async fn save_settings(
     {
         let mut guard = state.inner.lock().await;
         if guard.click_through && !guard.settings.show_menu_bar_icon && !has_resume_sc {
-            guard.click_through = false;
             exited_click_through = true;
         }
         guard.shortcuts = shortcuts;
@@ -685,9 +692,7 @@ async fn save_settings(
         }
     }
     if exited_click_through {
-        if let Some(win) = app.get_webview_window("overlay") {
-            let _ = win.set_ignore_cursor_events(false);
-        }
+        set_click_through_internal(&app, state.inner(), None).await?;
     }
     let snap = build_snapshot(&app, state.inner()).await;
     let _ = app.emit("app-snapshot", snap.clone());
@@ -776,11 +781,34 @@ async fn show_overlay(app: AppHandle, state: State<'_, Arc<AppState>>) -> Result
 
 #[tauri::command]
 async fn hide_overlay(app: AppHandle, state: State<'_, Arc<AppState>>) -> Result<(), String> {
+    set_click_through_internal(&app, state.inner(), None).await?;
     if let Some(win) = app.get_webview_window("overlay") {
         win.hide().map_err(|e| e.to_string())?;
     }
     state.inner.lock().await.overlay_visible = false;
     broadcast_snapshot(&app, state.inner());
+    Ok(())
+}
+
+async fn layout_overlay_internal(
+    app: &AppHandle,
+    state: &Arc<AppState>,
+    collapsed: Option<bool>,
+) -> Result<(), String> {
+    let _lock = state.pointer_lock.lock().await;
+    let win = app.get_webview_window("overlay").ok_or("Overlay window not available.")?;
+    let pill = match collapsed {
+        Some(value) => value,
+        None => state.inner.lock().await.overlay_mode == "pill",
+    };
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    app.run_on_main_thread(move || {
+        let _ = tx.send(platform::layout_overlay(&win, pill));
+    }).map_err(|e| e.to_string())?;
+    rx.await.map_err(|e| e.to_string())??;
+    if collapsed.is_some() {
+        state.inner.lock().await.overlay_mode = if pill { "pill" } else { "expanded" }.into();
+    }
     Ok(())
 }
 
@@ -790,29 +818,25 @@ async fn set_overlay_mode(
     state: State<'_, Arc<AppState>>,
     mode: String,
 ) -> Result<(), String> {
-    let clean = if mode == "pill" { "pill" } else { "expanded" };
-    if let Some(win) = app.get_webview_window("overlay") {
-        let size = if clean == "pill" {
-            LogicalSize::new(340.0, 56.0)
-        } else {
-            LogicalSize::new(520.0, 440.0)
-        };
-        let min_height = if clean == "pill" { 56.0 } else { 320.0 };
-        win.set_min_size(Some(LogicalSize::new(340.0, min_height))).map_err(|err| err.to_string())?;
-        win.set_size(size).map_err(|err| err.to_string())?;
-    }
-    state.inner.lock().await.overlay_mode = clean.into();
+    set_click_through_internal(&app, state.inner(), None).await?;
+    layout_overlay_internal(&app, state.inner(), Some(mode == "pill")).await?;
     broadcast_snapshot(&app, state.inner());
     Ok(())
 }
 
 #[tauri::command]
 async fn set_click_through(
+    window: WebviewWindow,
     app: AppHandle,
     state: State<'_, Arc<AppState>>,
     enabled: bool,
+    area: Option<[f64; 4]>,
 ) -> Result<bool, String> {
-    set_click_through_internal(&app, state.inner(), enabled).await
+    require_overlay_window(&window)?;
+    if enabled && area.is_none() {
+        return Err("Missing recovery button.".into());
+    }
+    set_click_through_internal(&app, state.inner(), area.filter(|_| enabled)).await
 }
 
 #[tauri::command]
@@ -1232,26 +1256,21 @@ fn present_main(app: &AppHandle) {
 }
 
 async fn recover_open_meeting(app: AppHandle, state: Arc<AppState>, quitting: bool) {
-    let (sid, collapsed) = {
+    let sid = {
         let mut inner = state.inner.lock().await;
         if !has_open_meeting(&inner.session_phase) {
             drop(inner);
+            let _ = set_click_through_internal(&app, &state, None).await;
             present_main(&app);
             return;
         }
-        let collapsed = inner.overlay_mode == "pill";
         inner.overlay_mode = "expanded".into();
-        (inner.current_session.as_ref().map(|s| s.session_id.clone()), collapsed)
+        inner.current_session.as_ref().map(|s| s.session_id.clone())
     };
     let Some(win) = app.get_webview_window("overlay") else {
         present_main(&app);
         return;
     };
-    if collapsed {
-        let _ = win.set_min_size(Some(LogicalSize::new(340.0, 320.0)));
-        let _ = win.set_size(LogicalSize::new(520.0, 440.0));
-    }
-    let _ = set_click_through_internal(&app, &state, false).await;
     let _ = win.unminimize();
     show_overlay_internal(&app, &state).await;
     // A save may finish while the window is being restored.
@@ -1349,14 +1368,8 @@ pub fn run() {
                     let st = app_handle.state::<Arc<AppState>>().inner().clone();
                     let ah = app_handle.clone();
                     match event.id.as_ref() {
-                        "show_overlay" => {
+                        "show_overlay" | "resume_interaction" => {
                             tauri::async_runtime::spawn(async move {
-                                show_overlay_internal(&ah, &st).await;
-                            });
-                        }
-                        "resume_interaction" => {
-                            tauri::async_runtime::spawn(async move {
-                                let _ = set_click_through_internal(&ah, &st, false).await;
                                 show_overlay_internal(&ah, &st).await;
                             });
                         }
@@ -1399,12 +1412,19 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            if window.label() == "overlay"
+                && matches!(event, tauri::WindowEvent::Resized(_) | tauri::WindowEvent::ScaleFactorChanged { .. })
+            {
+                // Layout breakpoints can move the toolbar button. Never leave a stale hit target.
+                resume_pointer(window.app_handle());
+            }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 if matches!(window.label(), "main" | "overlay") {
                     // Keep the webviews and their unsaved drafts available on Dock reopen.
                     api.prevent_close();
                     let _ = window.hide();
                     if window.label() == "overlay" {
+                        resume_pointer(window.app_handle());
                         let app = window.app_handle().clone();
                         tauri::async_runtime::spawn(async move {
                             let state = app.state::<Arc<AppState>>();

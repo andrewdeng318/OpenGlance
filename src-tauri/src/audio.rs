@@ -21,6 +21,7 @@ const CHANNEL_CAPACITY: usize = 64;
 const TARGET_SAMPLE_RATE: u32 = 16_000;
 const VAD_RMS_THRESHOLD: f32 = 0.015;
 const SILENCE_FLUSH_MS: u64 = 900;
+const AUTO_TURN_GAP_MS: u64 = 550;
 const MIN_CHUNK_MS: u64 = 700;
 const MAX_CHUNK_MS: u64 = 12_000;
 
@@ -416,19 +417,32 @@ fn run_cpal_worker(
     drop(stream);
 }
 
+fn should_flush_speech(chunk_ms: u64, silence_ms: u64, local_auto: bool) -> bool {
+    // Give the next speaker a fresh language decision after a natural pause.
+    // Keep short replies intact and avoid extra cloud transcription requests.
+    let pause = if local_auto && chunk_ms.saturating_sub(silence_ms) >= 1_500 {
+        AUTO_TURN_GAP_MS
+    } else {
+        SILENCE_FLUSH_MS
+    };
+    chunk_ms >= MAX_CHUNK_MS || (chunk_ms >= MIN_CHUNK_MS && silence_ms >= pause)
+}
+
 fn process_pcm(
     app: AppHandle, state: Arc<AppState>, rt: tokio::runtime::Handle, channel: &'static str,
     expected_session_id: String, stop_flag: Arc<AtomicBool>, input_rate: u32, drops: Arc<AtomicU64>,
     mut next: impl FnMut() -> Result<Option<Vec<f32>>, &'static str>,
 ) {
-    let Some(tasks) = rt.block_on(async {
+    let Some((tasks, local_auto)) = rt.block_on(async {
         let inner = state.inner.lock().await;
         if stop_flag.load(Ordering::Acquire)
             || !accepts_transcript(&inner, &expected_session_id, channel, &stop_flag)
         {
             return None;
         }
-        inner.capture_tasks.as_ref().map(watch::Sender::subscribe)
+        let local_auto = speech_language(&inner.settings.model_mode, &inner.settings.stt_language)
+            == Some("auto");
+        Some((inner.capture_tasks.as_ref()?.subscribe(), local_auto))
     }) else {
         return;
     };
@@ -499,9 +513,7 @@ fn process_pcm(
         if speech_active {
             let chunk_ms = speech_started_at.elapsed().as_millis() as u64;
             let silence_ms = last_voice_at.elapsed().as_millis() as u64;
-            if (silence_ms >= SILENCE_FLUSH_MS && chunk_ms >= MIN_CHUNK_MS)
-                || chunk_ms >= MAX_CHUNK_MS
-            {
+            if should_flush_speech(chunk_ms, silence_ms, local_auto) {
                 submit(&speech_buf, timestamp);
                 speech_buf.clear();
                 speech_active = false;
@@ -593,6 +605,24 @@ fn encode_wav_16k_mono(samples: &[f32], input_rate: u32) -> Vec<u8> {
     wav
 }
 
+fn speech_language<'a>(mode: &ModelMode, language: &'a str) -> Option<&'a str> {
+    match language.trim() {
+        // whisper.cpp uses its startup language when this field is absent.
+        "" | "auto" if *mode == ModelMode::Cloud => None,
+        "" | "auto" => Some("auto"),
+        language => Some(language),
+    }
+}
+
+fn speech_form(wav: Vec<u8>, model: &str, language: Option<&str>) -> Option<Form> {
+    let file = Part::bytes(wav).file_name("chunk.wav").mime_str("audio/wav").ok()?;
+    let mut form = Form::new().part("file", file).text("model", model.to_owned());
+    if let Some(language) = language {
+        form = form.text("language", language.to_owned());
+    }
+    Some(form)
+}
+
 async fn maybe_transcribe_chunk(
     app: AppHandle,
     state: Arc<AppState>,
@@ -645,19 +675,12 @@ async fn maybe_transcribe_chunk(
         };
         let endpoint = format!("{}/audio/transcriptions", base_url.trim_end_matches('/'));
 
-        let part = Part::bytes(wav_bytes)
-            .file_name("chunk.wav")
-            .mime_str("audio/wav");
-        let Ok(file_part) = part else {
-            return None;
-        };
-        let mut form = Form::new()
-            .part("file", file_part)
-            .text("model", stt_model);
-        if stt_lang != "auto" && !stt_lang.trim().is_empty() {
-            form = form.text("language", stt_lang);
-        }
-
+        let language = speech_language(&mode, &stt_lang);
+        // Some local OpenAI-compatible servers only accept ISO language codes.
+        // Keep one copy only for that local validation failure, never for cloud requests.
+        let fallback = (language == Some("auto") && mode != ModelMode::Cloud)
+            .then(|| wav_bytes.clone());
+        let form = speech_form(wav_bytes, &stt_model, language)?;
         let mut req = state.http.post(&endpoint).multipart(form);
         if matches!(mode, ModelMode::Cloud) {
             if let Ok(Some(key)) = load_api_key_internal(cloud_stt_provider.as_str(), &base_url) {
@@ -666,7 +689,22 @@ async fn maybe_transcribe_chunk(
                 return None;
             }
         }
-        let response = req.timeout(Duration::from_secs(20)).send().await.ok()?;
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let mut response = req.timeout(Duration::from_secs(20)).send().await.ok()?;
+        if let Some(wav) = fallback
+            && matches!(response.status().as_u16(), 400 | 422)
+        {
+            let error = response.text().await.ok()?.to_ascii_lowercase();
+            if !error.contains("language") || !accepts_transcript(
+                &*state.inner.lock().await, &expected_session_id, channel, &stop_flag,
+            ) {
+                return None;
+            }
+            response = state.http.post(&endpoint)
+                .multipart(speech_form(wav, &stt_model, None)?)
+                .timeout(deadline.checked_duration_since(Instant::now())?)
+                .send().await.ok()?;
+        }
         let json = response.error_for_status().ok()?.json::<serde_json::Value>().await.ok()?;
         Some(json.get("text")?.as_str()?.trim().to_owned())
     }.await;
@@ -731,6 +769,29 @@ pub fn get_default_archive_dir(app: &AppHandle) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn natural_turn_breaks_only_shorten_long_local_auto_segments() {
+        assert!(!should_flush_speech(3_500, 340, true));
+        assert!(!should_flush_speech(1_000, 550, true));
+        assert!(should_flush_speech(3_500, 550, true));
+        assert!(!should_flush_speech(3_500, 550, false));
+        for auto in [false, true] {
+            assert!(should_flush_speech(1_000, 900, auto));
+            assert!(should_flush_speech(MAX_CHUNK_MS, 0, auto));
+        }
+    }
+
+    #[test]
+    fn local_detection_overrides_server_defaults_without_forcing_cloud_language() {
+        for mode in [ModelMode::Local, ModelMode::Hybrid, ModelMode::Cloud] {
+            let auto = (mode != ModelMode::Cloud).then_some("auto");
+            assert_eq!(speech_language(&mode, "auto"), auto);
+            assert_eq!(speech_language(&mode, "  "), auto);
+            assert_eq!(speech_language(&mode, "en"), Some("en"));
+            assert_eq!(speech_language(&mode, "zh"), Some("zh"));
+        }
+    }
 
     #[tokio::test]
     async fn save_waits_for_pending_speech_and_rejects_late_or_unrelated_segments() {

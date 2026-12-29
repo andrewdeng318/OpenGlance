@@ -13,6 +13,14 @@ pub(crate) mod system_audio;
 pub use macos::*;
 
 #[cfg(not(target_os = "macos"))]
+pub fn layout_overlay(window: &WebviewWindow, collapsed: bool) -> Result<(), String> {
+    let height = if collapsed { 56.0 } else { 320.0 };
+    window.set_min_size(Some(tauri::LogicalSize::new(340.0, height))).map_err(|e| e.to_string())?;
+    let (width, height) = if collapsed { (340.0, 56.0) } else { (520.0, 440.0) };
+    window.set_size(tauri::LogicalSize::new(width, height)).map_err(|e| e.to_string())
+}
+
+#[cfg(not(target_os = "macos"))]
 pub fn check_permissions() -> PermissionReport {
     PermissionReport {
         screen_recording: "unknown".into(),

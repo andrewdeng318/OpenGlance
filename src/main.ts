@@ -1131,7 +1131,7 @@ function renderModelsSection(d: ReturnType<typeof getDict>): string {
             <label class="field">
               <span class="field-label">${esc(d.sttLang)}</span>
               <select class="select" data-bind="sttLanguage">
-                <option value="auto" ${s.sttLanguage === 'auto' ? 'selected' : ''}>Auto</option>
+                <option value="auto" ${s.sttLanguage === 'auto' ? 'selected' : ''}>${esc(d.sttAuto)}</option>
                 <option value="en" ${s.sttLanguage === 'en' ? 'selected' : ''}>English (en)</option>
                 <option value="zh" ${s.sttLanguage === 'zh' ? 'selected' : ''}>中文 (zh)</option>
               </select>

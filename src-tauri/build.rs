@@ -8,11 +8,12 @@ fn main() {
         println!("cargo:rerun-if-changed=src/platform/capture.m");
         println!("cargo:rerun-if-changed=src/platform/system_audio.m");
         println!("cargo:rerun-if-changed=src/platform/quit.m");
+        println!("cargo:rerun-if-changed=src/platform/interaction.m");
         let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR not set"));
         let mut objects = Vec::new();
         let lib_path = out_dir.join("libog_capture.a");
 
-        for name in ["capture", "system_audio", "quit"] {
+        for name in ["capture", "system_audio", "quit", "interaction"] {
             let obj_path = out_dir.join(format!("og_{name}.o"));
             let status = Command::new("clang")
                 .args([

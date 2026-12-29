@@ -16,6 +16,14 @@ In Models & Audio, select the native macOS system audio source and save the sett
 
 Native capture starts only when you start or resume a meeting. The stream attaches only an audio output. It never provides screen frames to the app. A snapshot is a separate action with a preview. Microphone permission is independent. If native capture fails, check the system channel and pause and resume to retry. You can also select a virtual input device between meetings.
 
+## Mouse interaction
+
+Click the pointer icon in the macOS overlay toolbar to let clicks reach the window behind it. Click that same icon again to restore interaction. You can also use Resume Interaction in the menu bar, the configured recovery shortcut (Command-Shift-I by default), or Open Overlay in Preferences. Resizing, changing display scale or reopening the overlay restores interaction. On macOS, collapsing and expanding keeps your custom window size within the available desktop area. None of these actions ends the recording.
+
+## Speech language
+
+In Models & Audio, choose automatic detection for speakers who switch languages between turns. Local and hybrid modes request detection on every segment, even when whisper.cpp starts with a fixed default. If a local service rejects the language field with a validation error, OpenGlance can retry once without it on the same loopback endpoint. Cloud detection omits the language field. For local automatic detection, a pause of 550 ms after at least 1.5 seconds of speech can start a new segment. Set English or Chinese explicitly for short utterances or a single-language meeting. Detection does not translate speech and may miss language switches within a sentence.
+
 ## Automatic answers
 
 With automatic answers enabled, the selected input can trigger a question. If another question arrives during an automatic reply or its 2.5-second cooldown, only the newest distinct follow-up waits. It expires after ten seconds. Repeated questions across inputs are suppressed for ten seconds, including changes in case, spacing and trailing punctuation. A manual request, pause, cancellation, failure, settings change or meeting end clears the waiting question.
@@ -41,6 +49,8 @@ If an answer is cut short, the overlay keeps the text received and marks it inco
 New archives use the full meeting ID. Older short filenames still open without migration. OpenGlance writes new files with owner-only permissions on macOS. A mirror service may apply its own permissions. Turning off AI question and answer storage also omits snapshot questions and observations from new exports. Deleting local history leaves mirror copies and independent context packs untouched.
 
 In Local Only mode, configure an OpenAI-compatible loopback model to generate notes automatically after a successful Save & End. Disable this in Archive & Privacy if preferred. Creating notes and follow-ups requires saving AI questions and answers. Opening history never starts inference. Cloud and Hybrid requests require a separate confirmation for each review action.
+
+For a local summary over 60,000 input characters, OpenGlance groups speech and saved answers into up to 12 ordered sections, then combines their drafts into one record. Each request must fit the configured model. Cancelling or failing a section leaves earlier notes intact. Section drafts stay in memory. Cloud requests and follow-up questions retain the single-request limit.
 
 Choose notes only, transcript only, or the available meeting text for a follow-up. The model receives no image files or audio. Markdown-only archives support transcript extraction from standard OpenGlance entries. Review results live beside the local archive in a private `.review` file and stay out of the optional mirror. Removing the local record also removes its review. A separate context pack you saved from that record remains in your library.
 
