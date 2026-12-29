@@ -1,0 +1,62 @@
+name: Desktop checks
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos:
+    name: macOS build and tests
+    runs-on: macos-15
+    timeout-minutes: 35
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Install locked dependencies
+        run: |
+          npm install --global pnpm@11.0.3
+          pnpm install --frozen-lockfile
+          rustup toolchain install stable --profile minimal
+          rustup override set stable
+      - name: Check web views and test the overlay
+        run: |
+          pnpm build
+          node --test tests/*.test.mjs
+      - name: Test native boundaries with synthetic data
+        run: |
+          set -eu
+          out=$(mktemp -d)
+          clang -fobjc-arc -fmodules tests/system-audio.m -framework AppKit -framework CoreMedia -framework ScreenCaptureKit -o "$out/audio"
+          "$out/audio"
+          clang -fobjc-arc -fmodules tests/quit-guard.m src-tauri/src/platform/quit.m -framework AppKit -o "$out/quit"
+          "$out/quit"
+          clang -fobjc-arc -fmodules tests/overlay-interaction.m src-tauri/src/platform/interaction.m -framework AppKit -o "$out/overlay"
+          "$out/overlay"
+      - name: Run Rust tests
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml --lib
+      - name: Verify a development bundle without release credentials
+        run: |
+          pnpm exec tauri build --ci --debug --no-sign --bundles app -- --locked
+          app=src-tauri/target/debug/bundle/macos/OpenGlance.app
+          test -x "$app/Contents/MacOS/openglance"
+          test "$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist")" = org.openglance.desktop
+          test "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = "$(node -p 'require("./package.json").version')"
+          git diff --exit-code -- pnpm-lock.yaml src-tauri/Cargo.lock
