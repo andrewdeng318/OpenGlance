@@ -14,6 +14,8 @@ The system meter waits for actual playback before showing an active signal. Six 
 
 To verify audio-only capture, use a test Mac on 14.2 or later with screen access off. Start a system-only meeting and play a fictional phrase from a second process. Check that the system meter reacts and the system transcript contains the phrase. Pause, resume and repeat. Confirm that the microphone is inactive and that screen access remains off. Record the OS, outcome and any gaps on [issue #31](https://github.com/andrewdeng318/OpenGlance/issues/31). Do not attach recordings or device identifiers.
 
+See [Bilingual call verification](audio-validation.md) for generated audio and the hardware results template. File recognition alone cannot verify either input.
+
 ## Call reminders
 
 On macOS 14.2 or later, open **Models & Audio → Call reminders**, enable the switch, select desktop apps and save settings. Reminders are off by default. The available apps are Zoom, Microsoft Teams and FaceTime. Browser tabs and unrecognized helper processes are outside the allowlist.
