@@ -59,11 +59,13 @@ fn closed(text: &str) -> bool {
         .split(|ch: char| !ch.is_alphabetic())
         .filter(|w| !w.is_empty())
     {
-        if matches!(word, "done" | "completed" | "cancelled" | "canceled")
-            && matches!(
-                previous,
-                "" | "is" | "was" | "are" | "were" | "already" | "status"
-            )
+        if matches!(word, "completed" | "cancelled" | "canceled")
+            && !matches!(previous, "not" | "never" | "be" | "t")
+            || word == "done"
+                && matches!(
+                    previous,
+                    "" | "is" | "was" | "are" | "were" | "already" | "status"
+                )
         {
             return true;
         }
@@ -177,6 +179,7 @@ mod tests {
             (301, "Need to exclude"),
             (12, "We need to get the demo done by Friday"),
             (6, "The action item is done"),
+            (5, "We completed the action item"),
             (3, "待办已完成"),
         ] {
             session.segments.push(TranscriptSegment {
