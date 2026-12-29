@@ -1,5 +1,13 @@
 # Repository Guidelines
 
+## Issue-first delivery
+
+- Before any feature, fix, design, documentation or maintenance work, find the matching open GitHub issue or file one. Check the [roadmap](ROADMAP.md), linked PRs and acceptance criteria. Keep the change within the agreed scope. Propose new ideas in separate issues for prioritization.
+- Link the issue in the PR. Update the corresponding ROADMAP.md entry and any affected guide in the same change. Use the issue to track progress, review findings and remaining checks.
+- Before closing an issue, reconcile its acceptance checklist with the evidence. Link the PR and documentation, state what passed and what remains unverified, and distinguish merged code from a verified local build or published release. Keep incomplete issues open. Follow [the contribution guide](CONTRIBUTING.md).
+
+## Repository standards
+
 - Write new code, comments, and documentation in English.
 - Keep implementations minimal, modular, and free of secrets, local paths, personal hostnames, or meeting transcripts.
 - **Platform scope**: Target macOS 13.0+ first; isolate OS-specific code under `src-tauri/src/platform/` behind clean traits so Windows support can be added later.
