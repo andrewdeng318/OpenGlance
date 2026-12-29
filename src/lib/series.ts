@@ -1,7 +1,7 @@
 /// <reference types="vite/client" />
 import styles from '../styles/series.css?inline';
 import { api } from './api';
-import { briefItems, seriesApi, followUpIds, type Comparisons, type Evidence, type Label } from './series-api';
+import { approvedItems, briefItems, seriesApi, followUpIds, type Comparisons, type Evidence, type Label } from './series-api';
 import { addedCitations, briefUpdates, reviewedUpdate } from './brief-updates';
 import { decisionPairs, reviewDraft } from './series-comparison';
 import { mountSearch } from './series-search';
@@ -112,8 +112,15 @@ export async function openSeries(options: Options) {
   function brief(e:Evidence) {
     const nums = new Map(e.sources.map((s,i)=>[s.sessionId,i+1]));
     const projected = briefItems(draftItems, comparisons);
-    const citations = (sources:string[]) => [...sources].sort((a,b)=>nums.get(a)!-nums.get(b)!).map(s=>
-      `<button class="cite-btn" data-do="cite:${esc(s)}" title="${heading(s)}">#${String(nums.get(s)).padStart(2,'0')}</button>`).join('');
+    const confirmed = new Map(e.approved ? approvedItems(e.items,e.approved).map(item=>[item.key,item.sources]) : []);
+    const citations = (item:Evidence['items'][number], merged=false) => {
+      const accepted = merged ? confirmed.get(item.key) : item.sources.filter(s =>
+        e.approved?.sourceIds.includes(s) && !e.approved.deferred?.[item.key]?.includes(s));
+      return [...item.sources].sort((a,b)=>nums.get(a)!-nums.get(b)!).map(s=>{
+        const pending = accepted?.includes(s) ? '' : tr('待确认 ','Pending ');
+        return `<button class="cite-btn" data-do="cite:${esc(s)}" title="${heading(s)}">${pending}#${String(nums.get(s)).padStart(2,'0')}</button>`;
+      }).join('');
+    };
     const similar = pairs.length ? `<section class="brief-section">
       <div class="section-head"><h2 class="section-title">${ICON.alert(15)} ${tr('相似表述建议','Similar decisions')}</h2>
       <span class="quiet">${tr('合并保留左侧原文和两边来源','Merge keeps the first wording and both sources')}</span></div>
@@ -123,7 +130,7 @@ export async function openSeries(options: Options) {
         const status = mode==='merged'?tr('已合并','Merged'):mode==='disputed'?tr('保留为分歧','Disputed'):
           mode==='separate'?tr('保持独立','Separate'):tr('待处理','Pending');
         return `<div class="claim-pair"><div class="claim-cards">${[a,b].map(row=>
-          `<div class="claim-card">${esc(row.text)}<div class="item-meta">${tr('来源','Sources')} ${citations(row.sources)}</div></div>`).join('')}</div>
+          `<div class="claim-card">${esc(row.text)}<div class="item-meta">${tr('来源','Sources')} ${citations(row)}</div></div>`).join('')}</div>
           <div class="item-meta"><span class="badge ${mode==='merged'?'badge-ok':mode==='disputed'?'badge-warn':'badge-accent'}">${status}</span>
             ${merge?'':tr('两项均为当前结论才可合并','Both must be current decisions to merge')}
             ${button('merged:'+index,tr('合并要点','Merge'),mode==='merged'?'compact btn-primary':'compact',!merge)}
@@ -140,7 +147,7 @@ export async function openSeries(options: Options) {
         <ul class="brief-list">${items.map(item=>`<li class="brief-item"><div class="item-row"><div class="item-main">
           <div class="item-title">${esc(item.text)}</div><div class="item-meta">
           ${item.heading?`<span class="badge">${esc(item.heading)}</span>`:''}${tr('来源','Sources')}
-          ${citations(item.sources)}
+          ${citations(item,true)}
           </div></div>${classify(item.key,label)}</div></li>`).join('')}</ul></section>`;
     }).join('');
     return `<div class="actions">${button('suggest',ICON.sparkles(13)+tr('本地 AI 整理','Organize locally'),'',!local.configured||local.isCloud)}
