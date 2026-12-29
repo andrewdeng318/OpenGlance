@@ -1,23 +1,40 @@
 # Meeting workflows and product gaps
 
-The priority is to make the next meeting useful without rebuilding its context. Start with the recurring series, then make its decisions searchable and its commitments actionable. Each item below can ship in its own pull request. See the [meeting series guide](meeting-series.md) for the candidate workflow and [meeting templates and saved reviews](https://github.com/andrewdeng318/OpenGlance/pull/1) for the underlying desktop changes. A candidate checkmark does not imply a public release.
+Start with one series of related conversations. A person preparing for the next meeting should be able to find a decision, see what changed and pick up an unfinished commitment without selecting each past meeting again.
 
-## P0 — Continuity and live assistance
+The [meeting series guide](meeting-series.md) covers existing workflows. The open items below describe user outcomes and acceptance examples for contributors. A linked pull request may cover only part of the work. Check its status before starting a related change. Product references illustrate a workflow. The acceptance criteria are specific to OpenGlance.
 
-- [ ] **Merge past meetings into one series brief.** The [series workspace](https://github.com/andrewdeng318/OpenGlance/pull/7) supports manual grouping and reviewed classifications. Automatic grouping of equivalent wording remains open. Consolidate every meeting assigned to the selected series. The number, length, dates, cadence and titles of meetings do not limit membership. Extract decisions, unfinished work with explicit owners and dates, unresolved questions and source references. Coalesce duplicates, retain superseded decisions for inspection and keep contradictions open. Exclude unrelated meetings even when their titles match. [Fellow](https://help.fellow.ai/en/articles/9773836-meeting-briefs) offers a brief with details from the previous meeting. [Granola](https://www.granola.ai/updates/say-hello-to-team-folders) supports asking questions about a folder.
-- [ ] **Carry the series forward.** [Focused follow-ups](https://github.com/andrewdeng318/OpenGlance/pull/8) add a single-meeting scope to the approved brief. Select one series at setup, independently of the assistance template. Offer a specific follow-up as additional focus, or associate without injecting context. Propose an editable change set after saving. Confirm once, deduplicate a repeated save, invalidate changed or deleted evidence and keep the previous version recoverable. Keep the model input bounded as history grows. [Meeting Memory MCP](https://github.com/coolsheng/meeting-memory-mcp) describes a maintained project wiki. Study the approach without adopting its model or permissions.
-- [ ] **Prepare for the next meeting.** Show what changed since the previous meeting, outstanding promises and the questions worth revisiting. Link each item to its source. Let the user inspect the brief before including it in a model request. Compare [Fellow meeting briefs](https://help.fellow.ai/en/articles/9773836-meeting-briefs).
-- [ ] **Scoped search and follow-up questions.** Retrieve selected meetings locally. Return source links and exclude other series. Require explicit scope and destination consent before any remote request. Compare [Fireflies](https://guide.fireflies.ai/articles/1512776728-global-askfred-get-answers-from-past-meetings-and-web-searches) and [NexQ](https://github.com/naxhq/NexQ/blob/main/docs/user-guide/workspace-chat.md).
-- [ ] **Action tracking and drafts.** Track open, blocked and closed actions across the series. Carry forward verified owners and due dates. Leave missing fields empty. Do not infer owners from an audio channel. Draft a follow-up for inspection without sending it. Compare [Fathom](https://help.fathom.video/en/articles/640768).
-- [ ] **Catch up during a meeting.** Summarize what happened since a selected point, with one open question and any new decisions. Use only this meeting and avoid interrupting live transcription. Compare [Fireflies Live Assist](https://guide.fireflies.ai/articles/2679406774-live-assist-on-the-fireflies-desktop-app-real-time-notes-and-suggestions).
+## P0 — Find decisions and follow through
 
-## P1 — Speakers, languages and integrations
+| Open item | How to check it | Related work and references |
+| --- | --- | --- |
+| Search and ask across a series | Ask which meeting changed a date. Open its source note and exclude a same-titled meeting from a different series. Show the selected evidence and destination before making a request. | [Search foundation](https://github.com/andrewdeng318/OpenGlance/pull/11) · [Granola folder chat](https://www.granola.ai/updates/say-hello-to-team-folders) |
+| Track commitments | Show one action with all its references, an explicit owner and due date when known, and a reason when blocked. Carry only unfinished work forward. Let the user review a follow-up draft without sending it. | [Action tracking foundation](https://github.com/andrewdeng318/OpenGlance/pull/12) · [Fellow action items](https://help.fellow.ai/en/articles/4144380-action-item-page) |
+| Prepare the next agenda | Compare with the previous approval, distinguish backfilled evidence from new decisions and show open questions. Let the user choose individual source-linked items for this meeting's agenda. | [Brief changes](https://github.com/andrewdeng318/OpenGlance/pull/14) · [Fellow meeting briefs](https://help.fellow.ai/en/articles/9773836-meeting-briefs) |
+| Show live bilingual captions | Keep the original turn and an optional translation together when speakers switch languages. Transcription must continue if translation stalls. | [Notta bilingual transcription](https://www.notta.ai/en/features/bilingual-transcription) · [Real-time translation](https://support.notta.ai/hc/en-us/articles/58936409945243-Use-Real-Time-Translation-with-Bot-Free-Recording) |
+| Distinguish speakers | Label two people sharing the same audio channel separately. Allow corrections. Never assign an action based solely on an inferred speaker. | [Otter speaker identification](https://help.otter.ai/hc/en-us/articles/21665587209367-Speaker-Identification-Overview) |
 
-- [ ] **Distinguish speakers.** Separate speakers within a shared audio stream. Start with neutral labels, allow corrections and never treat a guessed label as a verified owner. Compare [Otter speaker identification](https://help.otter.ai/hc/en-us/articles/21665587209367-Speaker-Identification-Overview).
-- [ ] **Translate live bilingual conversations.** Show the original turn and an optional translation together as speakers switch languages. Language detection alone covers only the transcription step. Compare [Notta bilingual transcription](https://www.notta.ai/en/features/bilingual-transcription) and [translation options](https://support.notta.ai/hc/en-us/articles/58936409945243-Use-Real-Time-Translation-with-Bot-Free-Recording).
-- [ ] **Reuse an interview practice profile.** Associate practice sessions with one role, selected material and a private debrief. Keep profiles separate. Compare [Final Round AI goals](https://docs.finalroundai.com/docs/core-concepts/goals-sessions-library).
-- [ ] **Repeat meeting suggestions.** Offer a suggested series using opt-in calendar metadata. Confirm the selected customer before loading any brief. Never start capture or grant permissions automatically.
-- [ ] **Agent access.** Provide revocable read-only access to explicitly selected series briefs. Exclude transcripts, audio, screenshots, credentials and private drafts by default. Test removal and revocation. Compare [Granola MCP](https://docs.granola.ai/help-center/sharing/integrations/mcp).
+## P1 — Make context easier to reuse
+
+| Open item | How to check it | Reference |
+| --- | --- | --- |
+| Reconcile similar claims | Suggest a merge for equivalent wording. Show incompatible dates or amounts side by side with their sources. Preserve the previous decision until the user resolves the conflict. | [Granola folder chat](https://www.granola.ai/updates/say-hello-to-team-folders) |
+| Suggest a series from the calendar | With opt-in access, explain a suggested match. Wait for confirmation before loading any context. Never start recording from a calendar match. | [Granola calendar](https://www.granola.ai/integrations/google-calendar) |
+| Remember project vocabulary | Correct a name or acronym once and reuse it for later transcription in that series. Keep a separate customer's terminology unchanged. | [Otter vocabulary](https://otter.ai/features) |
+| Cite customer materials | For a product question, show a relevant passage and version from authorized materials. Flag an unsupported answer for verification. | [Fireflies Sales Assist](https://guide.fireflies.ai/articles/7857491198-sales-assist-how-to-use-live-assist-for-sales-teams-during-customer-calls) |
+| Give agents read-only access | Grant access to the approved brief of one series. Exclude raw transcripts, audio, screenshots, private drafts and credentials. Verify that revocation stops the next query. | [Granola MCP](https://docs.granola.ai/help-center/sharing/integrations/mcp) |
+| Export to Notion | Review the destination and sanitized notes before export. Exporting edited notes again should update the same record. | [Granola integrations](https://docs.granola.ai/help-center/integrations-api-it-admin-guide) |
+| Import and retranscribe audio | Import an existing recording locally, review the transcript and associate it with a series. Keep the last approved text available when trying another model. | [Meetily audio import](https://meetily.ai/blog/meetily-v0-3-0-import-audio-retranscribe) |
+
+## P2 — Specialized workflows
+
+- **Interview practice profiles.** Keep materials, practice questions and feedback for each role separate. Compare [Final Round AI goals](https://docs.finalroundai.com/docs/core-concepts/goals-sessions-library).
+- **Team spaces.** Share a series brief with a read-only member while keeping its sources private. Revoke access and verify that further reads fail. Compare [Granola spaces and folders](https://docs.granola.ai/help-center/sharing/folders/spaces-and-folders).
+
+## Available in the source tree
+
+- [Meeting templates and saved reviews](https://github.com/andrewdeng318/OpenGlance/pull/1) provide the starting point for individual calls. The [series workspace](https://github.com/andrewdeng318/OpenGlance/pull/7) groups related meetings. [Focused follow-ups](https://github.com/andrewdeng318/OpenGlance/pull/8) keep current decisions in view while revisiting unresolved items from one meeting. Users can also link a meeting without bringing in its history.
+- [Live catch-up](live-catch-up.md) supports requests such as `/catchup 5` for the current meeting. It uses a time range and excludes prior meetings.
 
 ## Candidate and verification
 
