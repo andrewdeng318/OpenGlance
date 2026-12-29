@@ -74,6 +74,8 @@ export const api = {
   endSession: (save: boolean, sessionId: string) => invoke<ArchiveOutcome | null>('end_session', { save, sessionId }),
   askQuestion: (question: string, includeTranscript: boolean, scope: AppSnapshot['questionScope']) =>
     invoke<AnswerRecord>('ask_question', { question, includeTranscript, scope }),
+  liveCues: (tasks:boolean, includeTranscript:boolean, scope:AppSnapshot['questionScope']) =>
+    invoke<{project:boolean; reference:string; quote:string}[]>('live_cues', {tasks,includeTranscript,scope}),
   captureSnapshot: () => invoke<PendingSnapshotPreview>('capture_snapshot'),
   getPendingSnapshot: () => invoke<PendingSnapshotPreview | null>('get_pending_snapshot'),
   discardPendingSnapshot: () => invoke<void>('discard_pending_snapshot'),
