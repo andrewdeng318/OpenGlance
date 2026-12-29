@@ -1,0 +1,23 @@
+name: Feature request
+description: Suggest an improvement to a meeting workflow.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: Describe the workflow using a fictional example. Keep customer and meeting details private.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: What would a successful result look like?
+    validations:
+      required: true
+  - type: textarea
+    id: privacy
+    attributes:
+      label: What data or permissions would this involve?

@@ -1,0 +1,25 @@
+name: Bug report
+description: Report a reproducible problem with OpenGlance.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Use synthetic examples only. Omit meeting content, credentials, personal paths and private logs.
+  - type: input
+    id: environment
+    attributes:
+      label: OpenGlance version, macOS version and processor
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we reproduce this?
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: What did you expect and what happened instead?
+    validations:
+      required: true

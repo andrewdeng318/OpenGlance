@@ -2,13 +2,25 @@
 
 ## Main and short-lived branches
 
-Keep `main` releasable. Start a single purpose branch from current `origin/main`. Use `feat/`, `fix/`, `docs/` or `ci/`. Keep independent changes in separate pull requests. Follow [GitHub flow](https://docs.github.com/en/get-started/using-github/github-flow) and delete the branch after the merge. Do not keep a parallel development branch.
+Follow [GitHub flow](https://docs.github.com/en/get-started/using-github/github-flow). Keep `main` releasable and use it as the only long-lived development branch. Every change goes through a pull request, including maintainer fixes and documentation.
+
+- Maintainers branch from the latest `origin/main`. Use `feat/`, `fix/`, `docs/` or `ci/` followed by a short description. Keep unrelated work in separate PRs.
+- Contributors without write access [work from forks](../CONTRIBUTING.md). Review changes to workflow files and build scripts before running them. Never expose credentials or private meeting data to fork code.
+- The [main ruleset](https://github.com/andrewdeng318/OpenGlance/rules) requires a PR and resolved review conversations. It blocks force pushes and deletion of `main`. GitHub removes merged branches in this repository. Fork owners manage their own branches.
 
 Push each independently verifiable change while it is fresh. On active development days, aim for three or more useful checkpoints when there is enough work. Never split a coherent change, add empty commits, backdate work or push a failing release to meet a count. Share partial work in a draft pull request. Keep unfinished behavior off by default.
 
 Before requesting review, inspect the full diff, test the affected workflow, scan all proposed commits for secrets, and disclose any skipped checks. Use only synthetic meeting examples. Keep identifiers, local paths, customer data, signing credentials and build products out of Git. A secret found in published history needs rotation and a separate remediation plan.
 
-Require passing checks for the proposed revision before merging. Use an independent reviewer for changes to capture, consent, data handling or release credentials. Record the review outcome. Do not substitute a green build for review. Preserve useful commits with a merge commit. Squash only noisy fixups. Avoid rewriting shared history. Revert a faulty change with a new pull request.
+## Merge decisions
+
+A maintainer reviews each external contribution. With a single maintainer, the ruleset has no universal approval count. The following checks are maintainer responsibilities.
+
+- Verify the proposed revision. For documentation, check syntax, references and consistency. For code, run the relevant tests and builds. Recheck affected behavior when the diff changes.
+- Require an independent review for capture, consent, data handling or release credentials. Record the outcome in the PR. Leave the PR open until that review is complete.
+- Resolve outstanding feedback and check the final diff against `main` before merging.
+
+Preserve useful commits with a merge commit. Squash only noisy fixups. Avoid rewriting shared history. Revert a faulty change with a new pull request.
 
 ## Release checklist
 
