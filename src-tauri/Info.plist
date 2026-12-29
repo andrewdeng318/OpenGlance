@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>OpenGlance captures microphone audio only when you explicitly start a session, to transcribe your speech locally or via your configured speech service.</string>
+  <key>NSScreenCaptureUsageDescription</key>
+  <string>OpenGlance uses macOS System Audio / Screen Recording permission only to capture meeting audio playback when you start a session. Window sharing exclusion is a separate best-effort setting.</string>
+  <key>LSMinimumSystemVersion</key>
+  <string>13.0</string>
+</dict>
+</plist>

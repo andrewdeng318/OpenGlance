@@ -1,0 +1,108 @@
+import { invoke } from '@tauri-apps/api/core';
+import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+import { open } from '@tauri-apps/plugin-dialog';
+import { getCurrentWindow } from '@tauri-apps/api/window';
+import type {
+  AnswerRecord,
+  AppSnapshot,
+  ArchiveOutcome,
+  AudioDeviceInfo,
+  AudioLevels,
+  CloudProvider,
+  ConnectionTestResult,
+  ContextPack,
+  ContextPreview,
+  CredentialStatus,
+  MountedContextMeta,
+  PendingSnapshotPreview,
+  PermissionReport,
+  SaveContextPackInput,
+  SaveContextPackResult,
+  SessionSummary,
+  Settings,
+  TranscriptSegment,
+} from './types';
+
+export const api = {
+  getSnapshot: () => invoke<AppSnapshot>('get_snapshot'),
+  saveSettings: (settings: Settings) => invoke<AppSnapshot>('save_settings', { settings }),
+  checkPermissions: () => invoke<PermissionReport>('check_permissions'),
+  requestScreenPermission: () => invoke<PermissionReport>('request_screen_permission'),
+  requestMicPermission: () => invoke<PermissionReport>('request_mic_permission'),
+  openSystemSettings: (pane: 'screen_recording' | 'microphone') =>
+    invoke<void>('open_system_settings', { pane }),
+  listAudioDevices: () => invoke<AudioDeviceInfo[]>('list_audio_devices'),
+  getCredentialStatus: (provider: string, url: string) =>
+    invoke<CredentialStatus>('get_credential_status', { provider, url }),
+  saveApiKey: (provider: string, url: string, secret: string) =>
+    invoke<CredentialStatus>('save_api_key', { provider, url, secret }),
+  deleteApiKey: (provider: string, url: string) =>
+    invoke<CredentialStatus>('delete_api_key', { provider, url }),
+  testConnection: (service: string, url: string, provider: CloudProvider | null, isCloud: boolean) =>
+    invoke<ConnectionTestResult>('test_connection', { service, url, provider, isCloud }),
+  showOverlay: () => invoke<void>('show_overlay'),
+  hideOverlay: () => invoke<void>('hide_overlay'),
+  setOverlayMode: (mode: 'expanded' | 'pill') => invoke<void>('set_overlay_mode', { mode }),
+  setClickThrough: (enabled: boolean) => invoke<boolean>('set_click_through', { enabled }),
+  openPreferences: () => invoke<void>('open_preferences'),
+  startSession: () => invoke<void>('start_session'),
+  pauseSession: () => invoke<void>('pause_session'),
+  resumeSession: () => invoke<void>('resume_session'),
+  endSession: (save: boolean) => invoke<ArchiveOutcome | null>('end_session', { save }),
+  askQuestion: (question: string, includeTranscript: boolean) =>
+    invoke<AnswerRecord>('ask_question', { question, includeTranscript }),
+  captureSnapshot: () => invoke<PendingSnapshotPreview>('capture_snapshot'),
+  getPendingSnapshot: () => invoke<PendingSnapshotPreview | null>('get_pending_snapshot'),
+  discardPendingSnapshot: () => invoke<void>('discard_pending_snapshot'),
+  askSnapshotQuestion: (params: {
+    snapshotId: string;
+    expectedDestinationKey: string;
+    question: string;
+    includeTranscript: boolean;
+  }) => invoke<AnswerRecord>('ask_snapshot_question', params),
+  setAutoAnswer: (enabled: boolean) => invoke<void>('set_auto_answer', { enabled }),
+  cancelAiRequest: () => invoke<void>('cancel_ai_request'),
+  togglePinAnswer: (answerId: string) => invoke<boolean>('toggle_pin_answer', { answerId }),
+  saveCurrentSession: () => invoke<ArchiveOutcome>('save_current_session'),
+  listSavedSessions: () => invoke<SessionSummary[]>('list_saved_sessions'),
+  deleteSavedSession: (sessionId: string) => invoke<boolean>('delete_saved_session', { sessionId }),
+  listContextPacks: () => invoke<ContextPack[]>('list_context_packs'),
+  previewContextPack: (content: string) => invoke<ContextPreview>('preview_context_pack', { content }),
+  saveContextPack: (input: SaveContextPackInput) => invoke<SaveContextPackResult>('save_context_pack', { input }),
+  deleteContextPack: (id: string) => invoke<ContextPack[]>('delete_context_pack', { id }),
+  mountContextPack: (params: {
+    packId: string;
+    expectedUpdatedAt: string;
+    allowAutoAnswer: boolean;
+    confirmCloudDestinationKey: string | null;
+  }) => invoke<MountedContextMeta>('mount_context_pack', params),
+  detachContextPack: () => invoke<void>('detach_context_pack'),
+  pickFolder: async (): Promise<string | null> => {
+    const res = await open({ directory: true, multiple: false });
+    return typeof res === 'string' ? res : null;
+  },
+  startDragging: () => getCurrentWindow().startDragging(),
+  onSnapshot: (cb: (snap: AppSnapshot) => void): Promise<UnlistenFn> =>
+    listen<AppSnapshot>('app-snapshot', (e) => cb(e.payload)),
+  onAudioLevels: (cb: (levels: AudioLevels) => void): Promise<UnlistenFn> =>
+    listen<AudioLevels>('audio-levels', (e) => cb(e.payload)),
+  onAudioNotice: (cb: (note: { channel: string; message: string }) => void): Promise<UnlistenFn> =>
+    listen('audio-notice', (e) => cb(e.payload as { channel: string; message: string })),
+  onTranscriptSegment: (cb: (seg: TranscriptSegment) => void): Promise<UnlistenFn> =>
+    listen<TranscriptSegment>('transcript-segment', (e) => cb(e.payload)),
+  onAiState: (
+    cb: (payload: {
+      requestId: string;
+      answerId: string;
+      sessionId?: string | null;
+      status: string;
+      delta?: string;
+      error?: string | null;
+      record?: AnswerRecord;
+    }) => void
+  ): Promise<UnlistenFn> => listen('ai-state', (e) => cb(e.payload as never)),
+  onSnapshotPreviewReady: (cb: (payload: { snapshotId: string }) => void): Promise<UnlistenFn> =>
+    listen<{ snapshotId: string }>('snapshot-preview-ready', (e) => cb(e.payload)),
+  onSnapshotError: (cb: (payload: { message: string }) => void): Promise<UnlistenFn> =>
+    listen<{ message: string }>('snapshot-error', (e) => cb(e.payload)),
+};

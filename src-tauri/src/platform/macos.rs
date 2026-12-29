@@ -1,0 +1,252 @@
+use crate::state::{PermissionReport, ProtectionStatus};
+use super::CapturedFrame;
+use block2::RcBlock;
+use objc2::runtime::Bool;
+use objc2_app_kit::{NSWindow, NSWindowCollectionBehavior, NSWindowSharingType};
+use objc2_av_foundation::{AVAuthorizationStatus, AVCaptureDevice, AVMediaTypeAudio};
+use std::ffi::CStr;
+use std::process::Command;
+use tauri::WebviewWindow;
+use tokio::sync::oneshot;
+
+#[link(name = "CoreGraphics", kind = "framework")]
+unsafe extern "C" {
+    fn CGPreflightScreenCaptureAccess() -> bool;
+    fn CGRequestScreenCaptureAccess() -> bool;
+    fn og_capture_frontmost_window(
+        exclude_pid: u32,
+        out_window_id: *mut u32,
+        out_app_name: *mut std::ffi::c_char,
+        app_cap: usize,
+        out_window_title: *mut std::ffi::c_char,
+        title_cap: usize,
+        out_width: *mut u32,
+        out_height: *mut u32,
+        out_png: *mut *mut u8,
+        out_png_len: *mut usize,
+        out_err: *mut std::ffi::c_char,
+        err_cap: usize,
+    ) -> i32;
+    fn og_free_buffer(ptr: *mut u8);
+}
+
+pub fn capture_frontmost_window() -> Result<CapturedFrame, String> {
+    let mut window_id: u32 = 0;
+    let mut width: u32 = 0;
+    let mut height: u32 = 0;
+    let mut png_ptr: *mut u8 = std::ptr::null_mut();
+    let mut png_len: usize = 0;
+    let mut app_buf = [0 as std::ffi::c_char; 256];
+    let mut title_buf = [0 as std::ffi::c_char; 512];
+    let mut err_buf = [0 as std::ffi::c_char; 512];
+
+    let rc = unsafe {
+        og_capture_frontmost_window(
+            std::process::id(),
+            &mut window_id,
+            app_buf.as_mut_ptr(),
+            app_buf.len(),
+            title_buf.as_mut_ptr(),
+            title_buf.len(),
+            &mut width,
+            &mut height,
+            &mut png_ptr,
+            &mut png_len,
+            err_buf.as_mut_ptr(),
+            err_buf.len(),
+        )
+    };
+
+    if rc != 0 {
+        if !png_ptr.is_null() {
+            unsafe { og_free_buffer(png_ptr) };
+        }
+        let msg = unsafe { CStr::from_ptr(err_buf.as_ptr()) }
+            .to_string_lossy()
+            .trim()
+            .to_string();
+        return Err(if msg.is_empty() {
+            format!("Window capture failed (code {rc}).")
+        } else {
+            msg
+        });
+    }
+
+    if png_ptr.is_null() || png_len == 0 {
+        return Err("Window capture returned empty image data.".into());
+    }
+
+    let png_bytes = unsafe {
+        let slice = std::slice::from_raw_parts(png_ptr, png_len);
+        let owned = slice.to_vec();
+        og_free_buffer(png_ptr);
+        owned
+    };
+
+    let app_name = unsafe { CStr::from_ptr(app_buf.as_ptr()) }
+        .to_string_lossy()
+        .trim()
+        .to_string();
+    let window_title = unsafe { CStr::from_ptr(title_buf.as_ptr()) }
+        .to_string_lossy()
+        .trim()
+        .to_string();
+
+    Ok(CapturedFrame {
+        window_id,
+        app_name: if app_name.is_empty() {
+            "Unknown App".into()
+        } else {
+            app_name
+        },
+        window_title: if window_title.is_empty() {
+            "Untitled Window".into()
+        } else {
+            window_title
+        },
+        width,
+        height,
+        png_bytes,
+    })
+}
+
+fn av_status_label(status: AVAuthorizationStatus) -> String {
+    match status {
+        AVAuthorizationStatus::Authorized => "granted",
+        AVAuthorizationStatus::Denied => "denied",
+        AVAuthorizationStatus::Restricted => "restricted",
+        AVAuthorizationStatus::NotDetermined => "not_determined",
+        _ => "unknown",
+    }
+    .into()
+}
+
+fn screen_recording_label(granted: bool) -> &'static str {
+    if granted {
+        "granted"
+    } else {
+        "not_granted"
+    }
+}
+
+pub fn check_permissions() -> PermissionReport {
+    let screen_granted = unsafe { CGPreflightScreenCaptureAccess() };
+    let mic_status = unsafe {
+        AVMediaTypeAudio
+            .map(|mt| AVCaptureDevice::authorizationStatusForMediaType(mt))
+            .map(av_status_label)
+            .unwrap_or_else(|| "unknown".into())
+    };
+
+    PermissionReport {
+        screen_recording: screen_recording_label(screen_granted).into(),
+        microphone: mic_status,
+        platform_note: "Screen Recording governs system audio/screen capture only. Window sharing exclusion is a separate best-effort setting.".into(),
+    }
+}
+
+pub fn request_screen_recording() -> bool {
+    unsafe { CGRequestScreenCaptureAccess() }
+}
+
+pub async fn request_microphone() -> bool {
+    let (tx, rx) = oneshot::channel::<bool>();
+    let started = request_microphone_inner(tx);
+    if !started {
+        return false;
+    }
+    rx.await.unwrap_or(false)
+}
+
+fn request_microphone_inner(tx: oneshot::Sender<bool>) -> bool {
+    let tx_cell = std::sync::Mutex::new(Some(tx));
+    let block = RcBlock::new(move |granted: Bool| {
+        if let Ok(mut guard) = tx_cell.lock() {
+            if let Some(sender) = guard.take() {
+                let _ = sender.send(granted.as_bool());
+            }
+        }
+    });
+    unsafe {
+        if let Some(mt) = AVMediaTypeAudio {
+            AVCaptureDevice::requestAccessForMediaType_completionHandler(mt, &block);
+            true
+        } else {
+            false
+        }
+    }
+}
+
+pub fn open_system_settings(pane: &str) -> Result<(), String> {
+    let url = match pane {
+        "screen_recording" => {
+            "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"
+        }
+        "microphone" => "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone",
+        _ => "x-apple.systempreferences:com.apple.preference.security?Privacy",
+    };
+    let status = Command::new("open")
+        .arg(url)
+        .status()
+        .map_err(|err| format!("Failed to open System Settings: {err}"))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err("System Settings URL handler returned a non-zero status. Open System Settings -> Privacy & Security manually.".into())
+    }
+}
+
+pub fn configure_overlay_window(
+    window: &WebviewWindow,
+    exclude_from_capture: bool,
+) -> ProtectionStatus {
+    let tauri_err = window
+        .set_content_protected(exclude_from_capture)
+        .err()
+        .map(|err| err.to_string());
+
+    let mut readback_none: Option<bool> = None;
+    if let Ok(ns_ptr) = window.ns_window() {
+        unsafe {
+            let ns_window = &*(ns_ptr as *const NSWindow);
+            let target_type = if exclude_from_capture {
+                NSWindowSharingType::None
+            } else {
+                NSWindowSharingType::ReadOnly
+            };
+            ns_window.setSharingType(target_type);
+            ns_window.setCollectionBehavior(
+                NSWindowCollectionBehavior::CanJoinAllSpaces
+                    | NSWindowCollectionBehavior::FullScreenAuxiliary
+                    | NSWindowCollectionBehavior::IgnoresCycle,
+            );
+            // Note: keeping the window activatable when the user focuses the follow-up input.
+            ns_window.setHidesOnDeactivate(false);
+            let actual = ns_window.sharingType();
+            readback_none = Some(actual == NSWindowSharingType::None);
+        }
+    }
+
+    ProtectionStatus {
+        requested: exclude_from_capture,
+        readback_sharing_none: readback_none,
+        error: tauri_err,
+        caveat: "Best-effort exclusion only. On macOS 15.4+ and newer capture clients, windows may still appear in screen sharing.".into(),
+    }
+}
+
+pub fn set_activation_policy_accessory() {
+    // Left as default regular app while onboarding/preferences window is shown
+    // so Dock and Cmd+Tab remain accessible during initial setup.
+}
+
+#[cfg(test)]
+mod tests {
+    use super::screen_recording_label;
+
+    #[test]
+    fn maps_screen_capture_preflight_without_claiming_denied() {
+        assert_eq!(screen_recording_label(true), "granted");
+        assert_eq!(screen_recording_label(false), "not_granted");
+    }
+}

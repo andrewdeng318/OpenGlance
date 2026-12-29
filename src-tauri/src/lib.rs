@@ -1,0 +1,1304 @@
+mod ai;
+mod archive;
+mod audio;
+mod context;
+mod credentials;
+mod platform;
+mod state;
+
+use crate::state::{
+    AiRequestStatus, AnswerRecord, AppSnapshot, AppState, ArchiveOutcome, ArchiveStatus,
+    AudioDeviceInfo, CloudProvider, ConnectionTestResult, ContextPack, ContextPreview,
+    CredentialStatus, MountedContext, MountedContextMeta, PendingSnapshot, PendingSnapshotPreview,
+    PermissionReport, ProtectionStatus, SaveContextPackInput, SessionPhase, SessionRecord,
+    SessionSummary, Settings, ShortcutConfig, ShortcutRegistration,
+};
+use chrono::Utc;
+use std::collections::HashMap;
+use std::sync::Arc;
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{AppHandle, Emitter, LogicalSize, Manager, State, WebviewWindow};
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
+use uuid::Uuid;
+
+fn require_main_window(window: &WebviewWindow) -> Result<(), String> {
+    if window.label() != "main" {
+        return Err("This action is only allowed from the Preferences window.".into());
+    }
+    Ok(())
+}
+
+fn require_overlay_window(window: &WebviewWindow) -> Result<(), String> {
+    if window.label() != "overlay" {
+        return Err("This action is only allowed from the Overlay window.".into());
+    }
+    Ok(())
+}
+
+fn build_pending_snapshot_preview(
+    pending: &PendingSnapshot,
+    guard: &state::RuntimeInner,
+) -> PendingSnapshotPreview {
+    let dest = context::current_llm_destination(&guard.settings);
+    let (vision_supported, vision_reason) = ai::assess_vision_support(&guard.settings);
+    let b64 = ai::encode_base64(&pending.png_bytes);
+    let context_pack_title = guard.mounted_context.as_ref().map(|m| m.title.clone());
+    PendingSnapshotPreview {
+        snapshot_id: pending.snapshot_id.clone(),
+        session_id: pending.session_id.clone(),
+        captured_at: pending.captured_at,
+        app_name: pending.app_name.clone(),
+        window_title: pending.window_title.clone(),
+        window_id: pending.window_id,
+        width: pending.width,
+        height: pending.height,
+        preview_data_url: format!("data:image/png;base64,{b64}"),
+        destination_key: dest.key.clone(),
+        destination_label: dest.label,
+        destination_changed: dest.key != pending.destination_key,
+        vision_supported,
+        vision_reason,
+        context_pack_title,
+        archive_mode: guard.settings.snapshot_archive_mode.clone(),
+    }
+}
+
+fn apply_archived_updates(
+    session: &mut SessionRecord,
+    updates: &HashMap<String, (Option<String>, Option<String>)>,
+) {
+    if updates.is_empty() {
+        return;
+    }
+    for snap in &mut session.snapshots {
+        if let Some((img_rel, arch_path)) = updates.get(&snap.snapshot_id) {
+            snap.image_rel_path = img_rel.clone();
+            snap.archived = true;
+            snap.archived_path = arch_path.clone();
+        }
+    }
+    for ans in &mut session.answers {
+        if let Some(sid) = &ans.snapshot_id {
+            if let Some((_, arch_path)) = updates.get(sid) {
+                ans.snapshot_archived_path = arch_path.clone();
+            }
+        }
+    }
+}
+
+async fn configure_overlay_on_main(
+    app: &AppHandle,
+    exclude_from_capture: bool,
+) -> Option<ProtectionStatus> {
+    let win = app.get_webview_window("overlay")?;
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let win_cb = win.clone();
+    if app
+        .run_on_main_thread(move || {
+            let prot = platform::configure_overlay_window(&win_cb, exclude_from_capture);
+            let _ = tx.send(prot);
+        })
+        .is_err()
+    {
+        return None;
+    }
+    rx.await.ok()
+}
+
+fn broadcast_snapshot(app: &AppHandle, state: &Arc<AppState>) {
+    let app_clone = app.clone();
+    let state_clone = state.clone();
+    tauri::async_runtime::spawn(async move {
+        let snap = build_snapshot(&app_clone, &state_clone).await;
+        let _ = app_clone.emit("app-snapshot", snap);
+    });
+}
+
+async fn build_snapshot(app: &AppHandle, state: &Arc<AppState>) -> AppSnapshot {
+    let guard = state.inner.lock().await;
+    let (session_id, segments, answers) = match &guard.current_session {
+        Some(s) => (Some(s.session_id.clone()), s.segments.clone(), s.answers.clone()),
+        None => (None, Vec::new(), Vec::new()),
+    };
+    let mounted_context =
+        context::build_mounted_meta(guard.mounted_context.as_ref(), &guard.settings);
+    let llm_destination = context::current_llm_destination(&guard.settings);
+    AppSnapshot {
+        version: app.package_info().version.to_string(),
+        settings: guard.settings.clone(),
+        session_phase: guard.session_phase.clone(),
+        session_id,
+        segments,
+        answers,
+        ai_status: guard.ai_status.clone(),
+        active_request_id: guard.active_request_id.clone(),
+        archive_status: guard.archive_status.clone(),
+        archive_message: guard.archive_message.clone(),
+        archive_outcome: guard.archive_outcome.clone(),
+        click_through: guard.click_through,
+        overlay_visible: guard.overlay_visible,
+        overlay_mode: guard.overlay_mode.clone(),
+        protection: guard.protection.clone(),
+        shortcuts: guard.shortcuts.clone(),
+        mic_status: guard.mic_status.clone(),
+        sys_status: guard.sys_status.clone(),
+        default_archive_dir: audio::get_default_archive_dir(app),
+        llm_destination,
+        mounted_context,
+        pending_snapshot_id: guard
+            .pending_snapshot
+            .as_ref()
+            .map(|p| p.snapshot_id.clone()),
+    }
+}
+
+fn register_shortcuts(app: &AppHandle, cfg: &ShortcutConfig) -> Vec<ShortcutRegistration> {
+    let _ = app.global_shortcut().unregister_all();
+    let entries = [
+        ("toggle_overlay", cfg.toggle_overlay.trim()),
+        ("resume_interaction", cfg.resume_interaction.trim()),
+        ("toggle_session", cfg.toggle_session.trim()),
+        ("snapshot_ask", cfg.snapshot_ask.trim()),
+    ];
+    let mut results = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for (id, accel) in entries {
+        if accel.is_empty() {
+            results.push(ShortcutRegistration {
+                id: id.into(),
+                accelerator: String::new(),
+                registered: false,
+                error: Some("Shortcut is empty.".into()),
+            });
+            continue;
+        }
+        let norm = accel.to_ascii_lowercase();
+        if !seen.insert(norm) {
+            results.push(ShortcutRegistration {
+                id: id.into(),
+                accelerator: accel.into(),
+                registered: false,
+                error: Some("Duplicate shortcut assigned to another action.".into()),
+            });
+            continue;
+        }
+        let id_owned = id.to_string();
+        let res = app
+            .global_shortcut()
+            .on_shortcut(accel, move |app_handle, _shortcut, event| {
+                if event.state() != ShortcutState::Pressed {
+                    return;
+                }
+                let st = app_handle.state::<Arc<AppState>>().inner().clone();
+                let ah = app_handle.clone();
+                match id_owned.as_str() {
+                    "toggle_overlay" => {
+                        tauri::async_runtime::spawn(async move {
+                            let _ = toggle_overlay_internal(&ah, &st).await;
+                        });
+                    }
+                    "resume_interaction" => {
+                        tauri::async_runtime::spawn(async move {
+                            let _ = set_click_through_internal(&ah, &st, false).await;
+                            show_overlay_internal(&ah, &st).await;
+                        });
+                    }
+                    "toggle_session" => {
+                        tauri::async_runtime::spawn(async move {
+                            let phase = st.inner.lock().await.session_phase.clone();
+                            match phase {
+                                SessionPhase::Active => {
+                                    let _ = pause_session_internal(&ah, &st).await;
+                                }
+                                SessionPhase::Paused => {
+                                    let _ = resume_session_internal(&ah, &st).await;
+                                }
+                                _ => {
+                                    let _ = start_session_internal(&ah, &st).await;
+                                }
+                            }
+                        });
+                    }
+                    "snapshot_ask" => {
+                        tauri::async_runtime::spawn(async move {
+                            if let Err(err) = capture_snapshot_internal(&ah, &st).await {
+                                {
+                                    let mut guard = st.inner.lock().await;
+                                    guard.overlay_mode = "expanded".into();
+                                }
+                                let _ = set_click_through_internal(&ah, &st, false).await;
+                                show_overlay_internal(&ah, &st).await;
+                                if let Some(ov) = ah.get_webview_window("overlay") {
+                                    let _ = ov.set_size(LogicalSize::new(520.0, 440.0));
+                                    let _ = ov.set_focus();
+                                }
+                                let _ = ah.emit_to(
+                                    "overlay",
+                                    "snapshot-error",
+                                    serde_json::json!({ "message": err }),
+                                );
+                                broadcast_snapshot(&ah, &st);
+                            }
+                        });
+                    }
+                    _ => {}
+                }
+            });
+
+        match res {
+            Ok(()) => results.push(ShortcutRegistration {
+                id: id.into(),
+                accelerator: accel.into(),
+                registered: true,
+                error: None,
+            }),
+            Err(err) => results.push(ShortcutRegistration {
+                id: id.into(),
+                accelerator: accel.into(),
+                registered: false,
+                error: Some(format!("Registration failed (may conflict with another app): {err}")),
+            }),
+        }
+    }
+    results
+}
+
+async fn show_overlay_internal(app: &AppHandle, state: &Arc<AppState>) {
+    if let Some(win) = app.get_webview_window("overlay") {
+        let exclude = state.inner.lock().await.settings.request_screen_share_exclusion;
+        let prot = configure_overlay_on_main(app, exclude).await;
+        let _ = win.show();
+        let mut guard = state.inner.lock().await;
+        if let Some(p) = prot {
+            guard.protection = p;
+        }
+        guard.overlay_visible = true;
+    }
+    broadcast_snapshot(app, state);
+}
+
+async fn toggle_overlay_internal(app: &AppHandle, state: &Arc<AppState>) -> Result<(), String> {
+    let Some(win) = app.get_webview_window("overlay") else {
+        return Err("Overlay window not available.".into());
+    };
+    let is_vis = win.is_visible().unwrap_or(false);
+    if is_vis {
+        win.hide().map_err(|e| e.to_string())?;
+        let mut guard = state.inner.lock().await;
+        guard.overlay_visible = false;
+    } else {
+        let exclude = state.inner.lock().await.settings.request_screen_share_exclusion;
+        let prot = configure_overlay_on_main(app, exclude).await;
+        win.show().map_err(|e| e.to_string())?;
+        let mut guard = state.inner.lock().await;
+        if let Some(p) = prot {
+            guard.protection = p;
+        }
+        guard.overlay_visible = true;
+    }
+    broadcast_snapshot(app, state);
+    Ok(())
+}
+
+async fn set_click_through_internal(
+    app: &AppHandle,
+    state: &Arc<AppState>,
+    enabled: bool,
+) -> Result<bool, String> {
+    if enabled {
+        let guard = state.inner.lock().await;
+        let has_tray = guard.settings.show_menu_bar_icon;
+        let has_shortcut = guard
+            .shortcuts
+            .iter()
+            .any(|s| s.id == "resume_interaction" && s.registered);
+        if !has_tray && !has_shortcut {
+            return Err("Cannot enable click-through without either the menu bar icon or a registered Resume Interaction shortcut.".into());
+        }
+    }
+    if let Some(win) = app.get_webview_window("overlay") {
+        win.set_ignore_cursor_events(enabled)
+            .map_err(|e| format!("Failed to update click-through: {e}"))?;
+    }
+    {
+        let mut guard = state.inner.lock().await;
+        guard.click_through = enabled;
+    }
+    broadcast_snapshot(app, state);
+    Ok(enabled)
+}
+
+fn routing_changed(old: &Settings, next: &Settings) -> bool {
+    old.model_mode != next.model_mode
+        || old.stt_url.trim() != next.stt_url.trim()
+        || old.cloud_stt_url.trim() != next.cloud_stt_url.trim()
+        || old.cloud_stt_provider != next.cloud_stt_provider
+        || old.local_llm_url.trim() != next.local_llm_url.trim()
+        || old.cloud_provider != next.cloud_provider
+        || old.cloud_custom_url.trim() != next.cloud_custom_url.trim()
+        || old.cloud_disclosure_accepted != next.cloud_disclosure_accepted
+        || old.system_audio_mode != next.system_audio_mode
+        || old.mic_device != next.mic_device
+        || old.loopback_device != next.loopback_device
+}
+
+fn cloud_destination_changed(old: &Settings, next: &Settings) -> bool {
+    old.cloud_provider != next.cloud_provider
+        || old.cloud_custom_url.trim().trim_end_matches('/')
+            != next.cloud_custom_url.trim().trim_end_matches('/')
+        || old.cloud_stt_provider != next.cloud_stt_provider
+        || old.cloud_stt_url.trim().trim_end_matches('/')
+            != next.cloud_stt_url.trim().trim_end_matches('/')
+}
+
+async fn start_session_internal(app: &AppHandle, state: &Arc<AppState>) -> Result<(), String> {
+    let session_id = {
+        let mut guard = state.inner.lock().await;
+        if matches!(guard.session_phase, SessionPhase::Active | SessionPhase::Starting) {
+            return Ok(());
+        }
+        if matches!(guard.session_phase, SessionPhase::Paused | SessionPhase::Stopping) {
+            return Err("Resume or end the current session before starting a new one.".into());
+        }
+        let mode = guard.settings.model_mode.clone();
+        if matches!(mode, state::ModelMode::Cloud | state::ModelMode::Hybrid)
+            && !guard.settings.cloud_disclosure_accepted
+        {
+            return Err("Review and accept the cloud data-flow notice before starting a Cloud or Hybrid session.".into());
+        }
+        if !matches!(mode, state::ModelMode::Cloud) && !guard.settings.stt_url.trim().is_empty() {
+            ai::validate_local_endpoint(&guard.settings.stt_url)?;
+        }
+        let rec = SessionRecord::new(mode);
+        let sid = rec.session_id.clone();
+        guard.session_phase = SessionPhase::Active;
+        guard.current_session = Some(rec);
+        guard.archive_status = ArchiveStatus::Unsaved;
+        guard.archive_message = None;
+        guard.archive_outcome = None;
+        guard.pending_snapshot = None;
+        guard.snapshot_blobs.clear();
+        guard.stt_warned = false;
+        guard.last_auto_answer_at = None;
+        guard.last_auto_question = None;
+        sid
+    };
+    audio::start_session_capture(app.clone(), state.clone(), session_id);
+    show_overlay_internal(app, state).await;
+    Ok(())
+}
+
+async fn pause_session_internal(app: &AppHandle, state: &Arc<AppState>) -> Result<(), String> {
+    {
+        let mut guard = state.inner.lock().await;
+        if guard.session_phase != SessionPhase::Active {
+            return Ok(());
+        }
+        audio::stop_all_capture(&mut guard);
+        guard.session_phase = SessionPhase::Paused;
+    }
+    broadcast_snapshot(app, state);
+    Ok(())
+}
+
+async fn resume_session_internal(app: &AppHandle, state: &Arc<AppState>) -> Result<(), String> {
+    let session_id = {
+        let mut guard = state.inner.lock().await;
+        if guard.session_phase != SessionPhase::Paused {
+            return Ok(());
+        }
+        let Some(sid) = guard.current_session.as_ref().map(|s| s.session_id.clone()) else {
+            return Err("No paused session to resume.".into());
+        };
+        guard.session_phase = SessionPhase::Active;
+        sid
+    };
+    audio::start_session_capture(app.clone(), state.clone(), session_id);
+    broadcast_snapshot(app, state);
+    Ok(())
+}
+
+async fn end_session_internal(
+    app: &AppHandle,
+    state: &Arc<AppState>,
+    save: bool,
+) -> Result<Option<ArchiveOutcome>, String> {
+    let _archive_guard = state.archive_lock.lock().await;
+    let (session_opt, settings_clone, blobs_clone) = {
+        let mut guard = state.inner.lock().await;
+        guard.session_phase = SessionPhase::Stopping;
+        audio::stop_all_capture(&mut guard);
+        if let Some(cancel) = guard.active_cancel.take() {
+            cancel.cancel();
+        }
+        guard.ai_status = AiRequestStatus::Idle;
+        guard.active_request_id = None;
+        guard.last_auto_answer_at = None;
+        guard.last_auto_question = None;
+        guard.pending_snapshot = None;
+        let mut rec = guard.current_session.take();
+        if let Some(r) = rec.as_mut() {
+            r.ended_at = Some(Utc::now());
+        }
+        (rec, guard.settings.clone(), guard.snapshot_blobs.clone())
+    };
+
+    let mut navigate_after_save = false;
+    let outcome = if save {
+        if let Some(ref session) = session_opt {
+            let (res, updates) =
+                archive::persist_session(app, session, &settings_clone, &blobs_clone);
+            let mut guard = state.inner.lock().await;
+            guard.archive_status = res.status.clone();
+            guard.archive_message = Some(res.message.clone());
+            guard.archive_outcome = Some(res.clone());
+            if res.status == ArchiveStatus::Failed {
+                // Preserve the session so transcript and answers are not lost on write errors.
+                guard.current_session = session_opt;
+                guard.session_phase = SessionPhase::Paused;
+            } else {
+                guard.mounted_context = None;
+                guard.pending_snapshot = None;
+                guard.snapshot_blobs.clear();
+                guard.session_phase = SessionPhase::Ended;
+                navigate_after_save = true;
+                let _ = updates;
+            }
+            Some(res)
+        } else {
+            let mut guard = state.inner.lock().await;
+            guard.mounted_context = None;
+            guard.pending_snapshot = None;
+            guard.snapshot_blobs.clear();
+            guard.archive_outcome = None;
+            guard.session_phase = SessionPhase::Idle;
+            None
+        }
+    } else {
+        let mut guard = state.inner.lock().await;
+        guard.archive_status = ArchiveStatus::Unsaved;
+        guard.archive_message = None;
+        guard.archive_outcome = None;
+        guard.mounted_context = None;
+        guard.pending_snapshot = None;
+        guard.snapshot_blobs.clear();
+        guard.session_phase = SessionPhase::Idle;
+        None
+    };
+
+    if navigate_after_save {
+        if let Some(ov) = app.get_webview_window("overlay") {
+            let _ = ov.hide();
+        }
+        state.inner.lock().await.overlay_visible = false;
+        if let Some(main) = app.get_webview_window("main") {
+            let _ = main.show();
+            let _ = main.set_focus();
+        }
+    }
+
+    broadcast_snapshot(app, state);
+    Ok(outcome)
+}
+
+async fn capture_snapshot_internal(
+    app: &AppHandle,
+    state: &Arc<AppState>,
+) -> Result<PendingSnapshotPreview, String> {
+    let (pre_session_id, pre_dest_key) = {
+        let guard = state.inner.lock().await;
+        if guard.session_phase == SessionPhase::Stopping {
+            return Err("Wait until the current session finishes stopping before capturing.".into());
+        }
+        let sid = guard.current_session.as_ref().map(|s| s.session_id.clone());
+        let dest_key = context::current_llm_destination(&guard.settings).key;
+        (sid, dest_key)
+    };
+
+    let frame = tokio::task::spawn_blocking(platform::capture_frontmost_window)
+        .await
+        .map_err(|err| format!("Snapshot worker failed: {err}"))??;
+
+    let pending = PendingSnapshot {
+        snapshot_id: Uuid::new_v4().to_string(),
+        session_id: pre_session_id.clone(),
+        captured_at: Utc::now(),
+        app_name: frame.app_name,
+        window_title: frame.window_title,
+        window_id: frame.window_id,
+        width: frame.width,
+        height: frame.height,
+        png_bytes: frame.png_bytes,
+        destination_key: pre_dest_key,
+    };
+
+    let snapshot_id = {
+        let mut guard = state.inner.lock().await;
+        if guard.session_phase == SessionPhase::Stopping {
+            return Err("Session is stopping; captured frame was discarded.".into());
+        }
+        let current_sid = guard.current_session.as_ref().map(|s| s.session_id.as_str());
+        if current_sid != pre_session_id.as_deref() {
+            return Err("The session changed while capturing. Try again.".into());
+        }
+        let id = pending.snapshot_id.clone();
+        guard.overlay_mode = "expanded".into();
+        guard.pending_snapshot = Some(pending);
+        id
+    };
+
+    let _ = set_click_through_internal(app, state, false).await;
+    show_overlay_internal(app, state).await;
+    if let Some(ov) = app.get_webview_window("overlay") {
+        let _ = ov.set_size(LogicalSize::new(520.0, 440.0));
+        let _ = ov.set_focus();
+    }
+    // Emit only the snapshot ID; the overlay fetches preview bytes through the gated command.
+    let _ = app.emit_to(
+        "overlay",
+        "snapshot-preview-ready",
+        serde_json::json!({ "snapshotId": snapshot_id }),
+    );
+    broadcast_snapshot(app, state);
+    let guard = state.inner.lock().await;
+    let preview = guard
+        .pending_snapshot
+        .as_ref()
+        .map(|p| build_pending_snapshot_preview(p, &guard))
+        .ok_or_else(|| "Pending snapshot was cleared before preview could be returned.".to_string())?;
+    Ok(preview)
+}
+
+// ========================
+// Tauri Commands
+// ========================
+
+#[tauri::command]
+async fn get_snapshot(app: AppHandle, state: State<'_, Arc<AppState>>) -> Result<AppSnapshot, String> {
+    Ok(build_snapshot(&app, state.inner()).await)
+}
+
+#[tauri::command]
+async fn save_settings(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: State<'_, Arc<AppState>>,
+    mut settings: Settings,
+) -> Result<AppSnapshot, String> {
+    require_main_window(&window)?;
+    settings.overlay_opacity = settings.overlay_opacity.clamp(78, 100);
+    let (shortcut_cfg, show_menu_bar_icon, exclude_from_capture) = {
+        let mut guard = state.inner.lock().await;
+        let session_open = matches!(
+            guard.session_phase,
+            SessionPhase::Starting | SessionPhase::Active | SessionPhase::Paused | SessionPhase::Stopping
+        );
+        if session_open && routing_changed(&guard.settings, &settings) {
+            return Err(
+                "End the current session before changing model mode, endpoints, cloud consent, or audio devices."
+                    .into(),
+            );
+        }
+        if cloud_destination_changed(&guard.settings, &settings)
+            && guard.settings.cloud_disclosure_accepted
+            && settings.cloud_disclosure_accepted
+        {
+            settings.cloud_disclosure_accepted = false;
+        }
+        let old_dest = context::current_llm_destination(&guard.settings);
+        let new_dest = context::current_llm_destination(&settings);
+        if old_dest.key != new_dest.key {
+            if let Some(mounted) = guard.mounted_context.as_mut() {
+                mounted.cloud_consent_destination = None;
+            }
+        }
+        archive::save_settings(&app, &settings)?;
+        guard.settings = settings.clone();
+        (
+            settings.shortcuts.clone(),
+            settings.show_menu_bar_icon,
+            settings.request_screen_share_exclusion,
+        )
+    };
+    let shortcuts = register_shortcuts(&app, &shortcut_cfg);
+    let has_resume_sc = shortcuts
+        .iter()
+        .any(|s| s.id == "resume_interaction" && s.registered);
+    if let Some(tray) = app.tray_by_id("main-tray") {
+        let _ = tray.set_visible(show_menu_bar_icon);
+    }
+    let protection: Option<ProtectionStatus> =
+        configure_overlay_on_main(&app, exclude_from_capture).await;
+    let mut exited_click_through = false;
+
+    {
+        let mut guard = state.inner.lock().await;
+        if guard.click_through && !guard.settings.show_menu_bar_icon && !has_resume_sc {
+            guard.click_through = false;
+            exited_click_through = true;
+        }
+        guard.shortcuts = shortcuts;
+        if let Some(p) = protection {
+            guard.protection = p;
+        }
+    }
+    if exited_click_through {
+        if let Some(win) = app.get_webview_window("overlay") {
+            let _ = win.set_ignore_cursor_events(false);
+        }
+    }
+    let snap = build_snapshot(&app, state.inner()).await;
+    let _ = app.emit("app-snapshot", snap.clone());
+    Ok(snap)
+}
+
+#[tauri::command]
+fn check_permissions() -> PermissionReport {
+    platform::check_permissions()
+}
+
+#[tauri::command]
+fn request_screen_permission(window: WebviewWindow) -> Result<PermissionReport, String> {
+    require_main_window(&window)?;
+    let _ = platform::request_screen_recording();
+    Ok(platform::check_permissions())
+}
+
+#[tauri::command]
+async fn request_mic_permission(window: WebviewWindow) -> Result<PermissionReport, String> {
+    require_main_window(&window)?;
+    let _ = platform::request_microphone().await;
+    Ok(platform::check_permissions())
+}
+
+#[tauri::command]
+fn open_system_settings(window: WebviewWindow, pane: String) -> Result<(), String> {
+    require_main_window(&window)?;
+    platform::open_system_settings(&pane)
+}
+
+#[tauri::command]
+fn list_audio_devices() -> Vec<AudioDeviceInfo> {
+    audio::list_input_devices()
+}
+
+#[tauri::command]
+fn get_credential_status(
+    window: WebviewWindow,
+    provider: String,
+    url: String,
+) -> Result<CredentialStatus, String> {
+    require_main_window(&window)?;
+    Ok(credentials::credential_status(&provider, &url))
+}
+
+#[tauri::command]
+fn save_api_key(
+    window: WebviewWindow,
+    provider: String,
+    url: String,
+    secret: String,
+) -> Result<CredentialStatus, String> {
+    require_main_window(&window)?;
+    Ok(credentials::save_api_key(&provider, &url, &secret))
+}
+
+#[tauri::command]
+fn delete_api_key(
+    window: WebviewWindow,
+    provider: String,
+    url: String,
+) -> Result<CredentialStatus, String> {
+    require_main_window(&window)?;
+    Ok(credentials::delete_api_key(&provider, &url))
+}
+
+#[tauri::command]
+async fn test_connection(
+    window: WebviewWindow,
+    state: State<'_, Arc<AppState>>,
+    service: String,
+    url: String,
+    provider: Option<CloudProvider>,
+    is_cloud: bool,
+) -> Result<ConnectionTestResult, String> {
+    require_main_window(&window)?;
+    Ok(ai::test_service_connection(state.inner(), &service, &url, provider, is_cloud).await)
+}
+
+#[tauri::command]
+async fn show_overlay(app: AppHandle, state: State<'_, Arc<AppState>>) -> Result<(), String> {
+    show_overlay_internal(&app, state.inner()).await;
+    Ok(())
+}
+
+#[tauri::command]
+async fn hide_overlay(app: AppHandle, state: State<'_, Arc<AppState>>) -> Result<(), String> {
+    if let Some(win) = app.get_webview_window("overlay") {
+        win.hide().map_err(|e| e.to_string())?;
+    }
+    state.inner.lock().await.overlay_visible = false;
+    broadcast_snapshot(&app, state.inner());
+    Ok(())
+}
+
+#[tauri::command]
+async fn set_overlay_mode(
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+    mode: String,
+) -> Result<(), String> {
+    let clean = if mode == "pill" { "pill" } else { "expanded" };
+    if let Some(win) = app.get_webview_window("overlay") {
+        let size = if clean == "pill" {
+            LogicalSize::new(450.0, 56.0)
+        } else {
+            LogicalSize::new(520.0, 440.0)
+        };
+        let _ = win.set_size(size);
+    }
+    state.inner.lock().await.overlay_mode = clean.into();
+    broadcast_snapshot(&app, state.inner());
+    Ok(())
+}
+
+#[tauri::command]
+async fn set_click_through(
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+    enabled: bool,
+) -> Result<bool, String> {
+    set_click_through_internal(&app, state.inner(), enabled).await
+}
+
+#[tauri::command]
+fn open_preferences(app: AppHandle) -> Result<(), String> {
+    if let Some(win) = app.get_webview_window("main") {
+        win.show().map_err(|e| e.to_string())?;
+        win.set_focus().map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn start_session(app: AppHandle, state: State<'_, Arc<AppState>>) -> Result<(), String> {
+    start_session_internal(&app, state.inner()).await
+}
+
+#[tauri::command]
+async fn pause_session(app: AppHandle, state: State<'_, Arc<AppState>>) -> Result<(), String> {
+    pause_session_internal(&app, state.inner()).await
+}
+
+#[tauri::command]
+async fn resume_session(app: AppHandle, state: State<'_, Arc<AppState>>) -> Result<(), String> {
+    resume_session_internal(&app, state.inner()).await
+}
+
+#[tauri::command]
+async fn end_session(
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+    save: bool,
+) -> Result<Option<ArchiveOutcome>, String> {
+    end_session_internal(&app, state.inner(), save).await
+}
+
+#[tauri::command]
+async fn ask_question(
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+    question: String,
+    include_transcript: bool,
+) -> Result<AnswerRecord, String> {
+    ai::ask_llm(app, state.inner().clone(), question, include_transcript).await
+}
+
+#[tauri::command]
+async fn capture_snapshot(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: State<'_, Arc<AppState>>,
+) -> Result<PendingSnapshotPreview, String> {
+    require_overlay_window(&window)?;
+    capture_snapshot_internal(&app, state.inner()).await
+}
+
+#[tauri::command]
+async fn get_pending_snapshot(
+    window: WebviewWindow,
+    state: State<'_, Arc<AppState>>,
+) -> Result<Option<PendingSnapshotPreview>, String> {
+    require_overlay_window(&window)?;
+    let guard = state.inner.lock().await;
+    Ok(guard
+        .pending_snapshot
+        .as_ref()
+        .map(|p| build_pending_snapshot_preview(p, &guard)))
+}
+
+#[tauri::command]
+async fn discard_pending_snapshot(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: State<'_, Arc<AppState>>,
+) -> Result<(), String> {
+    require_overlay_window(&window)?;
+    let had_pending = {
+        let mut guard = state.inner.lock().await;
+        guard.pending_snapshot.take().is_some()
+    };
+    if had_pending {
+        broadcast_snapshot(&app, state.inner());
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn ask_snapshot_question(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: State<'_, Arc<AppState>>,
+    snapshot_id: String,
+    expected_destination_key: String,
+    question: String,
+    include_transcript: bool,
+) -> Result<AnswerRecord, String> {
+    require_overlay_window(&window)?;
+    ai::ask_llm_with_snapshot(
+        app,
+        state.inner().clone(),
+        snapshot_id,
+        expected_destination_key,
+        question,
+        include_transcript,
+    )
+    .await
+}
+
+#[tauri::command]
+async fn set_auto_answer(
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+    enabled: bool,
+) -> Result<(), String> {
+    {
+        let mut guard = state.inner.lock().await;
+        let mut next = guard.settings.clone();
+        next.auto_answer = enabled;
+        archive::save_settings(&app, &next)?;
+        guard.settings = next;
+    }
+    broadcast_snapshot(&app, state.inner());
+    Ok(())
+}
+
+#[tauri::command]
+async fn cancel_ai_request(state: State<'_, Arc<AppState>>) -> Result<(), String> {
+    let guard = state.inner.lock().await;
+    if let Some(flag) = &guard.active_cancel {
+        flag.cancel();
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn toggle_pin_answer(
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+    answer_id: String,
+) -> Result<bool, String> {
+    let pinned = {
+        let mut guard = state.inner.lock().await;
+        let Some(session) = guard.current_session.as_mut() else {
+            return Err("No active session.".into());
+        };
+        let Some(ans) = session.answers.iter_mut().find(|a| a.answer_id == answer_id) else {
+            return Err("Answer not found.".into());
+        };
+        ans.pinned = !ans.pinned;
+        ans.pinned
+    };
+    broadcast_snapshot(&app, state.inner());
+    Ok(pinned)
+}
+
+#[tauri::command]
+async fn save_current_session(
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+) -> Result<ArchiveOutcome, String> {
+    let _archive_guard = state.archive_lock.lock().await;
+    let (session, settings, blobs) = {
+        let guard = state.inner.lock().await;
+        let Some(s) = guard.current_session.clone() else {
+            return Err("No active session to archive.".into());
+        };
+        (s, guard.settings.clone(), guard.snapshot_blobs.clone())
+    };
+    let saved_session_id = session.session_id.clone();
+    let (outcome, updates) = archive::persist_session(&app, &session, &settings, &blobs);
+    {
+        let mut guard = state.inner.lock().await;
+        if outcome.status != ArchiveStatus::Failed {
+            if let Some(current) = guard.current_session.as_mut() {
+                if current.session_id == saved_session_id {
+                    apply_archived_updates(current, &updates);
+                }
+            }
+        }
+        guard.archive_status = outcome.status.clone();
+        guard.archive_message = Some(outcome.message.clone());
+        guard.archive_outcome = Some(outcome.clone());
+    }
+    broadcast_snapshot(&app, state.inner());
+    Ok(outcome)
+}
+
+#[tauri::command]
+fn list_saved_sessions(
+    app: AppHandle,
+    window: WebviewWindow,
+) -> Result<Vec<SessionSummary>, String> {
+    require_main_window(&window)?;
+    archive::list_sessions(&app)
+}
+
+#[tauri::command]
+fn delete_saved_session(
+    app: AppHandle,
+    window: WebviewWindow,
+    session_id: String,
+) -> Result<bool, String> {
+    require_main_window(&window)?;
+    archive::delete_session(&app, &session_id)
+}
+
+#[tauri::command]
+async fn list_context_packs(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: State<'_, Arc<AppState>>,
+) -> Result<Vec<ContextPack>, String> {
+    require_main_window(&window)?;
+    let _io = state.context_lock.lock().await;
+    context::load_packs(&app)
+}
+
+#[tauri::command]
+fn preview_context_pack(window: WebviewWindow, content: String) -> Result<ContextPreview, String> {
+    require_main_window(&window)?;
+    context::preview_content(&content)
+}
+
+#[tauri::command]
+async fn save_context_pack(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: State<'_, Arc<AppState>>,
+    input: SaveContextPackInput,
+) -> Result<context::SaveContextPackResult, String> {
+    require_main_window(&window)?;
+    let _io = state.context_lock.lock().await;
+    let result = context::save_pack(&app, input)?;
+    let mut changed_mounted = false;
+    {
+        let mut guard = state.inner.lock().await;
+        if guard
+            .mounted_context
+            .as_ref()
+            .is_some_and(|m| m.pack_id == result.pack.id)
+        {
+            if result.pack.over_budget {
+                guard.mounted_context = None;
+            } else if let Some(mounted) = guard.mounted_context.as_mut() {
+                mounted.pack_updated_at = result.pack.updated_at.clone();
+                mounted.title = result.pack.title.clone();
+                mounted.source_label = result.pack.source_label.clone();
+                mounted.content = result.pack.content.clone();
+                mounted.estimated_tokens = result.pack.estimated_tokens;
+                mounted.redacted_count = result.pack.redacted_count;
+                // Require fresh cloud confirmation after content edits.
+                mounted.cloud_consent_destination = None;
+            }
+            changed_mounted = true;
+        }
+    }
+    if changed_mounted {
+        broadcast_snapshot(&app, state.inner());
+    }
+    Ok(result)
+}
+
+#[tauri::command]
+async fn delete_context_pack(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: State<'_, Arc<AppState>>,
+    id: String,
+) -> Result<Vec<ContextPack>, String> {
+    require_main_window(&window)?;
+    let _io = state.context_lock.lock().await;
+    let packs = context::delete_pack(&app, &id)?;
+    let mut unmounted = false;
+    {
+        let mut guard = state.inner.lock().await;
+        if guard
+            .mounted_context
+            .as_ref()
+            .is_some_and(|m| m.pack_id == id)
+        {
+            guard.mounted_context = None;
+            unmounted = true;
+        }
+    }
+    if unmounted {
+        broadcast_snapshot(&app, state.inner());
+    }
+    Ok(packs)
+}
+
+#[tauri::command]
+async fn mount_context_pack(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: State<'_, Arc<AppState>>,
+    pack_id: String,
+    expected_updated_at: String,
+    allow_auto_answer: bool,
+    confirm_cloud_destination_key: Option<String>,
+) -> Result<MountedContextMeta, String> {
+    require_main_window(&window)?;
+    let _io = state.context_lock.lock().await;
+    let pack = context::load_packs(&app)?
+        .into_iter()
+        .find(|p| p.id == pack_id)
+        .ok_or_else(|| "Context pack not found.".to_string())?;
+    if pack.updated_at != expected_updated_at {
+        return Err(
+            "Context pack changed since you opened it. Review the latest version before mounting."
+                .into(),
+        );
+    }
+    if pack.over_budget || context::estimate_tokens(&pack.content) > context::CONTEXT_TOKEN_BUDGET {
+        return Err(
+            "Context pack exceeds the 4,000-token budget. Trim it manually before mounting.".into(),
+        );
+    }
+    let meta = {
+        let mut guard = state.inner.lock().await;
+        if guard.session_phase == SessionPhase::Stopping {
+            return Err("Wait until the current session finishes stopping before mounting.".into());
+        }
+        let dest = context::current_llm_destination(&guard.settings);
+        if dest.is_cloud {
+            ai::active_llm_target(&guard.settings)?;
+            if confirm_cloud_destination_key.as_deref() != Some(dest.key.as_str()) {
+                return Err(
+                    "Confirm sending this reviewed context pack to the exact current cloud endpoint and model before mounting."
+                        .into(),
+                );
+            }
+        }
+        let mounted = MountedContext {
+            pack_id: pack.id,
+            pack_updated_at: pack.updated_at,
+            title: pack.title,
+            source_label: pack.source_label,
+            content: pack.content,
+            estimated_tokens: pack.estimated_tokens,
+            redacted_count: pack.redacted_count,
+            allow_auto_answer,
+            cloud_consent_destination: if dest.is_cloud { Some(dest.key) } else { None },
+        };
+        let meta = context::build_mounted_meta(Some(&mounted), &guard.settings)
+            .expect("mounted context metadata missing");
+        guard.mounted_context = Some(mounted);
+        meta
+    };
+    broadcast_snapshot(&app, state.inner());
+    Ok(meta)
+}
+
+#[tauri::command]
+async fn detach_context_pack(app: AppHandle, state: State<'_, Arc<AppState>>) -> Result<(), String> {
+    let had_mounted = {
+        let mut guard = state.inner.lock().await;
+        guard.mounted_context.take().is_some()
+    };
+    if had_mounted {
+        broadcast_snapshot(&app, state.inner());
+    }
+    Ok(())
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .setup(|app| {
+            let handle = app.handle().clone();
+            let settings = archive::load_settings(&handle);
+            let state = Arc::new(AppState::new(settings.clone()));
+            let shortcuts = register_shortcuts(&handle, &settings.shortcuts);
+            let prot = app.get_webview_window("overlay").map(|overlay| {
+                platform::configure_overlay_window(
+                    &overlay,
+                    settings.request_screen_share_exclusion,
+                )
+            });
+            {
+                let st = state.clone();
+                tauri::async_runtime::block_on(async move {
+                    let mut guard = st.inner.lock().await;
+                    if let Some(p) = prot {
+                        guard.protection = p;
+                    }
+                    guard.shortcuts = shortcuts;
+                });
+            }
+
+            app.manage(state.clone());
+
+            // Always provide a menu bar tray recovery surface.
+            let show_ov = MenuItem::with_id(&handle, "show_overlay", "Show Overlay", true, None::<&str>)?;
+            let resume_ix =
+                MenuItem::with_id(&handle, "resume_interaction", "Resume Interaction (Exit Click-through)", true, None::<&str>)?;
+            let prefs = MenuItem::with_id(&handle, "open_prefs", "Preferences…", true, None::<&str>)?;
+            let sep = PredefinedMenuItem::separator(&handle)?;
+            let stop_sess = MenuItem::with_id(&handle, "stop_session", "End & Save Session", true, None::<&str>)?;
+            let quit = MenuItem::with_id(&handle, "quit", "Quit OpenGlance", true, None::<&str>)?;
+            let menu = Menu::with_items(&handle, &[&show_ov, &resume_ix, &prefs, &sep, &stop_sess, &quit])?;
+
+            let tray_icon = tauri::image::Image::from_bytes(include_bytes!("../icons/tray.png"))?;
+            TrayIconBuilder::with_id("main-tray")
+                .icon(tray_icon)
+                .icon_as_template(true)
+                .menu(&menu)
+                .tooltip("OpenGlance")
+                .on_menu_event(|app_handle, event| {
+                    let st = app_handle.state::<Arc<AppState>>().inner().clone();
+                    let ah = app_handle.clone();
+                    match event.id.as_ref() {
+                        "show_overlay" => {
+                            tauri::async_runtime::spawn(async move {
+                                show_overlay_internal(&ah, &st).await;
+                            });
+                        }
+                        "resume_interaction" => {
+                            tauri::async_runtime::spawn(async move {
+                                let _ = set_click_through_internal(&ah, &st, false).await;
+                                show_overlay_internal(&ah, &st).await;
+                            });
+                        }
+                        "open_prefs" => {
+                            if let Some(win) = ah.get_webview_window("main") {
+                                let _ = win.show();
+                                let _ = win.set_focus();
+                            }
+                        }
+                        "stop_session" => {
+                            tauri::async_runtime::spawn(async move {
+                                let _ = end_session_internal(&ah, &st, true).await;
+                            });
+                        }
+                        "quit" => {
+                            ah.exit(0);
+                        }
+                        _ => {}
+                    }
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    } = event
+                    {
+                        let ah = tray.app_handle().clone();
+                        let st = ah.state::<Arc<AppState>>().inner().clone();
+                        tauri::async_runtime::spawn(async move {
+                            let _ = toggle_overlay_internal(&ah, &st).await;
+                        });
+                    }
+                })
+                .build(app)?;
+            if let Some(tray) = app.tray_by_id("main-tray") {
+                let _ = tray.set_visible(settings.show_menu_bar_icon);
+            }
+
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            get_snapshot,
+            save_settings,
+            check_permissions,
+            request_screen_permission,
+            request_mic_permission,
+            open_system_settings,
+            list_audio_devices,
+            get_credential_status,
+            save_api_key,
+            delete_api_key,
+            test_connection,
+            show_overlay,
+            hide_overlay,
+            set_overlay_mode,
+            set_click_through,
+            open_preferences,
+            start_session,
+            pause_session,
+            resume_session,
+            end_session,
+            ask_question,
+            capture_snapshot,
+            get_pending_snapshot,
+            discard_pending_snapshot,
+            ask_snapshot_question,
+            set_auto_answer,
+            cancel_ai_request,
+            toggle_pin_answer,
+            save_current_session,
+            list_saved_sessions,
+            delete_saved_session,
+            list_context_packs,
+            preview_context_pack,
+            save_context_pack,
+            delete_context_pack,
+            mount_context_pack,
+            detach_context_pack,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running OpenGlance");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detects_cloud_destination_changes() {
+        let base = Settings::default();
+        let mut trailing_slash = base.clone();
+        trailing_slash.cloud_stt_url = "https://api.openai.com/v1/".into();
+        assert!(!cloud_destination_changed(&base, &trailing_slash));
+
+        let mut changed_provider = base.clone();
+        changed_provider.cloud_provider = CloudProvider::Anthropic;
+        assert!(cloud_destination_changed(&base, &changed_provider));
+
+        let mut changed_url = base.clone();
+        changed_url.cloud_custom_url = "https://example.com/v1".into();
+        assert!(cloud_destination_changed(&base, &changed_url));
+    }
+
+    #[test]
+    fn defaults_to_light_appearance() {
+        assert_eq!(
+            Settings::default().appearance,
+            crate::state::Appearance::Light
+        );
+    }
+}

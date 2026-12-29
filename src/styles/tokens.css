@@ -1,0 +1,154 @@
+:root {
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", system-ui, "PingFang SC", "Hiragino Sans GB", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  --radius-xs: 6px;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-pill: 999px;
+
+  --shadow-win: 0 24px 60px rgba(0, 0, 0, 0.42), 0 4px 16px rgba(0, 0, 0, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  --shadow-overlay: 0 20px 48px rgba(0, 0, 0, 0.48), 0 2px 10px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+
+  /* Dark Mode (default) */
+  --win-bg: #181c25;
+  --win-bg-solid: #1e222c;
+  --win-sidebar: #141720;
+  --win-border: rgba(255, 255, 255, 0.14);
+  --win-divider: rgba(255, 255, 255, 0.09);
+
+  --surface-1: rgba(255, 255, 255, 0.045);
+  --surface-2: rgba(255, 255, 255, 0.08);
+  --surface-3: rgba(255, 255, 255, 0.12);
+  --surface-card: rgba(255, 255, 255, 0.045);
+  --surface-card-hover: rgba(255, 255, 255, 0.08);
+  --surface-input: #0f131b;
+  --input-border: rgba(255, 255, 255, 0.24);
+  --input-border-focus: #60a5fa;
+
+  --text-1: #f3f6fa;
+  --text-2: #c5cedd;
+  --text-3: #99a5ba;
+  --text-inv: #ffffff;
+
+  --accent: #3b82f6;
+  --accent-solid: #2563eb;
+  --accent-solid-hover: #1d4ed8;
+  --accent-soft: rgba(59, 130, 246, 0.18);
+  --accent-border: rgba(96, 165, 250, 0.55);
+  --accent-text: #93c5fd;
+
+  --emerald: #34d399;
+  --emerald-soft: rgba(16, 185, 129, 0.16);
+  --emerald-border: rgba(52, 211, 153, 0.42);
+  --emerald-text: #6ee7b7;
+
+  --amber: #fbbf24;
+  --amber-soft: rgba(245, 158, 11, 0.16);
+  --amber-border: rgba(251, 191, 36, 0.42);
+  --amber-text: #fcd34d;
+
+  --rose: #fb7185;
+  --rose-soft: rgba(244, 63, 94, 0.16);
+  --rose-border: rgba(251, 113, 133, 0.44);
+  --rose-text: #fda4af;
+
+  --code-bg: #0c1017;
+  --code-border: rgba(255, 255, 255, 0.14);
+
+  --overlay-rgb: 20, 24, 33;
+  --overlay-alpha: 0.92;
+  --overlay-text-bg: rgba(16, 20, 28, 0.92);
+  --toggle-off: rgba(255, 255, 255, 0.28);
+  --toggle-on: #2563eb;
+  --kbd-bg: rgba(255, 255, 255, 0.09);
+  --kbd-border: rgba(255, 255, 255, 0.22);
+  --seg-bg: rgba(255, 255, 255, 0.08);
+  --seg-active: rgba(255, 255, 255, 0.20);
+  --seg-active-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+}
+
+html[data-theme="light"] {
+  --shadow-win: 0 22px 54px rgba(15, 23, 42, 0.16), 0 4px 14px rgba(15, 23, 42, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --shadow-overlay: 0 18px 44px rgba(15, 23, 42, 0.22), 0 2px 10px rgba(15, 23, 42, 0.1), inset 0 1px 0 rgba(255, 255, 255, 0.92);
+
+  --win-bg: #f6f8fc;
+  --win-bg-solid: #ffffff;
+  --win-sidebar: #edf2f8;
+  --win-border: rgba(15, 23, 42, 0.18);
+  --win-divider: rgba(15, 23, 42, 0.12);
+
+  --surface-1: rgba(15, 23, 42, 0.035);
+  --surface-2: rgba(15, 23, 42, 0.065);
+  --surface-3: rgba(15, 23, 42, 0.11);
+  --surface-card: #ffffff;
+  --surface-card-hover: #f8fafc;
+  --surface-input: #ffffff;
+  --input-border: rgba(15, 23, 42, 0.38);
+  --input-border-focus: #1d4ed8;
+
+  --text-1: #0f172a;
+  --text-2: #334155;
+  --text-3: #475569;
+  --text-inv: #ffffff;
+
+  --accent: #2563eb;
+  --accent-solid: #1d4ed8;
+  --accent-solid-hover: #1e40af;
+  --accent-soft: rgba(37, 99, 235, 0.10);
+  --accent-border: rgba(37, 99, 235, 0.48);
+  --accent-text: #1d4ed8;
+
+  --emerald: #059669;
+  --emerald-soft: rgba(5, 150, 105, 0.11);
+  --emerald-border: rgba(5, 150, 105, 0.42);
+  --emerald-text: #047857;
+
+  --amber: #b45309;
+  --amber-soft: rgba(217, 119, 6, 0.12);
+  --amber-border: rgba(217, 119, 6, 0.42);
+  --amber-text: #92400e;
+
+  --rose: #be123c;
+  --rose-soft: rgba(225, 29, 72, 0.10);
+  --rose-border: rgba(225, 29, 72, 0.40);
+  --rose-text: #9f1239;
+
+  --code-bg: #f1f5f9;
+  --code-border: rgba(15, 23, 42, 0.18);
+
+  --overlay-rgb: 252, 253, 255;
+  --overlay-alpha: 0.94;
+  --overlay-text-bg: rgba(255, 255, 255, 0.96);
+  --toggle-off: rgba(15, 23, 42, 0.34);
+  --toggle-on: #1d4ed8;
+  --kbd-bg: #f1f5f9;
+  --kbd-border: rgba(15, 23, 42, 0.28);
+  --seg-bg: rgba(15, 23, 42, 0.08);
+  --seg-active: #ffffff;
+  --seg-active-shadow: 0 1px 3px rgba(15, 23, 42, 0.16);
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  :root {
+    --overlay-alpha: 1 !important;
+    --overlay-text-bg: #141821 !important;
+  }
+  html[data-theme="light"] {
+    --overlay-text-bg: #ffffff !important;
+  }
+}
+
+@media (prefers-contrast: more) {
+  :root {
+    --win-border: rgba(255, 255, 255, 0.45);
+    --input-border: rgba(255, 255, 255, 0.55);
+    --text-3: #c5cedd;
+  }
+  html[data-theme="light"] {
+    --win-border: rgba(15, 23, 42, 0.55);
+    --input-border: rgba(15, 23, 42, 0.65);
+    --text-3: #1e293b;
+  }
+}

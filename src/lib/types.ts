@@ -1,0 +1,290 @@
+export type Language = 'en' | 'zh';
+export type Appearance = 'system' | 'dark' | 'light';
+export type ModelMode = 'local' | 'cloud' | 'hybrid';
+export type CloudProvider = 'openai' | 'anthropic' | 'gemini' | 'custom';
+export type SystemAudioMode = 'screen_capture_kit' | 'loopback' | 'disabled';
+export type AutoAnswerSource = 'all' | 'system_audio' | 'microphone';
+export type SessionPhase = 'idle' | 'starting' | 'active' | 'paused' | 'stopping' | 'ended';
+export type ChannelStatus = 'unavailable' | 'starting' | 'active' | 'muted' | 'no_signal' | 'disconnected' | 'failed';
+export type AiRequestStatus = 'idle' | 'queued' | 'streaming' | 'completed' | 'cancelled' | 'timeout' | 'failed';
+export type ArchiveStatus = 'unsaved' | 'saving' | 'saved' | 'partial_failure' | 'failed';
+export type SnapshotArchiveMode = 'image_and_summary' | 'summary_only' | 'disabled';
+
+export interface ShortcutConfig {
+  toggleOverlay: string;
+  resumeInteraction: string;
+  toggleSession: string;
+  snapshotAsk: string;
+}
+
+export interface Settings {
+  schemaVersion: number;
+  onboardingCompleted: boolean;
+  language: Language;
+  appearance: Appearance;
+  modelMode: ModelMode;
+  cloudDisclosureAccepted: boolean;
+
+  sttUrl: string;
+  sttModel: string;
+  sttLanguage: string;
+  cloudSttUrl: string;
+  cloudSttModel: string;
+  cloudSttProvider: CloudProvider;
+
+  localLlmUrl: string;
+  localLlmModel: string;
+
+  cloudProvider: CloudProvider;
+  cloudCustomUrl: string;
+  cloudModel: string;
+
+  micDevice: string | null;
+  systemAudioMode: SystemAudioMode;
+  loopbackDevice: string | null;
+  excludeCurrentProcessAudio: boolean;
+
+  requestScreenShareExclusion: boolean;
+  overlayOpacity: number;
+  showMenuBarIcon: boolean;
+  launchAtLogin: boolean;
+  shortcuts: ShortcutConfig;
+
+  exportJson: boolean;
+  exportMarkdown: boolean;
+  mirrorFolder: string | null;
+  saveTranscripts: boolean;
+  saveAnswers: boolean;
+  snapshotConfirmBeforeSend: boolean;
+  snapshotArchiveMode: SnapshotArchiveMode;
+
+  systemPrompt: string;
+  autoAnswer: boolean;
+  autoAnswerSource: AutoAnswerSource;
+}
+
+export interface TranscriptSegment {
+  segmentId: string;
+  channel: string;
+  text: string;
+  timestamp: string;
+}
+
+export interface AnswerRecord {
+  answerId: string;
+  questionId: string;
+  requestId: string;
+  question: string;
+  content: string;
+  providerLabel: string;
+  model: string;
+  status: AiRequestStatus;
+  error: string | null;
+  pinned: boolean;
+  contextPackTitle?: string | null;
+  snapshotId?: string | null;
+  snapshotSourceLabel?: string | null;
+  snapshotArchivedPath?: string | null;
+  createdAt: string;
+}
+
+export interface PendingSnapshotPreview {
+  snapshotId: string;
+  sessionId: string | null;
+  capturedAt: string;
+  appName: string;
+  windowTitle: string;
+  windowId: number;
+  width: number;
+  height: number;
+  previewDataUrl: string;
+  destinationKey: string;
+  destinationLabel: string;
+  destinationChanged: boolean;
+  visionSupported: boolean;
+  visionReason: string | null;
+  contextPackTitle: string | null;
+  archiveMode: SnapshotArchiveMode;
+}
+
+export interface ContextPack {
+  id: string;
+  title: string;
+  sourceKind: string;
+  sourceLabel: string;
+  content: string;
+  redactedCount: number;
+  estimatedTokens: number;
+  overBudget: boolean;
+  updatedAt: string;
+}
+
+export interface SaveContextPackInput {
+  id: string | null;
+  title: string;
+  sourceLabel: string | null;
+  content: string;
+}
+
+export interface SaveContextPackResult {
+  packs: ContextPack[];
+  pack: ContextPack;
+}
+
+export interface ContextPreview {
+  redactedContent: string;
+  redactedCount: number;
+  estimatedTokens: number;
+  budget: number;
+  overBudget: boolean;
+}
+
+export interface LlmDestination {
+  isCloud: boolean;
+  provider: string;
+  endpoint: string;
+  model: string;
+  label: string;
+  key: string;
+  configured: boolean;
+}
+
+export interface MountedContextMeta {
+  packId: string;
+  packUpdatedAt: string;
+  title: string;
+  sourceLabel: string;
+  estimatedTokens: number;
+  redactedCount: number;
+  allowAutoAnswer: boolean;
+  cloudConsentRequired: boolean;
+  cloudConsentGranted: boolean;
+  destinationLabel: string;
+  destination: LlmDestination;
+}
+
+export interface ProtectionStatus {
+  requested: boolean;
+  readbackSharingNone: boolean | null;
+  error: string | null;
+  caveat: string;
+}
+
+export interface ShortcutRegistration {
+  id: string;
+  accelerator: string;
+  registered: boolean;
+  error: string | null;
+}
+
+export interface AppSnapshot {
+  version: string;
+  settings: Settings;
+  sessionPhase: SessionPhase;
+  sessionId: string | null;
+  segments: TranscriptSegment[];
+  answers: AnswerRecord[];
+  aiStatus: AiRequestStatus;
+  activeRequestId: string | null;
+  archiveStatus: ArchiveStatus;
+  archiveMessage: string | null;
+  archiveOutcome?: ArchiveOutcome | null;
+  clickThrough: boolean;
+  overlayVisible: boolean;
+  overlayMode: 'expanded' | 'pill';
+  protection: ProtectionStatus;
+  shortcuts: ShortcutRegistration[];
+  micStatus: ChannelStatus;
+  sysStatus: ChannelStatus;
+  defaultArchiveDir: string;
+  llmDestination: LlmDestination;
+  mountedContext: MountedContextMeta | null;
+  pendingSnapshotId?: string | null;
+}
+
+export interface PermissionReport {
+  screenRecording: string;
+  microphone: string;
+  platformNote: string;
+}
+
+export interface AudioDeviceInfo {
+  name: string;
+  isDefault: boolean;
+  looksLikeLoopback: boolean;
+}
+
+export interface AudioLevels {
+  micLevel: number;
+  micStatus: ChannelStatus;
+  micDrops: number;
+  micError: string | null;
+  sysLevel: number;
+  sysStatus: ChannelStatus;
+  sysDrops: number;
+  sysError: string | null;
+}
+
+export interface CredentialStatus {
+  provider: string;
+  origin: string;
+  configured: boolean;
+  error: string | null;
+}
+
+export interface ConnectionTestResult {
+  service: string;
+  ok: boolean;
+  latencyMs: number;
+  statusCode: number | null;
+  isLanHttp: boolean;
+  message: string;
+  models: string[];
+}
+
+export interface ArchiveOutcome {
+  status: ArchiveStatus;
+  sessionId: string;
+  localPath: string | null;
+  mirrorPath: string | null;
+  message: string;
+  mirrorCopied?: boolean;
+  mirrorExcludedSnapshots?: boolean;
+  mirrorError?: string | null;
+  snapshotError?: string | null;
+  missingFormat?: boolean;
+  localWriteError?: string | null;
+}
+
+export interface SessionSummary {
+  sessionId: string;
+  startedAt: string;
+  endedAt: string | null;
+  mode: ModelMode;
+  segmentCount: number;
+  answerCount: number;
+  snapshotCount?: number;
+}
+
+export const PROVIDER_CATALOG: Record<CloudProvider, { label: string; defaultUrl: string; models: string[] }> = {
+  openai: {
+    label: 'OpenAI',
+    defaultUrl: 'https://api.openai.com/v1',
+    models: ['gpt-4.1-mini', 'gpt-4.1', 'o4-mini'],
+  },
+  anthropic: {
+    label: 'Anthropic',
+    defaultUrl: 'https://api.anthropic.com/v1',
+    models: ['claude-sonnet-4-20250514', 'claude-3-5-haiku-latest'],
+  },
+  gemini: {
+    label: 'Gemini',
+    defaultUrl: 'https://generativelanguage.googleapis.com/v1beta',
+    models: ['gemini-2.5-flash', 'gemini-2.5-pro'],
+  },
+  custom: {
+    label: 'Custom OpenAI-compatible',
+    defaultUrl: '',
+    models: [],
+  },
+};
