@@ -1405,7 +1405,7 @@ function renderMeeting(d: ReturnType<typeof getDict>, view: MeetingView, banner:
           <button class="btn btn-sm btn-primary" data-action="meeting-draft">${esc(d.meetingDraft)}</button>
         </div>
         <div class="muted-small">${esc(d.draftScope)}</div>
-        <div class="meeting-lines">${tx.map(seg => `<div>
+        <div class="meeting-lines">${tx.map((seg, i) => `<div id="speech-${i + 1}" tabindex="-1">
           <span class="meeting-source">${esc(seg.channel === 'system_audio' ? d.chSys : d.chMic)}
             <time>${esc(new Date(seg.timestamp).toLocaleTimeString('en-GB'))}</time></span>
           <span class="meeting-text">${esc(seg.text)}</span></div>`).join('')}</div>
@@ -2099,6 +2099,12 @@ root.addEventListener('click', async (event) => {
     case 'open-session':
       if (target.dataset.id) await openSavedSession(target.dataset.id);
       break;
+    case 'jump-speech': {
+      const row = document.getElementById('speech-' + target.dataset.line);
+      row?.focus({ preventScroll: true });
+      row?.scrollIntoView({ block: 'center' });
+      return;
+    }
     case 'back-sessions': {
       const id = state.meeting?.id;
       state.meeting?.panel?.leave();

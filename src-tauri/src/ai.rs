@@ -890,7 +890,9 @@ fn try_reserve_request_locked(
     guard.active_request_id = Some(request_id.clone());
     guard.active_cancel = Some(cancel_flag.clone());
     guard.active_is_auto = auto_ctx.is_some();
-    guard.pending_auto = None;
+    if auto_ctx.is_none() {
+        guard.clear_automatic();
+    }
 
     let (snapshot_id, snapshot_source_label, snapshot_png_bytes) = if snapshot_req.is_some() {
         let pending = guard
@@ -958,6 +960,27 @@ fn try_reserve_request_locked(
     })
 }
 
+// Only exact conversational checks are ignored. A longer substantive question
+// containing the same words must still be eligible.
+fn small_talk(key: &str) -> bool {
+    matches!(key,
+        "" | "hi" | "hello" | "how are you" | "how are you doing" | "how's it going"
+        | "can you hear me" | "can you hear me now" | "can you see my screen"
+        | "are you there" | "is my screen visible" | "ok" | "okay" | "yeah" | "yes"
+        | "thank you" | "thanks" | "uh" | "um" | "你好" | "您好" | "在吗" | "好的"
+        | "谢谢" | "嗯" | "能听见吗" | "听得见吗" | "听得到吗" | "可以听到吗"
+        | "能听到吗" | "能听到我说话吗" | "能看到屏幕吗" | "可以看到我的屏幕吗")
+}
+
+fn incomplete_turn(text: &str, key: &str) -> bool {
+    text.ends_with([',', '，', '、', ':', '：', '…']) || text.ends_with("...")
+        || matches!(key, "could you" | "can you" | "please describe" | "could you describe"
+            | "can you describe" | "tell me about" | "walk me through" | "请你介绍一下"
+            | "请问" | "请你" | "你能不能" | "你会怎么" | "请你讲讲")
+        || [" explain how", " describe how", " tell me about", " walk me through",
+            "比如说", "你会如何", "如何解决这个"].iter().any(|s| key.ends_with(s))
+}
+
 pub(crate) struct PendingAuto {
     ctx: AutoAnswerContext,
     question: String,
@@ -979,12 +1002,48 @@ pub(crate) fn queue_auto_answer(
     if !valid_auto_source(guard, &ctx)
         || (busy(guard) && !guard.active_is_auto)
         || guard.latest_auto_at.is_some_and(|at| seg.timestamp < at)
-        || !guard.template().map_or_else(|| should_auto_answer(&seg.text), |t| t.should_answer(&seg.text))
     {
         return false;
     }
     let now = Instant::now();
-    let key = question_key(&seg.text);
+    let text = seg.text.trim();
+    let mut question = text.to_owned();
+    // Join at most one unfinished fragment from this capture, never replay history.
+    let previous = guard.partial_turn.take();
+    if let Some(template) = guard.template() {
+        let key = question_key(text);
+        if small_talk(&key) {
+            return false;
+        }
+        if incomplete_turn(text, &key) {
+            let prefix = text.trim_end_matches([',', '，', '、', ':', '：', '…', '.']);
+            if text.len() <= 1024 && (template.should_answer(prefix)
+                || incomplete_turn(prefix, &question_key(prefix))) {
+                guard.latest_auto_at = Some(seg.timestamp);
+                guard.partial_turn = Some(PendingAuto { ctx, question, received: now });
+            }
+            return false;
+        }
+        if let Some(first) = previous
+            && first.received.elapsed() < Duration::from_secs(6)
+            && first.ctx.expected_session_id == session_id
+            && first.ctx.channel == ctx.channel
+            && Arc::ptr_eq(&first.ctx.stop_flag, &ctx.stop_flag)
+            && !template.should_answer(text.trim_end_matches(['?', '？']))
+            && !["我们先", "我来", "换个话题", "let's ", "we will ", "i will "]
+                .iter().any(|s| key.starts_with(s))
+        {
+            let prefix = first.question.trim_end_matches([',', '，', '、', ':', '：', '…', '.']);
+            let space = if prefix.ends_with(|c: char| c.is_ascii_alphanumeric()) { " " } else { "" };
+            question = format!("{prefix}{space}{text}");
+        }
+        if !template.should_answer(&question) {
+            return false;
+        }
+    } else if !should_auto_answer(text) {
+        return false;
+    }
+    let key = question_key(&question);
     if recent_question(guard, &key, now)
         || guard.pending_auto.as_ref().is_some_and(|q| question_key(&q.question) == key)
     {
@@ -993,7 +1052,7 @@ pub(crate) fn queue_auto_answer(
     guard.latest_auto_at = Some(seg.timestamp);
     let pending = PendingAuto {
         ctx,
-        question: seg.text.trim().to_owned(),
+        question,
         received: now,
     };
     guard.pending_auto.replace(pending).is_none()
@@ -1547,7 +1606,7 @@ async fn reset_ai_failed(
             }
         }
         if guard.active_request_id.as_deref() == Some(request_id) {
-            guard.pending_auto = None;
+            guard.clear_automatic();
             guard.ai_status = AiRequestStatus::Failed;
             guard.active_request_id = None;
             guard.active_cancel = None;
@@ -1581,7 +1640,7 @@ async fn commit_answer(
         let mut guard = state.inner.lock().await;
         if guard.active_request_id.as_deref() == Some(&record.request_id) {
             if final_status != AiRequestStatus::Completed {
-                guard.pending_auto = None;
+                guard.clear_automatic();
             }
             guard.ai_status = final_status.clone();
             guard.active_request_id = None;
@@ -1970,6 +2029,53 @@ mod tests {
         assert_eq!(question_key("什么时候上线？"), question_key("什么时候上线。"));
         assert_ne!(question_key("Why C++?"), question_key("Why C#?"));
         assert_ne!(question_key("Is it 1.2?"), question_key("Is it 12?"));
+    }
+
+    #[tokio::test]
+    async fn template_waits_for_the_same_turn_and_drops_stale_fragments() {
+        let state = AppState::new(Settings::default());
+        let mut g = state.inner.lock().await;
+        let mut session = crate::state::SessionRecord::new(ModelMode::Local);
+        let sid = session.session_id.clone();
+        session.template = Some(serde_json::from_value(serde_json::json!({
+            "id":"interview","name":"Interview","source":"system_audio","trigger":"question",
+            "sections":["Evidence"],"manual":false,"ephemeral":false,"cloud":false
+        })).unwrap());
+        g.current_session = Some(session);
+        g.settings.auto_answer = true;
+        g.settings.auto_answer_source = AutoAnswerSource::SystemAudio;
+        g.session_phase = SessionPhase::Active;
+        let mut flag = Arc::new(AtomicBool::new(false));
+        g.mic_stop_flags.insert("system_audio".into(), flag.clone());
+        let send = |g: &mut crate::state::RuntimeInner, line: &str, capture: &Arc<AtomicBool>| {
+            queue_auto_answer(g, &TranscriptSegment {
+                segment_id: "id".into(), timestamp: Utc::now(),
+                channel: "system_audio".into(), text: line.into(),
+            }, &sid, capture.clone())
+        };
+        for line in ["How are you?", "能听到我说话吗？", "Can you hear me?", "Could you describe,"] {
+            assert!(!send(&mut g, line, &flag));
+        }
+        assert!(send(&mut g, "a cache failure?", &flag));
+        assert_eq!(g.pending_auto.as_ref().unwrap().question, "Could you describe a cache failure?");
+        assert!(!send(&mut g, "Could you describe a cache failure?", &flag));
+        g.clear_automatic();
+        assert!(!send(&mut g, "请你介绍一下", &flag));
+        assert!(send(&mut g, "上一个项目。", &flag));
+        assert_eq!(g.pending_auto.take().unwrap().question, "请你介绍一下上一个项目。");
+        for reason in ["expired", "capture", "paused"] {
+            assert!(!send(&mut g, "Can you explain how", &flag));
+            match reason {
+                "expired" => g.partial_turn.as_mut().unwrap().received -= Duration::from_secs(7),
+                "capture" => {
+                    flag = Arc::new(AtomicBool::new(false));
+                    g.mic_stop_flags.insert("system_audio".into(), flag.clone());
+                }
+                _ => g.clear_automatic(),
+            }
+            assert!(!send(&mut g, "the cache works.", &flag));
+        }
+        assert!(send(&mut g, "Can you hear me? How would you scale the cache?", &flag));
     }
 
     #[tokio::test]

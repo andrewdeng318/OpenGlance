@@ -293,7 +293,8 @@ export interface MeetingReview {
   summary: string;
   model: string;
   edited: boolean;
-  followups: { question: string; answer: string; scope: ReviewScope; model: string }[];
+  sourceFingerprint?: string | null;
+  followups: { sourceFingerprint?: string | null; question: string; answer: string; scope: ReviewScope; model: string }[];
 }
 
 export type SavedDetail = { fingerprint: string; review: MeetingReview | null } & (

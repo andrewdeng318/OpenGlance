@@ -40,6 +40,8 @@ With automatic answers enabled, the selected input can trigger a question. If an
 
 Automatic requests include the detected question and only explicitly permitted context packs. They omit previous transcript lines and snapshots.
 
+Template sessions ignore common greetings and audio checks. A likely unfinished question can be joined with the next fragment on the same input within six seconds. Pause, capture changes and manual questions prevent reuse across turns.
+
 ## Meeting review
 
 Closing a window hides it. Use the Dock icon to return to the meeting or preferences. During an active or paused meeting, Command-Q restores the interactive overlay. Press Escape to cancel, save and end to review the local record, or confirm discard twice. OpenGlance stays open for review. Quit again when the meeting is closed.
@@ -65,6 +67,8 @@ For a local summary over 60,000 input characters, OpenGlance groups speech and s
 Choose notes only, transcript only, or the available meeting text for a follow-up. The model receives no image files or audio. Markdown-only archives support transcript extraction from standard OpenGlance entries. Review results live beside the local archive in a private `.review` file and stay out of the optional mirror. Removing the local record also removes its review. A separate context pack you saved from that record remains in your library.
 
 Choose **Draft context from notes** to inspect and edit the draft. Save it, then use **Mount to Session** when you want to use it in another meeting.
+
+In new JSON reviews, a transcript reference such as [T3] links to the corresponding saved utterance when the model includes it. Check the quote before relying on a claim. The link is a navigation aid, not a verification of the model's reasoning. Links are disabled if the archive has changed. Legacy notes, Markdown and notes-only follow-ups do not acquire new links.
 
 ## Stack
 

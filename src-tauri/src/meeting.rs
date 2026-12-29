@@ -258,6 +258,10 @@ impl Start {
 }
 
 impl RuntimeInner {
+    pub fn clear_automatic(&mut self) {
+        self.partial_turn = None;
+        self.pending_auto = None;
+    }
     pub fn live(&self) -> &Settings {
         self.meeting_settings.as_ref().unwrap_or(&self.settings)
     }

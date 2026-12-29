@@ -425,7 +425,7 @@ async fn start_session_internal(app: &AppHandle, state: &Arc<AppState>, request:
         guard.stt_warned = false;
         guard.recent_auto.clear();
         guard.latest_auto_at = None;
-        guard.pending_auto = None;
+        guard.clear_automatic();
         sid
     };
     audio::start_session_capture(app.clone(), state.clone(), session_id);
@@ -439,7 +439,7 @@ async fn pause_session_internal(app: &AppHandle, state: &Arc<AppState>) -> Resul
         if guard.session_phase != SessionPhase::Active {
             return Ok(());
         }
-        guard.pending_auto = None;
+        guard.clear_automatic();
         audio::pause_capture(&mut guard);
         guard.recording_clock.pause();
         guard.session_phase = SessionPhase::Paused;
@@ -493,7 +493,7 @@ async fn end_session_internal(
         guard.active_request_id = None;
         guard.recent_auto.clear();
         guard.latest_auto_at = None;
-        guard.pending_auto = None;
+        guard.clear_automatic();
         guard.pending_snapshot = None;
         (tasks, Utc::now(), guard.live().clone(), save)
     };
@@ -625,7 +625,7 @@ async fn capture_snapshot_internal(
         }
         let id = pending.snapshot_id.clone();
         guard.overlay_mode = "expanded".into();
-        guard.pending_auto = None;
+        guard.clear_automatic();
         guard.pending_snapshot = Some(pending);
         id
     };
@@ -695,7 +695,7 @@ async fn save_settings(
             }
         }
         archive::save_settings(&app, &settings)?;
-        guard.pending_auto = None;
+        guard.clear_automatic();
         guard.settings = settings.clone();
         (
             settings.shortcuts.clone(),
@@ -998,7 +998,7 @@ async fn set_auto_answer(
         let mut next = guard.settings.clone();
         next.auto_answer = enabled;
         archive::save_settings(&app, &next)?;
-        guard.pending_auto = None;
+        guard.clear_automatic();
         guard.settings = next;
     }
     broadcast_snapshot(&app, state.inner());
@@ -1008,7 +1008,7 @@ async fn set_auto_answer(
 #[tauri::command]
 async fn cancel_ai_request(state: State<'_, Arc<AppState>>) -> Result<(), String> {
     let mut guard = state.inner.lock().await;
-    guard.pending_auto = None;
+    guard.clear_automatic();
     if let Some(flag) = &guard.active_cancel {
         flag.cancel();
     }
@@ -1160,7 +1160,7 @@ async fn save_context_pack(
             .is_some_and(|m| m.pack_id == result.pack.id)
         {
             if result.pack.over_budget {
-                guard.pending_auto = None;
+                guard.clear_automatic();
                 guard.mounted_context = None;
             } else if let Some(mounted) = guard.mounted_context.as_mut() {
                 mounted.pack_updated_at = result.pack.updated_at.clone();
@@ -1199,7 +1199,7 @@ async fn delete_context_pack(
             .as_ref()
             .is_some_and(|m| m.pack_id == id)
         {
-            guard.pending_auto = None;
+            guard.clear_automatic();
             guard.mounted_context = None;
             unmounted = true;
         }
@@ -1266,7 +1266,7 @@ async fn mount_context_pack(
         };
         let meta = context::build_mounted_meta(Some(&mounted), &guard.settings)
             .expect("mounted context metadata missing");
-        guard.pending_auto = None;
+        guard.clear_automatic();
         guard.mounted_context = Some(mounted);
         meta
     };
@@ -1278,7 +1278,7 @@ async fn mount_context_pack(
 async fn detach_context_pack(app: AppHandle, state: State<'_, Arc<AppState>>) -> Result<(), String> {
     let had_mounted = {
         let mut guard = state.inner.lock().await;
-        guard.pending_auto = None;
+        guard.clear_automatic();
         guard.mounted_context.take().is_some()
     };
     if had_mounted {
