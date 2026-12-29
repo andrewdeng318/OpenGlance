@@ -253,6 +253,7 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
             <p>${automatic()?tr('自动发送匹配的发言，以及手动问题和所选上下文。','Send matching utterances automatically, manual questions and chosen context.'):tr('只在提问时发送问题和所选上下文。','Send questions and selected context on demand.')}</p>
             <p>${tr('本次资料','Materials')} · ${esc(docs.map(d=>d.title).join(' · ')||tr('无','None'))}</p>
             ${rule.id==='custom'?`<p>${esc(rule.instruction)}</p>`:''}
+            <p>${tr('手动提问默认不附带转写。勾选「附带转写」后，普通问题会附上最近 18 条转写。','Manual questions exclude transcripts by default. Enabling Transcript attaches up to 18 recent turns to ordinary questions.')}</p>
             <p>${tr('语音在本地转写。系统音频可能包含其他应用。会后云端总结另行确认。','Speech is transcribed locally. System audio may include other apps. Confirm cloud recaps separately.')}</p>`,
             'confirm',tr('同意并开始','Confirm and start'));return;
         }
