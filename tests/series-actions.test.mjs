@@ -1,6 +1,22 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { actionDraft, actionRows } from '../src/lib/series-actions.ts';
+import { carryItems, followUpIds } from '../src/lib/series-api.ts';
+
+test('agenda and follow-up picker use only still-open approved mentions', () => {
+  const items = [
+    {key: 'old', sources: ['a']}, {key: 'repeat', sources: ['a', 'b', 'later']},
+    {key: 'decision', sources: ['a']}, {key: 'conflict', sources: ['c']},
+  ];
+  const approved = {
+    sourceIds: ['a', 'b', 'c'], openSources: {repeat: ['b']},
+    labels: {old: 'open', repeat: 'open', decision: 'current', conflict: 'conflicting'},
+  };
+  assert.deepEqual(followUpIds({items, approved}), ['c','b']);
+  assert.deepEqual(carryItems(items, approved), [
+    {key: 'repeat', sources: ['b']}, items[2], items[3],
+  ]);
+});
 
 test('a local follow-up groups repeated mentions, excludes closed actions and preserves unknown owners', () => {
   const data = {

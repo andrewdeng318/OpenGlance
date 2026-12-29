@@ -74,6 +74,7 @@ struct Row {
 pub struct Board {
     revision: Option<Uuid>,
     actions: BTreeMap<Uuid, Row>,
+    approved: Option<super::edition::View>,
 }
 
 pub(super) fn detach(lib: &mut Library, series: Uuid, session: Uuid) {
@@ -97,8 +98,32 @@ fn checked(text: Option<String>, max: usize) -> Result<Option<String>, String> {
     Ok((!text.is_empty()).then(|| text.to_owned()))
 }
 
-fn board(dir: &Path, req: Request) -> Result<Board, String> {
-    let data = evidence(dir, req.series_id)?;
+// An action only closes the mentions linked when it was saved. An incomplete
+// link needs review before it can suppress any of the remaining mentions.
+pub(super) fn closed_sources(
+    lib: &Library,
+    series: Uuid,
+    items: &[super::Item],
+) -> BTreeMap<String, BTreeSet<Uuid>> {
+    let mut closed = BTreeMap::<String, BTreeSet<Uuid>>::new();
+    let Some(tasks) = lib.actions.get(&series) else {
+        return closed;
+    };
+    let current: BTreeMap<_, _> = items.iter().map(|i| (&i.key, &i.sources)).collect();
+    for task in tasks.values().filter(|t| t.fields.status == Status::Closed) {
+        if task.sources.iter().all(|(key, ids)| {
+            current.get(key).is_some_and(|refs| refs.iter().any(|id| ids.contains(id)))
+        }) {
+            for (key, ids) in &task.sources {
+                closed.entry(key.clone()).or_default().extend(ids);
+            }
+        }
+    }
+    closed
+}
+
+pub(super) fn board(dir: &Path, req: Request) -> Result<Board, String> {
+    let mut data = evidence(dir, req.series_id)?;
     if data.revision != req.evidence_revision {
         return Err("stale".into());
     }
@@ -108,8 +133,8 @@ fn board(dir: &Path, req: Request) -> Result<Board, String> {
     }
     let current: BTreeMap<_, BTreeSet<_>> = data
         .items
-        .into_iter()
-        .map(|item| (item.key, item.sources.into_iter().collect()))
+        .iter()
+        .map(|item| (item.key.clone(), item.sources.iter().copied().collect()))
         .collect();
     let tasks = lib.actions.entry(req.series_id).or_default();
     // An unrelated meeting repeating an old line cannot revive an orphaned task.
@@ -199,10 +224,14 @@ fn board(dir: &Path, req: Request) -> Result<Board, String> {
         .collect();
     if writing {
         save(dir, &mut lib)?;
+        data.closed_sources = closed_sources(&lib, req.series_id, &data.items);
+        data.approved = lib.briefs.get(&req.series_id)
+            .and_then(|history| history.current.view(&data, None, None));
     }
     Ok(Board {
         revision: lib.revision,
         actions,
+        approved: data.approved,
     })
 }
 

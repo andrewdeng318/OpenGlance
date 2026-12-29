@@ -247,7 +247,12 @@ export async function openSeries(options: Options) {
     if (page === 'tasks' && data && tasks) {
       mountActions(board.querySelector<HTMLElement>('.ws-body')!, tasks, {
         id, data, tr, zh, heading, title:book.series[id], pop, sheet,
-        updated: next => { if (next) { tasks = next; book.revision = next.revision; } },
+        updated: next => {
+          tasks = next;
+          book.revision = next.revision;
+          if (data) data.approved = next.approved;
+          board.querySelector<HTMLButtonElement>('[data-do="agenda"]')!.disabled = !next.approved?.text;
+        },
       });
     }
   }
@@ -374,6 +379,7 @@ export async function openSeries(options: Options) {
       case 'agenda':case 'tasks':
         if (!data) return;
         tasks = await seriesActions(id, data.revision);
+        data.approved = tasks.approved;
         page=action;
         break;
       case 'create':case 'manage':{

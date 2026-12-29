@@ -244,6 +244,8 @@ struct Item {
 #[derive(Serialize)]
 pub struct Evidence {
     revision: String,
+    #[serde(skip)]
+    closed_sources: BTreeMap<String, BTreeSet<Uuid>>,
     sources: Vec<Source>,
     items: Vec<Item>,
     approved: Option<edition::View>,
@@ -350,6 +352,7 @@ fn scoped_evidence(
     let revision = digest(&(series_id, &sources, &items));
     let mut data = Evidence {
         revision,
+        closed_sources: actions::closed_sources(&lib, series_id, &items),
         sources,
         items,
         approved: None,

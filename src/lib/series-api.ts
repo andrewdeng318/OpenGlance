@@ -23,6 +23,7 @@ export interface Book {
 }
 export interface Edition {
   version: string; text: string; labels: Record<string, Label>;
+  openSources: Record<string, string[]>;
   comparisons?: Comparisons;
   estimatedTokens: number; sourceIds: string[];
 }
@@ -93,10 +94,19 @@ export function briefItems(items: Evidence['items'], comparisons: Comparisons = 
   });
 }
 
+// Keep the preview, agenda and follow-up picker on the same approved mentions.
+export function carryItems(items: Evidence['items'], edition: Edition) {
+  return briefItems(items, edition.comparisons).flatMap(item => {
+    if (edition.labels[item.key] !== 'open') return [item];
+    const sources = edition.openSources[item.key];
+    return sources?.length ? [{...item, sources}] : [];
+  });
+}
+
 export function followUpIds(data?: Evidence | null): string[] {
   const approved = data?.approved;
   if (!approved || !data) return [];
-  const open = new Set(data.items.flatMap(item => {
+  const open = new Set(carryItems(data.items, approved).flatMap(item => {
     const label = approved.labels[item.key];
     return label === 'open' || label === 'conflicting' ? item.sources : [];
   }));

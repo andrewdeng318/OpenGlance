@@ -50,6 +50,7 @@ enum Mode {
 pub(super) struct View {
     pub(super) version: String,
     pub(super) labels: BTreeMap<String, Label>,
+    open_sources: BTreeMap<String, Vec<Uuid>>,
     comparisons: Comparisons,
     text: String,
     estimated_tokens: usize,
@@ -122,6 +123,7 @@ impl Edition {
             });
         }
         let mut has_open_item = false;
+        let mut open_sources = BTreeMap::new();
         let mut included = 0;
         for (label, zh, en) in [
             (Label::Current, "当前决定", "Current decisions"),
@@ -135,16 +137,28 @@ impl Edition {
                     || agenda_keys.is_some_and(|keys| !keys.contains(&item.key)) {
                     continue;
                 }
+                let sources = if label == Label::Open {
+                    let closed = data.closed_sources.get(&item.key);
+                    let remaining: Vec<_> = item.sources.iter().copied()
+                        .filter(|id| numbers.contains_key(id) && !closed.is_some_and(|ids| ids.contains(id)))
+                        .collect();
+                    if remaining.is_empty() {
+                        continue;
+                    }
+                    open_sources.entry(item.key.clone()).or_insert(remaining)
+                } else {
+                    &item.sources
+                };
                 // Never restore a retired decision or import another meeting's backlog.
                 if label != Label::Current {
-                    if focus.is_some_and(|id| !item.sources.contains(&id)) {
+                    if focus.is_some_and(|id| !sources.contains(&id)) {
                         continue;
                     }
                     has_open_item = true;
                 }
                 let mut refs: Vec<_> = match grouped.get(&item.key) {
                     Some(ids) => ids.iter().filter_map(|id| numbers.get(id)).collect(),
-                    None => item.sources.iter().filter_map(|id| numbers.get(id)).collect(),
+                    None => sources.iter().filter_map(|id| numbers.get(id)).collect(),
                 };
                 refs.sort_unstable();
                 let refs = refs.into_iter()
@@ -179,6 +193,7 @@ impl Edition {
             estimated_tokens: context::estimate_tokens(&text),
             text,
             source_ids,
+            open_sources,
             labels: self.labels.clone(),
             comparisons: self.comparisons.clone(),
         })
@@ -349,6 +364,71 @@ mod tests {
         state::Settings,
     };
     use serde_json::json;
+
+    #[test]
+    fn closed_work_drops_out_of_existing_selections_without_closing_later_mentions() {
+        use crate::series::{actions, scoped_evidence};
+        let root = std::env::temp_dir().join(format!("commitment-{}", Uuid::new_v4()));
+        std::fs::create_dir(&root).unwrap();
+        let lib = update(&root, None, Some(Change::Create { name: "Pilot".into() })).unwrap();
+        let id = *lib.series.keys().next().unwrap();
+        let add_call = |age| {
+            let session = add(&root, age, "## Work\n- Prepare demo");
+            link_saved(&root, id, &session.to_string(), "Pilot").unwrap();
+            session
+        };
+        let first = add_call(4);
+        add_call(3);
+        add_call(2);
+        let key = evidence(&root, id).unwrap().items[0].key.clone();
+        let approve = || {
+            let data = evidence(&root, id).unwrap();
+            confirm(&root, Approval {
+                series_id: id,
+                comparisons: BTreeMap::new(),
+                revision: data.revision,
+                expected: data.approved.map(|a| a.version),
+                labels: BTreeMap::from([(key.clone(), Label::Open)]),
+            }, Language::En).unwrap()
+        };
+        let put = |status: &str| {
+            let lib = load(&root).unwrap();
+            let task = lib.actions.get(&id).and_then(|tasks| tasks.keys().next());
+            actions::board(&root, serde_json::from_value(json!({
+                "seriesId": id, "revision": lib.revision,
+                "evidenceRevision": evidence(&root, id).unwrap().revision,
+                "change": {"kind":"put", "id":task, "keys":[key], "fields":{
+                    "title":"Demo", "status":status, "owner":"Morgan",
+                    "due":"2027-02-01", "reason":"Waiting for access"
+                }}
+            })).unwrap()).unwrap()
+        };
+        let view = || evidence(&root, id).unwrap().approved.unwrap();
+        let version = approve();
+        put("blocked");
+        assert_eq!(view().text, "## Open work and questions\n- Prepare demo [M1] [M2] [M3]");
+        assert_eq!(view().version, version);
+        let agenda = BTreeSet::from([key.clone()]);
+        let old = scoped_evidence(&root, id, None, Some(&agenda)).unwrap().approved.unwrap();
+        let saved = serde_json::to_value(put("closed")).unwrap();
+        assert_eq!(saved["approved"]["text"], "");
+        assert_eq!(saved["approved"]["openSources"], json!({}));
+        assert!(view().text.is_empty());
+        assert_ne!(view().version, version);
+        assert!(scoped_evidence(&root, id, Some(first), None).is_err());
+        assert!(scoped_evidence(&root, id, None, Some(&agenda)).is_err());
+        put("open");
+        assert_eq!(view().version, version);
+        assert_eq!(scoped_evidence(&root, id, None, Some(&agenda)).unwrap().approved.unwrap().version, old.version);
+        put("closed");
+        let later = add_call(1);
+        assert!(view().text.is_empty());
+        approve();
+        assert_eq!(view().open_sources[&key], [later]);
+        assert_eq!(view().text, "## Open work and questions\n- Prepare demo [M4]");
+        assert!(scoped_evidence(&root, id, Some(first), None).is_err());
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn merge_keeps_both_sources_and_only_the_reviewed_wording_in_the_next_meeting() {
