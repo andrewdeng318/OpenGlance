@@ -9,6 +9,7 @@ import { mountMaterials } from './material-qa';
 import { seriesActions, type ActionBoard } from './series-actions';
 import { mountActions } from './series-tasks';
 import { mountAgenda } from './series-agenda';
+import { contacts, mentions, type Directory, type ContactLink } from './series-contacts';
 import { projectEvidence, upToDate, type Agenda, type Reference } from './series-api';
 import type { ContextPack } from './types';
 import { esc } from './dom';
@@ -53,6 +54,8 @@ export async function openSeries(options: Options) {
   let pairs: ReturnType<typeof decisionPairs> = [];
   let page: 'brief' | 'records' | 'search' | 'tasks' | 'agenda' | 'materials' | 'sources' = 'brief';
   let references: Reference[] = [];
+  let directory: Directory;
+  let proposal: ContactLink | undefined;
   let agenda: ReturnType<typeof mountAgenda> | undefined;
   let vocabulary: Awaited<ReturnType<typeof seriesApi.vocabulary>>;
   let tasks: ActionBoard | undefined;
@@ -305,6 +308,7 @@ export async function openSeries(options: Options) {
       <button class="tab-btn" aria-selected="${page==='tasks'}" data-do="tasks" ${data?'':'disabled'}>${tr('待办','Actions')}</button>
       <button class="tab-btn" aria-selected="${page==='agenda'}" data-do="agenda" ${data?.approved?.text?'':'disabled'}>${tr('会前议程','Agenda')}</button>
       <button class="tab-btn" data-do="vocabulary">${tr('术语与纪要','Glossary & recap')}</button>
+      <button class="tab-btn" data-do="contacts">${tr('联系人','Contacts')}</button>
       <button class="tab-btn" data-do="manage">${tr('管理系列','Manage')}</button></div></header>
       <div class="ws-body"><div role="status">${message?`<p class="notice-bar">${esc(message)}</p>`:''}</div>
       ${focus?`<div class="notice-bar">${heading(focusId)}${button('add',tr('将这场会议归入本系列','Add this meeting'),'compact')}</div>`:''}
@@ -397,6 +401,37 @@ export async function openSeries(options: Options) {
       toggle();
     }
   }
+  function showContacts() {
+    const kind = (link:ContactLink) => link.organization ? tr('组织','Organization') : tr('联系人','Contact');
+    const excerpts = (link:ContactLink) => {
+      const rows=mentions(directory.items,link);
+      if (!rows.length) return `<p class="quiet">${tr('当前已确认简报没有相关引用。','No matching approved references yet.')}</p>`;
+      return rows.map(item=>`<div class="note">${esc(item.text)}
+        <div class="actions">${item.sources.map(s=>button('open:'+esc(s),heading(s),'compact')).join('')}</div></div>`).join('');
+    };
+    const list=directory.links.map((link,i)=>`<div class="entry">
+      <div><strong>${esc(link.name)}</strong> · ${kind(link)}
+        <div class="quiet">${tr('别名','Alias')} · ${esc(link.alias)}</div>
+        <details><summary>${tr('查看项目引用','Review references')} (${mentions(directory.items,link).length})</summary>
+          ${excerpts(link)}</details></div>
+      ${button('remove-contact:'+i,tr('解除关联','Unlink'),'compact')}
+    </div>`).join('');
+    const fields = snap.settings.saveAnswers ? `<label class="field-label" for="contact-name">${tr('姓名或组织名称','Person or organization')}</label>
+      <input class="text-input" id="contact-name" maxlength="80">
+      <label class="field-label" for="contact-alias">${tr('会议中的别名','Alias in meeting notes')}</label>
+      <input class="text-input" id="contact-alias" maxlength="80">
+      <label class="entry"><input type="checkbox" id="contact-org">${tr('这是组织','This is an organization')}</label>` :
+      `<p class="quiet">${tr('保存回答已关闭，仅可解除关联。','Answer saving is off. You can still unlink contacts.')}</p>`;
+    const pending = proposal ? `<div class="notice-bar">${kind(proposal)} · ${esc(proposal.alias)} → <strong>${esc(proposal.name)}</strong></div>
+      <p>${tr('请核对相关引用，确认后才会关联。','Check these references before confirming the match.')}</p>
+      ${excerpts(proposal)}${button('contacts',tr('忽略','Dismiss'),'compact')}` : '';
+    sheet(tr('项目联系人与组织','Project contacts')+' · '+book.series[id],`
+      <p class="quiet">${tr('仅在此项目中查找已确认的引用。不会合并不同客户、修改原文或分配待办。','Only approved references in this project. No cross-project matching, edits to notes or task assignment.')}</p>
+      ${pending || fields}
+      ${!proposal && list ? `<strong>${tr('已关联','Linked')} · ${directory.links.length}</strong>${list}` : ''}`,
+      proposal?'confirm-contact':snap.settings.saveAnswers?'review-alias':'',
+      proposal?tr('确认匹配','Confirm match'):tr('预览匹配','Preview match'));
+  }
   function showVocabulary() {
     const terms = vocabulary.terms;
     sheet(tr('术语与纪要','Glossary & recap')+' · '+book.series[id],`
@@ -446,6 +481,31 @@ export async function openSeries(options: Options) {
     switch(action) {
       case 'exit':close();return;
       case 'dismiss':pop.close();return;
+      case 'contacts':
+        directory=await contacts(id);
+        proposal=undefined;
+        showContacts();return;
+      case 'review-alias': {
+        const input=(key:string)=>pop.querySelector<HTMLInputElement>('#contact-'+key)!;
+        const link={name:input('name').value.trim(),alias:input('alias').value.trim(),organization:input('org').checked};
+        directory=await contacts(id,{kind:'match',link,proof:null});
+        if (!directory.proof || !mentions(directory.items,{...link,name:link.alias}).some(item=>item.sources.length)) {
+          throw new Error('noMention');
+        }
+        proposal=link;
+        showContacts();return;
+      }
+      case 'confirm-contact':case 'remove-contact': {
+        if (action==='confirm-contact') {
+          if (!proposal || !directory.proof) throw new Error('stale');
+          directory=await contacts(id,{kind:'match',link:proposal,proof:directory.proof});
+        } else directory=await contacts(id,{kind:'remove',index:Number(key),revision:directory.revision});
+        book.revision=directory.revision;
+        proposal=undefined;
+        showContacts();
+        pop.querySelector('[role=alert]')!.textContent=action==='confirm-contact'?tr('已关联到本项目。','Linked in this project.'):tr('已解除关联，原文保留。','Unlinked. Original notes preserved.');
+        return;
+      }
       case 'continue':close();options.continue(id);return;
       case 'prepare':{
         const selection=await agenda?.();
@@ -677,6 +737,8 @@ export async function openSeries(options: Options) {
         linked:tr('此来源已添加。请用“检查更新”。','Already linked. Use Check for updates.'),
         stale:tr('资料已变化，请重新打开系列再试。','Records changed. Reopen this series.'),
         duplicate:tr('系列名称已存在。','Series name already exists.'),
+        noMention:tr('已确认的项目简报中没有该别名。请核对写法或先确认相关引用。','No approved reference contains this alias. Check the spelling or approve the source first.'),
+        contact:tr('请填写两个不同的名称，每项 2–80 字，避免敏感信息或重复别名。每个项目最多 100 条。','Use two distinct names, 2–80 characters each. Avoid sensitive text and conflicting aliases. Limit 100 per project.'),
         name:tr('请输入系列名称。','Enter a series name.'),
         headings:tr('请填写 1 至 6 个不重复的标题，每个最多 64 字，不含敏感信息。','Use 1–6 distinct headings of up to 64 characters each. Leave out sensitive information.'),
         terms:tr('请核对写法，避免重复或敏感内容。每条最多 10 个误写，每种写法最多 80 个字符。','Check for duplicate or sensitive terms. Use up to 10 variants and 80 characters per spelling.'),

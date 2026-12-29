@@ -1,6 +1,7 @@
 //! Private series membership, approved briefs and spelling rules. Consent is never persisted here.
 pub(crate) mod actions;
 pub(crate) mod brief;
+pub(crate) mod contacts;
 pub(crate) mod edition;
 pub(crate) mod vocabulary;
 use crate::{archive, context, review, state::AppState};
@@ -33,6 +34,8 @@ pub struct Library {
     briefs: BTreeMap<Uuid, edition::History>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     actions: BTreeMap<Uuid, BTreeMap<Uuid, actions::Stored>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    contacts: BTreeMap<Uuid, Vec<contacts::Link>>,
 }
 
 #[derive(Deserialize)]
@@ -163,6 +166,7 @@ fn update_with_packs(dir: &Path, expected: Option<Uuid>, change: Option<Change>,
         Change::Delete { id } => {
             lib.series.remove(&id).ok_or("invalid")?;
             lib.actions.remove(&id);
+            lib.contacts.remove(&id);
             lib.members.retain(|_, parent| *parent != id);
             lib.vocabulary.remove(&id);
             lib.recap_headings.remove(&id);
@@ -466,6 +470,7 @@ pub async fn meeting_series(
     result.recap_headings.clear();
     // Only the scoped actions command may disclose action titles and ownership.
     result.actions.clear();
+    result.contacts.clear();
     if let Some(id) = changed {
         edition::invalidate(&app, &state, &format!("series:{id}")).await;
     }
