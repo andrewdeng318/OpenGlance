@@ -30,6 +30,15 @@ unsafe extern "C" {
     fn og_free_buffer(ptr: *mut u8);
 }
 
+// CPAL binds an input stream to one HAL device even when opened from System Default.
+// Compare native identities, since two inputs can have the same display name.
+pub(crate) fn default_input_changed(opened: &cpal::Device) -> bool {
+    use cpal::{platform::DeviceInner::CoreAudio, traits::HostTrait};
+    let Some(current) = cpal::default_host().default_input_device() else { return true };
+    let (CoreAudio(old), CoreAudio(new)) = (opened.as_inner(), current.as_inner());
+    old != new
+}
+
 pub fn layout_overlay(window: &WebviewWindow, collapsed: bool) -> Result<(), String> {
     unsafe extern "C" {
         fn og_layout_overlay(window: *mut std::ffi::c_void, collapsed: Bool) -> Bool;
@@ -174,14 +183,17 @@ fn screen_recording_label(granted: bool) -> &'static str {
     }
 }
 
+fn microphone_status() -> Option<AVAuthorizationStatus> {
+    unsafe { AVMediaTypeAudio.map(|mt| AVCaptureDevice::authorizationStatusForMediaType(mt)) }
+}
+
+pub(crate) fn microphone_authorized() -> bool {
+    matches!(microphone_status(), Some(AVAuthorizationStatus::Authorized))
+}
+
 pub fn check_permissions() -> PermissionReport {
     let screen_granted = unsafe { CGPreflightScreenCaptureAccess() };
-    let mic_status = unsafe {
-        AVMediaTypeAudio
-            .map(|mt| AVCaptureDevice::authorizationStatusForMediaType(mt))
-            .map(av_status_label)
-            .unwrap_or_else(|| "unknown".into())
-    };
+    let mic_status = microphone_status().map(av_status_label).unwrap_or_else(|| "unknown".into());
 
     PermissionReport {
         screen_recording: screen_recording_label(screen_granted).into(),

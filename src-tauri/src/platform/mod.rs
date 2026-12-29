@@ -49,6 +49,16 @@ pub(crate) mod system_audio;
 pub use macos::*;
 
 #[cfg(not(target_os = "macos"))]
+pub(crate) fn default_input_changed(_: &cpal::Device) -> bool {
+    false
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn microphone_authorized() -> bool {
+    false
+}
+
+#[cfg(not(target_os = "macos"))]
 pub fn layout_overlay(window: &WebviewWindow, collapsed: bool) -> Result<(), String> {
     let height = if collapsed { 56.0 } else { 320.0 };
     window.set_min_size(Some(tauri::LogicalSize::new(340.0, height))).map_err(|e| e.to_string())?;

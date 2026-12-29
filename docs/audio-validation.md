@@ -26,6 +26,8 @@ The script writes to a new directory, without playback, microphone access or net
 
 ## Hardware pass
 
+Set the microphone to **System Default** for the switch test. Change both macOS Sound settings, not just the output. A named microphone stays pinned. Check that a freshly opened input waits for a signal before showing active. If the system keeps switching, record whether a manual pause and resume was needed.
+
 1. On macOS 14.2 or later, confirm Screen Recording is off for the tested app. Record system audio and microphone permission states separately. Use native system audio, a local speech service with automatic language detection, a local translation endpoint and no automatic answers. Use the same app identity before and after the test update.
 2. Capture the two tracks through the test call. Compare each input meter with its expected cues. Switch from the physical headset to the built-in input and output at 18 seconds. Switch back at 39 seconds. Record the elapsed time until the first valid signal for each input, missed turns, repeats and any pause or resume needed. Silence between turns is expected.
 3. Repeat with an unavailable isolated local translation endpoint. Do not stop a shared service. Confirm original captions continue even when translations fail. Check both channels and compare the saved timestamps with the cue order before and after each switch. Note a missing cue explicitly rather than estimating its time.

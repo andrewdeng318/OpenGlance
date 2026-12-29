@@ -10,7 +10,7 @@ Try a call with synthetic audio on a Mac. Can you record both sides without shar
 
 ## Verification in progress
 
-- **[Bilingual recovery #42](docs/audio-validation.md)** Two generated call tracks isolate local and remote speech. The device report remains open until a physical headset switch and a post-update check are recorded.
+- **[Bilingual recovery #42](docs/audio-validation.md)** The default microphone follows macOS input changes. A named microphone stays pinned. Two generated tracks isolate local and remote speech. A physical headset switch and a post-update check are still needed.
 
 - **[Native system audio #31](https://github.com/andrewdeng318/OpenGlance/issues/31)** The [audio guide](docs/guide.md#system-audio-on-macos) explains the macOS 14.2+ tap, legacy capture and how to verify them. Synthetic tests cover permission failure and playback recovery. The screen-access-off test call still needs hardware evidence.
 
