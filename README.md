@@ -24,6 +24,16 @@ Click the pointer icon in the macOS overlay toolbar to let clicks reach the wind
 
 In Models & Audio, choose automatic detection for speakers who switch languages between turns. Local and hybrid modes request detection on every segment, even when whisper.cpp starts with a fixed default. If a local service rejects the language field with a validation error, OpenGlance can retry once without it on the same loopback endpoint. Cloud detection omits the language field. For local automatic detection, a pause of 550 ms after at least 1.5 seconds of speech can start a new segment. Set English or Chinese explicitly for short utterances or a single-language meeting. Detection does not translate speech and may miss language switches within a sentence.
 
+## Meeting templates
+
+Choose New meeting in the main window, Start in the overlay, or the session shortcut while idle. Opening the picker and trying a sample capture no audio and make no model request. Use current settings bypasses the presets and retains your saved routing and mounted context.
+
+Internal meetings and technical reviews use both channels and wait for a manual question. Interview and client presets use system playback only, which may include other applications. Candidate mode reacts to likely questions, interviewer mode suggests follow-ups after substantive responses, and client mode also flags potential commitments. Detection uses speech segments and local language cues. It can miss a short question or split a long turn. Only use assistance where permitted.
+
+Select local processing or explicitly confirm a cloud answer destination for this meeting. Presets use local transcription. Choose the exact reference packs to include, up to 4,000 estimated tokens total. Check those materials before enabling automatic cloud replies. Custom templates store rules locally and never remember selected packs or cloud consent.
+
+Live only disables meeting archives and snapshot persistence. It cannot revoke any text already sent to a confirmed service. Otherwise, meeting records follow the saved content and format preferences and stay out of the mirror folder. Local automatic notes require saved answers and automatic local summaries. Cloud recaps require separate confirmation. Reusing a template from a JSON record starts a fresh selection.
+
 ## Automatic answers
 
 With automatic answers enabled, the selected input can trigger a question. If another question arrives during an automatic reply or its 2.5-second cooldown, only the newest distinct follow-up waits. It expires after ten seconds. Repeated questions across inputs are suppressed for ten seconds, including changes in case, spacing and trailing punctuation. A manual request, pause, cancellation, failure, settings change or meeting end clears the waiting question.

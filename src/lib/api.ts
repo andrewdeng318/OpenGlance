@@ -21,6 +21,7 @@ import type {
   SessionSummary,
   SavedDetail,
   MeetingReview,
+  MeetingStart,
   ReviewAction,
   Settings,
   TranscriptSegment,
@@ -52,7 +53,9 @@ export const api = {
     return invoke<boolean>('set_click_through', { enabled, area });
   },
   openPreferences: () => invoke<void>('open_preferences'),
-  startSession: () => invoke<void>('start_session'),
+  chooseMeeting: () => invoke<void>('choose_meeting'),
+  onChooseMeeting: (cb: () => void) => listen('choose-meeting', cb),
+  startSession: (request: MeetingStart | null) => invoke<void>('start_session', { request }),
   pauseSession: () => invoke<void>('pause_session'),
   resumeSession: () => invoke<void>('resume_session'),
   endSession: (save: boolean, sessionId: string) => invoke<ArchiveOutcome | null>('end_session', { save, sessionId }),

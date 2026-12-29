@@ -480,6 +480,8 @@ pub struct MountedContext {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionRecord {
+    #[serde(default,skip_serializing_if = "Option::is_none")]
+    pub template: Option<crate::meeting::Template>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transcription_issue: Option<TranscriptionIssue>,
     pub schema_version: u32,
@@ -498,6 +500,7 @@ impl SessionRecord {
         Self {
             schema_version: SCHEMA_VERSION,
             session_id: Uuid::new_v4().to_string(),
+            template: None,
             transcription_issue: None,
             started_at: Utc::now(),
             ended_at: None,
@@ -556,6 +559,8 @@ pub struct ShortcutRegistration {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSnapshot {
+    pub template: Option<crate::meeting::Template>,
+    pub local_destination: LlmDestination,
     pub version: String,
     pub settings: Settings,
     pub session_phase: SessionPhase,
@@ -697,6 +702,7 @@ pub struct PendingCapture {
 }
 
 pub struct RuntimeInner {
+    pub meeting_settings: Option<Settings>,
     pub settings: Settings,
     pub recording_clock: RecordingClock,
     pub session_phase: SessionPhase,
@@ -755,6 +761,7 @@ impl AppState {
 
         Self {
             inner: Mutex::new(RuntimeInner {
+                meeting_settings: None,
                 settings,
                 recording_clock: RecordingClock::default(),
                 session_phase: SessionPhase::Idle,

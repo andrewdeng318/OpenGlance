@@ -10,6 +10,26 @@ export type AiRequestStatus = 'idle' | 'queued' | 'streaming' | 'completed' | 'c
 export type ArchiveStatus = 'unsaved' | 'saving' | 'saved' | 'partial_failure' | 'failed';
 export type SnapshotArchiveMode = 'image_and_summary' | 'summary_only' | 'disabled';
 
+export interface MeetingTemplate {
+  id: 'interview' | 'interviewer' | 'client' | 'review' | 'team' | 'custom';
+  name: string;
+  source: AutoAnswerSource;
+  trigger: 'manual' | 'question' | 'response' | 'client';
+  sections: string[];
+  manual: boolean;
+  ephemeral: boolean;
+  cloud: boolean;
+}
+
+export interface MeetingStart {
+  template: MeetingTemplate;
+  instruction: string;
+  packs: Pick<ContextPack, 'id' | 'updatedAt'>[];
+  destinationKey: string;
+  expectedSystemMode: SystemAudioMode;
+  enableSystem: boolean;
+}
+
 export interface ShortcutConfig {
   toggleOverlay: string;
   resumeInteraction: string;
@@ -179,6 +199,8 @@ export interface ShortcutRegistration {
 }
 
 export interface AppSnapshot {
+  template?: MeetingTemplate | null;
+  localDestination: LlmDestination;
   version: string;
   settings: Settings;
   sessionPhase: SessionPhase;
@@ -277,6 +299,8 @@ export interface MeetingReview {
 export type SavedDetail = { fingerprint: string; review: MeetingReview | null } & (
   | { format: 'markdown'; data: string }
   | { format: 'json'; data: {
+      template?: MeetingTemplate;
+      mode: ModelMode;
       sessionId: string;
       startedAt: string;
       endedAt: string | null;

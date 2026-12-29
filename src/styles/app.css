@@ -1404,3 +1404,28 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
 @media (prefers-reduced-motion: reduce) {
   .budget-fill { transition: none; }
 }
+
+.meeting-picker {
+  background: transparent; border: 0; padding: 0; margin: auto;
+  width: min(960px,100vw); height: min(700px,100vh); max-width: none; max-height: none;
+  overflow: hidden; border-radius: 14px;
+}
+.meeting-picker::backdrop { background: rgb(18 27 44 / 32%) }
+@media(max-width:960px), (max-height:700px) { .meeting-picker { border-radius:0 } }
+
+.meeting-mode { min-width:0; overflow:hidden; text-overflow:ellipsis; }
+.live-mode { display:none; white-space:nowrap; color:var(--text-2); font-size:11px; }
+.level-group[data-source=none],
+.level-group[data-source=microphone] .level-item:last-child,
+.level-group[data-source=system_audio] .level-item:first-child { display:none }
+@media(max-width:499px) {
+  .live-mode { display:inline-block }
+  .overlay-left:has(.live-mode) .level-group { padding-inline:3px; gap:3px; }
+  .overlay-left:has(.live-mode) .level-meter,
+  .overlay-left:has(.live-mode) .logo-inline { display:none }
+}
+@media(max-width:399px) {
+  .overlay-left:has(.live-mode) { gap:3px }
+  .overlay-left:has(.live-mode) .level-group { display:none }
+  .overlay-left .live-mode { font-size:10px }
+}

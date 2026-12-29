@@ -1,6 +1,6 @@
 [package]
 name = "openglance"
-version = "0.1.14"
+version = "0.1.15"
 description = "Lightweight local-first desktop AI meeting assistant"
 authors = ["andrewdeng318"]
 license = "MIT"

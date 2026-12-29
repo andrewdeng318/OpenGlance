@@ -113,6 +113,10 @@ fn render_markdown(session: &SessionRecord, save_transcripts: bool, save_answers
     if let Some(ended) = session.ended_at {
         out.push_str(&format!("- Ended: `{}`\n", ended.to_rfc3339()));
     }
+    if let Some(template) = &session.template {
+        out.push_str(&format!("- Template: {}\n",template.name));
+        out.push_str(&format!("- Recap sections: {}\n",serde_json::to_string(&template.sections).unwrap_or_default()));
+    }
     out.push_str(&format!("- Mode: `{:?}`\n\n", session.mode));
 
     if save_transcripts {
@@ -235,8 +239,11 @@ pub fn persist_session_in_dir(
     snapshot_blobs: &HashMap<String, Vec<u8>>,
 ) -> (ArchiveOutcome, HashMap<String, (Option<String>, Option<String>)>) {
     let missing_format = !settings.export_json && !settings.export_markdown;
-    if missing_format || !valid_id(&session.session_id) {
-        let message = if missing_format {
+    let ephemeral = session.template.as_ref().is_some_and(|t| t.ephemeral);
+    if ephemeral || missing_format || !valid_id(&session.session_id) {
+        let message = if ephemeral {
+            "This meeting is live only."
+        } else if missing_format {
             "Enable at least one save format (JSON or Markdown) in Archive & Privacy."
         } else {
             "Invalid session ID."

@@ -1,6 +1,7 @@
 import './styles/tokens.css';
 import './styles/app.css';
 import { api } from './lib/api';
+import { chooseMeeting } from './lib/meeting';
 import { ReviewPanel } from './lib/review';
 import { applyAppearance, esc } from './lib/dom';
 import { formatArchiveOutcome, getDict } from './lib/i18n';
@@ -1363,7 +1364,9 @@ async function openSavedSession(id: string, justEnded = false): Promise<void> {
     if (state.meeting !== view || state.tab !== 'archive') return;
     if (detail.format === 'json' && detail.data.sessionId !== id) throw new Error('Unexpected meeting ID');
     if (detail.review && detail.review.sessionId !== id) throw new Error('Unexpected review ID');
-    view.panel = ReviewPanel.open(id, detail, () => state.snapshot!, () => {
+    const local = detail.format === 'json' ? detail.data.template && detail.data.mode === 'local'
+      : detail.data.split('\n## ')[0].includes('- Recap sections: ') && detail.data.split('\n## ')[0].includes('- Mode: `Local`');
+    view.panel = ReviewPanel.open(id, detail, () => local ? { ...state.snapshot!, llmDestination: state.snapshot!.localDestination } : state.snapshot!, () => {
       if (state.meeting !== view || state.tab !== 'archive') return;
       const panel = document.getElementById('meeting-review');
       if (!panel) return;
@@ -1422,7 +1425,8 @@ function renderMeeting(d: ReturnType<typeof getDict>, view: MeetingView, banner:
       ${tx.length + answers.length + snaps.length ? '' : `<div class="card">${esc(d.emptyDetail)}</div>`}`;
   return `<div class="section-head">
     <button class="btn btn-sm" data-action="back-sessions">‹ ${esc(d.backSessions)}</button>
-    <h2 id="meeting-title" tabindex="-1">${esc(d.localMeeting)}${started ? ' · ' + esc(meetingTime(started)) : ''}</h2>
+    ${record?.template && !isSessionOpen() ? `<button class="btn btn-sm" data-action="reuse-template">${state.draft!.language==='zh'?'复用模板':'Reuse template'}</button>`:''}
+    <h2 id="meeting-title" tabindex="-1">${esc(record?.template?.name || d.localMeeting)}${started ? ' · ' + esc(meetingTime(started)) : ''}</h2>
   </div>${banner}<div id="meeting-review">${view.panel?.html(state.draft!.language) ?? ''}</div>${body}`;
 }
 
@@ -1690,8 +1694,9 @@ function renderPreferences(): string {
         <div class="pref-topbar">
           <span class="badge badge-accent">${esc(modeLabel)}</span>
           <div class="row-wrap">
+            ${isSessionOpen() ? '' : `<button class="btn btn-sm btn-primary" data-action="new-meeting">${ICON.play(12)} ${s.language === 'zh' ? '新建会议' : 'New meeting'}</button>`}
             <button class="btn btn-sm" data-action="open-overlay">${ICON.expand(12)} ${esc(d.openOverlayBtn)}</button>
-            <button class="btn btn-sm btn-primary" data-action="save-settings" ${state.saving ? 'disabled' : ''}>${esc(d.saveSettings)}</button>
+            <button class="btn btn-sm" data-action="save-settings" ${state.snapshot?.template || state.saving ? 'disabled' : ''}>${esc(d.saveSettings)}</button>
           </div>
         </div>
         ${content}
@@ -2185,6 +2190,12 @@ root.addEventListener('click', async (event) => {
     case 'save-settings':
       await commitSettings(cloneSettings(s), false);
       break;
+    case 'reuse-template':
+      if (state.meeting?.detail?.format === 'json') await newMeeting(state.meeting.detail.data.template);
+      break;
+    case 'new-meeting':
+      await newMeeting();
+      break;
     case 'open-overlay':
       await api.showOverlay().catch((e) => showToast(String(e)));
       break;
@@ -2365,6 +2376,16 @@ window.matchMedia('(prefers-color-scheme: light)').addEventListener('change', ()
   }
 });
 
+async function newMeeting(reuse?: import('./lib/types').MeetingTemplate): Promise<void> {
+  if (isSessionOpen() || document.querySelector('.meeting-picker')) return;
+  if (isOnboarding()) { showToast(state.draft?.language === 'zh' ? '请先完成初始设置。' : 'Complete setup first.'); return; }
+  try {
+    await chooseMeeting(tab => {
+      root.querySelector<HTMLButtonElement>(`[data-action="set-tab"][data-tab="${tab}"]`)?.click();
+    }, reuse);
+  } catch (e) { showToast(String(e)); }
+}
+
 async function boot(): Promise<void> {
   const snap = await api.getSnapshot();
   state.snapshot = snap;
@@ -2380,6 +2401,7 @@ async function boot(): Promise<void> {
   ]);
   render();
 
+  await api.onChooseMeeting(() => void newMeeting());
   await api.onSnapshot((nextSnap) => {
     const prevPhase = state.snapshot?.sessionPhase;
     const prevDestKey = state.snapshot?.llmDestination.key;
@@ -2407,7 +2429,7 @@ async function boot(): Promise<void> {
     } else if (state.tab === 'context' && state.ctxView === 'editor') {
       // Preserve editor focus and in-progress draft typing during snapshot updates.
       return;
-    } else if (state.tab === 'overlay' || state.tab === 'models' || state.tab === 'context' || isOnboarding()) {
+    } else if (prevPhase !== nextSnap.sessionPhase || state.tab === 'overlay' || state.tab === 'models' || state.tab === 'context' || isOnboarding()) {
       render();
     }
   });

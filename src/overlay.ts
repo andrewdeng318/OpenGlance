@@ -883,7 +883,12 @@ function render(): void {
   const isSaving = phase === 'stopping';
   const isBusy = state.aiStatus === 'queued' || state.aiStatus === 'streaming';
 
-  const phaseHtml = `<span class="badge phase-tag ${isActive ? 'badge-emerald' : isPaused ? 'badge-amber' : ''}">${esc(d.ovPhase[phase])}${isActive || isPaused ? ` <time id="ov-timer">${elapsedTime(snap)}</time>` : ''}</span>`;
+  const tpl = snap.template;
+  const zh = snap.settings.language === 'zh';
+  const trigger = tpl && (tpl.manual || tpl.trigger === 'manual') ? (zh ? '手动' : 'Manual') : (zh ? '自动' : 'Auto');
+  const privacy = tpl?.ephemeral ? (zh ? '不留档' : 'Live only') : '';
+  const compactMode = [trigger,privacy].filter(Boolean).join(' · ');
+  const phaseHtml = `<span class="badge phase-tag ${isActive ? 'badge-emerald' : isPaused ? 'badge-amber' : ''}">${esc(isActive && tpl?.manual ? (zh ? '输入中' : 'Text') : d.ovPhase[phase])}${isActive || isPaused ? ` <time id="ov-timer">${elapsedTime(snap)}</time>` : ''}</span>`;
   if (snap.overlayMode === 'pill') {
     clearActiveSplit();
     root.innerHTML = `
@@ -891,7 +896,8 @@ function render(): void {
         <div class="overlay-left">
           <span class="logo-inline">${logoSvg(13)}</span>
           ${phaseHtml}
-          <span class="level-group">
+          ${tpl ? `<span class="live-mode" title="${esc(tpl.name)}">${compactMode}</span>` : ''}
+          <span class="level-group" data-source="${tpl?.manual ? 'none' : tpl?.source ?? 'all'}">
             <span class="level-item"><span id="ov-mic-dot" class="level-dot ${dotClass(state.micStatus)}"></span><span class="level-meter"><span id="ov-mic-fill" class="level-fill"></span></span></span>
             <span class="level-item"><span id="ov-sys-dot" class="level-dot ${dotClass(state.sysStatus)}"></span><span class="level-meter"><span id="ov-sys-fill" class="level-fill"></span></span></span>
           </span>
@@ -934,7 +940,7 @@ function render(): void {
   };
   const prevSplitFocused = document.activeElement?.id === 'ov-split';
   clearActiveSplit();
-  const modeTag =
+  const modeTag = tpl ? [tpl.name, trigger, tpl.cloud ? (zh ? '云端' : 'Cloud') : (zh ? '本地' : 'Local'), privacy].filter(Boolean).join(' · ') :
     snap.settings.modelMode === 'local' ? d.modeLocal : snap.settings.modelMode === 'cloud' ? d.modeCloud : d.modeHybrid;
   const protLabel = snap.protection.requested ? d.ovExclusionReq : d.ovVisible;
   const protClass = snap.protection.requested ? 'badge-accent' : 'badge-amber';
@@ -949,7 +955,7 @@ function render(): void {
         )}</span>
         <button class="ctx-chip-x" type="button" data-action="detach-context" title="${esc(d.ovCtxDetach)}" aria-label="${esc(d.ovCtxDetach)}">${ICON.x(10)}</button>
       </span>`
-    : `<span class="badge">${esc(d.ovCtxNone)}</span>`;
+    : tpl ? '' : `<span class="badge">${esc(d.ovCtxNone)}</span>`;
 
   root.innerHTML = `
     <div class="overlay-shell">
@@ -957,7 +963,8 @@ function render(): void {
         <div class="overlay-left">
           <span class="logo-inline">${logoSvg(13)}</span>
           ${phaseHtml}
-          <span class="level-group">
+          ${tpl ? `<span class="live-mode" title="${esc(tpl.name)}">${compactMode}</span>` : ''}
+          <span class="level-group" data-source="${tpl?.manual ? 'none' : tpl?.source ?? 'all'}">
             <span class="level-item" title="${esc(d.ovMic)}"><span id="ov-mic-dot" class="level-dot ${dotClass(state.micStatus)}"></span><span>${esc(d.ovMic)}</span><span class="level-meter"><span id="ov-mic-fill" class="level-fill"></span></span></span>
             <span class="level-item" title="${esc(d.ovSys)}"><span id="ov-sys-dot" class="level-dot ${dotClass(state.sysStatus)}"></span><span>${esc(d.ovSys)}</span><span class="level-meter"><span id="ov-sys-fill" class="level-fill"></span></span></span>
           </span>
@@ -981,7 +988,7 @@ function render(): void {
           }
           ${
             isActive || isPaused
-              ? `<button class="btn btn-xs" data-action="save-now" title="${esc(d.ovSaveNow)}" aria-label="${esc(d.ovSaveNow)}">${ICON.archive(12)} <span>${esc(d.ovSaveNow)}</span></button>
+              ? `${tpl?.ephemeral ? '' : `<button class="btn btn-xs" data-action="save-now" title="${esc(d.ovSaveNow)}" aria-label="${esc(d.ovSaveNow)}">${ICON.archive(12)} <span>${esc(d.ovSaveNow)}</span></button>`}
                  <button class="btn btn-xs" data-action="ask-end">${ICON.stop(11)} ${esc(d.ovEnd)}</button>`
               : ''
           }
@@ -989,7 +996,7 @@ function render(): void {
             ? `<span class="muted-small" role="status">${esc(d.ovFinalizing)}</span>`
             : `<button class="btn btn-xs" data-action="capture-snapshot" ${state.snapshotCapturing ? 'disabled' : ''}>${ICON.screen(11)} ${esc(state.snapshotCapturing ? d.ovSnapCapturing : d.ovSnapAsk)}</button>${ctxChipHtml}`}
         </div>
-        <span class="muted-small">${esc(modeTag)}</span>
+        <span class="muted-small meeting-mode" title="${esc(modeTag)}">${esc(modeTag)}</span>
       </div>
 
       ${
@@ -1145,7 +1152,7 @@ function render(): void {
 function showEndPrompt(prompt: 'end' | 'quit' | 'discard', sessionId: string | null | undefined): void {
   const snap = state.snapshot;
   if (!snap || !sessionId || sessionId !== snap.sessionId || !['active', 'paused'].includes(snap.sessionPhase)) return;
-  state.endPrompt = prompt;
+  state.endPrompt = snap.template?.ephemeral ? 'discard' : prompt;
   render();
   root.querySelector<HTMLButtonElement>('[data-action="end-cancel"]')?.focus();
 }
@@ -1176,7 +1183,7 @@ root.addEventListener('click', async (event) => {
   try {
     switch (action) {
       case 'start':
-        await api.startSession();
+        await api.chooseMeeting();
         break;
       case 'pause':
         await api.pauseSession();

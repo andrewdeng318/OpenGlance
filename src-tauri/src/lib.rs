@@ -4,6 +4,7 @@ mod audio;
 mod context;
 mod credentials;
 mod platform;
+mod meeting;
 mod review;
 mod state;
 
@@ -41,8 +42,8 @@ fn build_pending_snapshot_preview(
     pending: &PendingSnapshot,
     guard: &state::RuntimeInner,
 ) -> PendingSnapshotPreview {
-    let dest = context::current_llm_destination(&guard.settings);
-    let (vision_supported, vision_reason) = ai::assess_vision_support(&guard.settings);
+    let dest = context::current_llm_destination(guard.live());
+    let (vision_supported, vision_reason) = ai::assess_vision_support(guard.live());
     let b64 = ai::encode_base64(&pending.png_bytes);
     let context_pack_title = guard.mounted_context.as_ref().map(|m| m.title.clone());
     PendingSnapshotPreview {
@@ -61,7 +62,7 @@ fn build_pending_snapshot_preview(
         vision_supported,
         vision_reason,
         context_pack_title,
-        archive_mode: guard.settings.snapshot_archive_mode.clone(),
+        archive_mode: guard.live().snapshot_archive_mode.clone(),
     }
 }
 
@@ -123,9 +124,13 @@ async fn build_snapshot(app: &AppHandle, state: &Arc<AppState>) -> AppSnapshot {
         None => (None, Vec::new(), Vec::new()),
     };
     let mounted_context =
-        context::build_mounted_meta(guard.mounted_context.as_ref(), &guard.settings);
+        context::build_mounted_meta(guard.mounted_context.as_ref(), guard.live());
     let llm_destination = context::current_llm_destination(&guard.settings);
+    let mut local = guard.settings.clone();
+    local.model_mode = state::ModelMode::Local;
     AppSnapshot {
+        local_destination: context::current_llm_destination(&local),
+        template: guard.template().cloned(),
         version: app.package_info().version.to_string(),
         settings: guard.settings.clone(),
         session_phase: guard.session_phase.clone(),
@@ -216,7 +221,8 @@ fn register_shortcuts(app: &AppHandle, cfg: &ShortcutConfig) -> Vec<ShortcutRegi
                                     let _ = resume_session_internal(&ah, &st).await;
                                 }
                                 _ => {
-                                    let _ = start_session_internal(&ah, &st).await;
+                                    present_main(&ah);
+                                    let _ = ah.emit_to("main", "choose-meeting", ());
                                 }
                             }
                         });
@@ -365,25 +371,47 @@ fn cloud_destination_changed(old: &Settings, next: &Settings) -> bool {
             != next.cloud_stt_url.trim().trim_end_matches('/')
 }
 
-async fn start_session_internal(app: &AppHandle, state: &Arc<AppState>) -> Result<(), String> {
+async fn start_session_internal(app: &AppHandle, state: &Arc<AppState>, request: Option<meeting::Start>) -> Result<(), String> {
     let session_id = {
         let mut guard = state.inner.lock().await;
         if matches!(guard.session_phase, SessionPhase::Active | SessionPhase::Starting) {
-            return Ok(());
+            return Err("busy".into());
         }
         if matches!(guard.session_phase, SessionPhase::Paused | SessionPhase::Stopping) {
             return Err("Resume or end the current session before starting a new one.".into());
         }
-        let mode = guard.settings.model_mode.clone();
+        if guard.active_request_id.is_some() { return Err("busy".into()); }
+        let plan = match request {
+            Some(input) => {
+                let packs = if input.packs.is_empty() { Vec::new() } else { context::load_packs(app)? };
+                let plan = input.prepare(&guard.settings, &packs)?;
+                if plan.template.cloud {
+                    let (base, _, provider, _, _) = ai::active_llm_target(&plan.settings)?;
+                    if !credentials::credential_status(provider.as_str(), &base).configured {
+                        return Err("key".into());
+                    }
+                }
+                Some(plan)
+            }
+            None => None,
+        };
+        let settings = plan.as_ref().map(|p| &p.settings).unwrap_or(&guard.settings);
+        let mode = settings.model_mode.clone();
         if matches!(mode, state::ModelMode::Cloud | state::ModelMode::Hybrid)
-            && !guard.settings.cloud_disclosure_accepted
+            && !settings.cloud_disclosure_accepted
         {
             return Err("Review and accept the cloud data-flow notice before starting a Cloud or Hybrid session.".into());
         }
-        if !matches!(mode, state::ModelMode::Cloud) && !guard.settings.stt_url.trim().is_empty() {
-            ai::validate_local_endpoint(&guard.settings.stt_url)?;
+        if plan.is_none() && !matches!(mode, state::ModelMode::Cloud) && !settings.stt_url.trim().is_empty() {
+            ai::validate_local_endpoint(&settings.stt_url)?;
         }
-        let rec = SessionRecord::new(mode);
+        let mut rec = SessionRecord::new(mode);
+        if let Some(plan) = plan {
+            rec.template = Some(plan.template);
+            guard.mounted_context = plan.mounted;
+            guard.meeting_settings = Some(plan.settings);
+            guard.overlay_mode = "expanded".into();
+        }
         let sid = rec.session_id.clone();
         guard.session_phase = SessionPhase::Active;
         guard.current_session = Some(rec);
@@ -445,7 +473,7 @@ async fn end_session_internal(
     expected_id: Option<&str>,
 ) -> Result<Option<ArchiveOutcome>, String> {
     let _archive_guard = state.archive_lock.lock().await;
-    let (tasks, ended_at, settings_clone) = {
+    let (tasks, ended_at, settings_clone, save) = {
         let mut guard = state.inner.lock().await;
         if !matches!(guard.session_phase, SessionPhase::Active | SessionPhase::Paused) {
             return Err("There is no open session to end.".into());
@@ -456,6 +484,7 @@ async fn end_session_internal(
         }
         guard.recording_clock.pause();
         guard.session_phase = SessionPhase::Stopping;
+        let save = save && !guard.ephemeral();
         let tasks = audio::finish_capture(&mut guard, save);
         if let Some(cancel) = guard.active_cancel.take() {
             cancel.cancel();
@@ -466,7 +495,7 @@ async fn end_session_internal(
         guard.latest_auto_at = None;
         guard.pending_auto = None;
         guard.pending_snapshot = None;
-        (tasks, Utc::now(), guard.settings.clone())
+        (tasks, Utc::now(), guard.live().clone(), save)
     };
 
     // The archive lock serializes saves. STT callbacks still need the state lock.
@@ -507,6 +536,7 @@ async fn end_session_internal(
                 guard.mounted_context = None;
                 guard.pending_snapshot = None;
                 guard.snapshot_blobs.clear();
+                guard.meeting_settings = None;
                 guard.session_phase = SessionPhase::Ended;
                 navigate_after_save = true;
                 let _ = updates;
@@ -518,6 +548,7 @@ async fn end_session_internal(
             guard.pending_snapshot = None;
             guard.snapshot_blobs.clear();
             guard.archive_outcome = None;
+            guard.meeting_settings = None;
             guard.session_phase = SessionPhase::Idle;
             None
         }
@@ -529,6 +560,7 @@ async fn end_session_internal(
         guard.mounted_context = None;
         guard.pending_snapshot = None;
         guard.snapshot_blobs.clear();
+        guard.meeting_settings = None;
         guard.session_phase = SessionPhase::Idle;
         None
     };
@@ -540,7 +572,7 @@ async fn end_session_internal(
         }
         state.inner.lock().await.overlay_visible = false;
     }
-    if navigate_after_save {
+    if navigate_after_save || !save {
         if let Some(main) = app.get_webview_window("main") {
             let _ = main.show();
             let _ = main.set_focus();
@@ -561,7 +593,7 @@ async fn capture_snapshot_internal(
             return Err("Wait until the current session finishes stopping before capturing.".into());
         }
         let sid = guard.current_session.as_ref().map(|s| s.session_id.clone());
-        let dest_key = context::current_llm_destination(&guard.settings).key;
+        let dest_key = context::current_llm_destination(guard.live()).key;
         (sid, dest_key)
     };
 
@@ -642,6 +674,7 @@ async fn save_settings(
             guard.session_phase,
             SessionPhase::Starting | SessionPhase::Active | SessionPhase::Paused | SessionPhase::Stopping
         );
+        if guard.meeting_settings.is_some() { return Err("End the template meeting before changing settings.".into()); }
         if session_open && routing_changed(&guard.settings, &settings) {
             return Err(
                 "End the current session before changing model mode, endpoints, cloud consent, or audio devices."
@@ -849,8 +882,16 @@ fn open_preferences(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-async fn start_session(app: AppHandle, state: State<'_, Arc<AppState>>) -> Result<(), String> {
-    start_session_internal(&app, state.inner()).await
+async fn start_session(app: AppHandle, window: WebviewWindow, state: State<'_, Arc<AppState>>, request: Option<meeting::Start>) -> Result<(), String> {
+    require_main_window(&window)?;
+    let _io = state.context_lock.lock().await;
+    start_session_internal(&app, state.inner(), request).await
+}
+
+#[tauri::command]
+fn choose_meeting(app: AppHandle) -> Result<(), String> {
+    present_main(&app);
+    app.emit_to("main", "choose-meeting", ()).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -953,6 +994,7 @@ async fn set_auto_answer(
 ) -> Result<(), String> {
     {
         let mut guard = state.inner.lock().await;
+        if guard.meeting_settings.is_some() { return Err("The current template controls automatic answers.".into()); }
         let mut next = guard.settings.clone();
         next.auto_answer = enabled;
         archive::save_settings(&app, &next)?;
@@ -1004,7 +1046,8 @@ async fn save_current_session(
     // for a resumed reader or cancel work that can still finish for a retry.
     let pending = {
         let guard = state.inner.lock().await;
-        if guard.session_phase == SessionPhase::Paused && guard.settings.save_transcripts {
+        if guard.ephemeral() {return Err("Saving is disabled for this meeting.".into());}
+        if guard.session_phase == SessionPhase::Paused && guard.live().save_transcripts {
             audio::pending_speech(&guard)
         } else {
             Vec::new()
@@ -1019,7 +1062,7 @@ async fn save_current_session(
         if timed_out {
             s.transcription_issue = Some(state::TranscriptionIssue::Timeout);
         }
-        (s, guard.settings.clone(), guard.snapshot_blobs.clone())
+        (s, guard.live().clone(), guard.snapshot_blobs.clone())
     };
     let saved_session_id = session.session_id.clone();
     let (outcome, updates) = archive::persist_session(&app, &session, &settings, &blobs);
@@ -1196,10 +1239,11 @@ async fn mount_context_pack(
     }
     let meta = {
         let mut guard = state.inner.lock().await;
+        if guard.meeting_settings.is_some() {return Err("Choose materials before starting a template meeting.".into());}
         if guard.session_phase == SessionPhase::Stopping {
             return Err("Wait until the current session finishes stopping before mounting.".into());
         }
-        let dest = context::current_llm_destination(&guard.settings);
+        let dest = context::current_llm_destination(guard.live());
         if dest.is_cloud {
             ai::active_llm_target(&guard.settings)?;
             if confirm_cloud_destination_key.as_deref() != Some(dest.key.as_str()) {
@@ -1453,6 +1497,7 @@ pub fn run() {
             set_click_through,
             open_preferences,
             start_session,
+            choose_meeting,
             pause_session,
             resume_session,
             end_session,

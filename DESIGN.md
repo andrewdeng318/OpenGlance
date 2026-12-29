@@ -18,6 +18,10 @@ OpenGlance helps people follow a conversation, ask a question, and revisit a sav
 - Refresh permission indicators on focus without requesting access. Preserve the last known indicators on check failure and offer a retry. Keep microphone access separate from system audio and snapshots. Only show the request action when access is missing.
 - In a saved meeting, show the back action, time, archive result, editable notes, scoped follow-ups and original evidence in that order. Place the model and scope next to the action. Require one-time confirmation for each cloud request and never restore that confirmation from a draft. Keep unsaved edits with the corresponding meeting in memory only.
 
+## Meeting setup
+
+Use a two-column chooser with a preset rail, explicit interview role, four behavior cards and a persistent action row. Present the input source, trigger, reply style and recap sections before capture. Keep the meeting-only system audio control separate from the saved device setting. Synthetic trials never activate the microphone or send a prompt. A new selection resets materials and cloud permission. The overlay preserves the active trigger and live-only indicator at narrow widths.
+
 ## Acceptance
 
 Use synthetic sessions with distinct IDs and long labels. Exercise 340, 400 and 520px overlays, light and dark, plus the 760px minimum preferences window. Verify keyboard and pointer resizing, pending requests, archive navigation, empty states and failures. Browser results do not establish macOS capture permissions, microphone behavior or native signing.

@@ -72,7 +72,7 @@ pub fn stop_all_capture(inner: &mut RuntimeInner) {
 // Each reader and transcription holds one receiver. Pausing stops the devices
 // immediately but lets already buffered speech finish under its own stop tokens.
 pub fn pause_capture(inner: &mut RuntimeInner) {
-    if !inner.settings.save_transcripts {
+    if !inner.live().save_transcripts {
         stop_all_capture(inner);
         return;
     }
@@ -125,7 +125,7 @@ pub fn start_session_capture(app: AppHandle, state: Arc<AppState>, expected_sess
     tauri::async_runtime::spawn(async move {
         let mic_stop = Arc::new(AtomicBool::new(false));
         let sys_stop = Arc::new(AtomicBool::new(false));
-        let (mic_device, sys_mode, loopback_device, exclude_process) = {
+        let (mic_enabled, mic_device, sys_mode, loopback_device, exclude_process) = {
             let mut guard = state_clone.inner.lock().await;
             let matches_session = guard.session_phase == SessionPhase::Active
                 && guard
@@ -137,33 +137,37 @@ pub fn start_session_capture(app: AppHandle, state: Arc<AppState>, expected_sess
             if !matches_session || guard.capture_tasks.is_some() {
                 return;
             }
+            if guard.template().is_some_and(|t| t.manual) { return; }
+            let mic_enabled = guard.template().is_none_or(|t| t.microphone());
             guard.capture_tasks = Some(watch::channel(()).0);
-            guard.mic_status = ChannelStatus::Starting;
-            let sys = match guard.settings.system_audio_mode {
+            guard.mic_status = if mic_enabled { ChannelStatus::Starting } else { ChannelStatus::Unavailable };
+            let sys = match guard.live().system_audio_mode {
                 SystemAudioMode::Disabled => ChannelStatus::Unavailable,
                 SystemAudioMode::Loopback | SystemAudioMode::ScreenCaptureKit => ChannelStatus::Starting,
             };
             guard.sys_status = sys;
             // Register stop tokens inside the same lock acquisition as the session check.
-            guard.mic_stop_flags.insert("microphone".into(), mic_stop.clone());
-            if !matches!(guard.settings.system_audio_mode, SystemAudioMode::Disabled) {
+            if mic_enabled { guard.mic_stop_flags.insert("microphone".into(), mic_stop.clone()); }
+            if !matches!(guard.live().system_audio_mode, SystemAudioMode::Disabled) {
                 guard.mic_stop_flags.insert("system_audio".into(), sys_stop.clone());
             }
             (
-                guard.settings.mic_device.clone(),
-                guard.settings.system_audio_mode.clone(),
-                guard.settings.loopback_device.clone(),
-                guard.settings.exclude_current_process_audio,
+                mic_enabled, guard.live().mic_device.clone(),
+                guard.live().system_audio_mode.clone(),
+                guard.live().loopback_device.clone(),
+                guard.live().exclude_current_process_audio,
             )
         };
 
-        let mic_app = app.clone();
-        let mic_state = state_clone.clone();
-        let mic_rt = rt.clone();
-        let mic_session = expected_session_id.clone();
-        std::thread::spawn(move || {
-            run_cpal_worker(mic_app, mic_state, mic_rt, "microphone", mic_session, mic_device, mic_stop);
-        });
+        if mic_enabled {
+            let mic_app = app.clone();
+            let mic_state = state_clone.clone();
+            let mic_rt = rt.clone();
+            let mic_session = expected_session_id.clone();
+            std::thread::spawn(move || {
+                run_cpal_worker(mic_app, mic_state, mic_rt, "microphone", mic_session, mic_device, mic_stop);
+            });
+        }
 
         if matches!(sys_mode, SystemAudioMode::Loopback) {
             let sys_app = app.clone();
@@ -440,7 +444,7 @@ fn process_pcm(
         {
             return None;
         }
-        let local_auto = speech_language(&inner.settings.model_mode, &inner.settings.stt_language)
+        let local_auto = speech_language(&inner.live().model_mode, &inner.live().stt_language)
             == Some("auto");
         Some((inner.capture_tasks.as_ref()?.subscribe(), local_auto))
     }) else {
@@ -637,20 +641,20 @@ async fn maybe_transcribe_chunk(
         if !accepts_transcript(&guard, &expected_session_id, channel, &stop_flag) {
             return;
         }
-        let (url, model) = match guard.settings.model_mode {
+        let (url, model) = match guard.live().model_mode {
             ModelMode::Cloud => (
-                guard.settings.cloud_stt_url.clone(),
-                guard.settings.cloud_stt_model.clone(),
+                guard.live().cloud_stt_url.clone(),
+                guard.live().cloud_stt_model.clone(),
             ),
-            _ => (guard.settings.stt_url.clone(), guard.settings.stt_model.clone()),
+            _ => (guard.live().stt_url.clone(), guard.live().stt_model.clone()),
         };
         (
-            guard.settings.model_mode.clone(),
-            guard.settings.cloud_disclosure_accepted,
+            guard.live().model_mode.clone(),
+            guard.live().cloud_disclosure_accepted,
             url,
             model,
-            guard.settings.stt_language.clone(),
-            guard.settings.cloud_stt_provider.clone(),
+            guard.live().stt_language.clone(),
+            guard.live().cloud_stt_provider.clone(),
         )
     };
 

@@ -669,7 +669,7 @@ fn valid_auto_source(guard: &crate::state::RuntimeInner, ctx: &AutoAnswerContext
     if ctx.stop_flag.load(Ordering::Acquire)
         || guard.pending_snapshot.is_some()
         || guard.session_phase != SessionPhase::Active
-        || !guard.settings.auto_answer
+        || !guard.live().auto_answer
     {
         return false;
     }
@@ -684,7 +684,7 @@ fn valid_auto_source(guard: &crate::state::RuntimeInner, ctx: &AutoAnswerContext
     if !same_session || !same_capture {
         return false;
     }
-    match guard.settings.auto_answer_source {
+    match guard.live().auto_answer_source {
         AutoAnswerSource::All => true,
         AutoAnswerSource::SystemAudio => ctx.channel == "system_audio",
         AutoAnswerSource::Microphone => ctx.channel == "microphone",
@@ -762,7 +762,7 @@ fn try_reserve_request_locked(
         );
     }
 
-    let target = match active_llm_target(&guard.settings) {
+    let target = match active_llm_target(guard.live()) {
         Ok(t) => t,
         Err(err) => {
             if let Some(ctx) = auto_ctx {
@@ -798,7 +798,7 @@ fn try_reserve_request_locked(
                 "The meeting session changed after capture. Capture a fresh snapshot for this session.".into(),
             );
         }
-        let current_dest = crate::context::current_llm_destination(&guard.settings);
+        let current_dest = crate::context::current_llm_destination(guard.live());
         if pending.destination_key != req.expected_destination_key
             || current_dest.key != req.expected_destination_key
         {
@@ -806,7 +806,7 @@ fn try_reserve_request_locked(
                 "The active model or endpoint changed after capture. Review and confirm the new destination before sending.".into(),
             );
         }
-        let (vision_ok, vision_reason) = assess_vision_support(&guard.settings);
+        let (vision_ok, vision_reason) = assess_vision_support(guard.live());
         if !vision_ok {
             return ReserveResult::ManualError(
                 vision_reason.unwrap_or_else(|| "Current model does not support vision inputs.".into()),
@@ -846,7 +846,7 @@ fn try_reserve_request_locked(
         Some(mounted) => {
             let send_pack = in_session && (auto_ctx.is_none() || mounted.allow_auto_answer);
             if send_pack {
-                let dest = crate::context::current_llm_destination(&guard.settings);
+                let dest = crate::context::current_llm_destination(guard.live());
                 let estimated = crate::context::estimate_tokens(&mounted.content);
                 let err = if mounted.estimated_tokens > crate::context::CONTEXT_TOKEN_BUDGET
                     || estimated > crate::context::CONTEXT_TOKEN_BUDGET
@@ -899,9 +899,9 @@ fn try_reserve_request_locked(
             .expect("pending snapshot verified above");
         let source_label = format!("{} · {}", pending.app_name, pending.window_title);
         if session_id.is_some()
-            && guard.settings.snapshot_archive_mode != SnapshotArchiveMode::Disabled
+            && guard.live().snapshot_archive_mode != SnapshotArchiveMode::Disabled
         {
-            if guard.settings.snapshot_archive_mode == SnapshotArchiveMode::ImageAndSummary {
+            if guard.live().snapshot_archive_mode == SnapshotArchiveMode::ImageAndSummary {
                 guard
                     .snapshot_blobs
                     .insert(pending.snapshot_id.clone(), pending.png_bytes.clone());
@@ -936,9 +936,9 @@ fn try_reserve_request_locked(
     };
 
     let settings_prompt = if snapshot_png_bytes.is_some() {
-        build_vision_system_prompt(&guard.settings.system_prompt)
+        build_vision_system_prompt(&guard.live().system_prompt)
     } else {
-        guard.settings.system_prompt.clone()
+        guard.live().system_prompt.clone()
     };
 
     ReserveResult::Reserved(ReservedRequest {
@@ -979,7 +979,7 @@ pub(crate) fn queue_auto_answer(
     if !valid_auto_source(guard, &ctx)
         || (busy(guard) && !guard.active_is_auto)
         || guard.latest_auto_at.is_some_and(|at| seg.timestamp < at)
-        || !should_auto_answer(&seg.text)
+        || !guard.template().map_or_else(|| should_auto_answer(&seg.text), |t| t.should_answer(&seg.text))
     {
         return false;
     }
