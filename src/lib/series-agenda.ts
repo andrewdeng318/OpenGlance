@@ -1,5 +1,5 @@
 import { esc } from './dom';
-import { briefChanges, briefItems, seriesApi, type Agenda, type Evidence } from './series-api';
+import { approvedItems, briefChanges, seriesApi, type Agenda, type Evidence } from './series-api';
 import { seriesActions, type ActionBoard } from './series-actions';
 
 // Only referenced, approved items can travel into the next meeting.
@@ -15,7 +15,7 @@ export function mountAgenda(host: HTMLElement, id: string, data: Evidence, board
     conflicting: tr('存在分歧', 'Unresolved conflicts'),
   };
   const groups = (['current','open','conflicting'] as const).map(label => {
-    const rows = briefItems(data.items, edition.comparisons).filter(item => {
+    const rows = approvedItems(data.items, edition).filter(item => {
       if (edition.labels[item.key] !== label) return false;
       if (label !== 'open') return true;
       return item.sources.some(source => numbers.has(source) && !actions.some(a =>

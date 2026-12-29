@@ -2,6 +2,12 @@ import type { Comparisons, Evidence, Label } from './series-api';
 
 type Labels = Record<string, Label>;
 
+export function addedCitations(data: Evidence, item: Evidence['items'][number]) {
+  const old = data.approved;
+  if (!old || !['current','open','conflicting'].includes(old.labels[item.key])) return [];
+  return item.sources.filter(id => !old.sourceIds.includes(id) || old.deferred?.[item.key]?.includes(id));
+}
+
 // A merge or dispute is one decision, even when it affects several source rows.
 export function briefUpdates(data: Evidence, labels: Labels, comparisons: Comparisons) {
   const before = data.approved?.labels ?? {};
@@ -17,10 +23,11 @@ export function briefUpdates(data: Evidence, labels: Labels, comparisons: Compar
     if (!groups.has(id)) groups.set(id, []);
     groups.get(id)!.push(item);
   }
-  return [...groups.values()].filter(items => items.some(({ key }) =>
-    (before[key] ?? 'check') !== labels[key] ||
-    old[key]?.mode !== comparisons[key]?.mode || old[key]?.primary !== comparisons[key]?.primary
-  ));
+  return [...groups.values()].filter(items => items.some(item => {
+    const { key } = item;
+    return (before[key] ?? 'check') !== labels[key] || addedCitations(data, item).length ||
+      old[key]?.mode !== comparisons[key]?.mode || old[key]?.primary !== comparisons[key]?.primary;
+  }));
 }
 
 // Rejected changes restore the prior decision. Never mutate the draft on a failed save.
@@ -33,5 +40,11 @@ export function reviewedUpdate(data: Evidence, labels: Labels, comparisons: Comp
     if (previous) choices[key] = previous;
     else delete choices[key];
   }
-  return { labels: next, comparisons: choices };
+  const deferred: Record<string, string[]> = {};
+  for (const item of data.items) {
+    if (!rejected.has(item.key)) continue;
+    const ids = addedCitations(data, item);
+    if (ids.length) deferred[item.key] = ids;
+  }
+  return { labels: next, comparisons: choices, deferred };
 }

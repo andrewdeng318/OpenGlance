@@ -22,6 +22,8 @@ pub(super) struct History {
 #[derive(Serialize, Deserialize, PartialEq)]
 pub(super) struct Edition {
     sources: BTreeMap<Uuid, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    deferred: Deferred,
     labels: BTreeMap<String, Label>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     comparisons: Comparisons,
@@ -30,6 +32,7 @@ pub(super) struct Edition {
 
 // A choice refers to two original item IDs. No model-generated text is stored.
 type Comparisons = BTreeMap<String, Comparison>;
+type Deferred = BTreeMap<String, BTreeSet<Uuid>>;
 
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
 struct Comparison {
@@ -49,6 +52,7 @@ enum Mode {
 #[serde(rename_all = "camelCase")]
 pub(super) struct View {
     pub(super) version: String,
+    deferred: Deferred,
     pub(super) labels: BTreeMap<String, Label>,
     comparisons: Comparisons,
     text: String,
@@ -57,6 +61,13 @@ pub(super) struct View {
 }
 
 impl Edition {
+    fn mentions<'a>(&'a self, item: &'a super::Item) -> impl Iterator<Item = &'a Uuid> {
+        let deferred = self.deferred.get(&item.key);
+        item.sources.iter().filter(move |id| {
+            self.sources.contains_key(id) && !deferred.is_some_and(|ids| ids.contains(id))
+        })
+    }
+
     fn merged_sources(&self, data: &Evidence) -> Option<HashMap<String, BTreeSet<Uuid>>> {
         let mut grouped = HashMap::<String, BTreeSet<Uuid>>::new();
         if self.comparisons.is_empty() {
@@ -71,8 +82,7 @@ impl Edition {
                 || primary.heading != other.heading
                 || !self.labels.contains_key(key)
                 || !self.labels.contains_key(&choice.primary)
-                || primary.sources.iter().chain(&other.sources)
-                    .filter(|id| self.sources.contains_key(id)).collect::<BTreeSet<_>>().len() < 2 {
+                || self.mentions(primary).chain(self.mentions(other)).collect::<BTreeSet<_>>().len() < 2 {
                 return None;
             }
             let required = match choice.mode {
@@ -85,7 +95,7 @@ impl Edition {
             }
             if choice.mode == Mode::Merged {
                 let ids = grouped.entry(choice.primary.clone()).or_default();
-                ids.extend(primary.sources.iter().chain(&other.sources).copied());
+                ids.extend(self.mentions(primary).chain(self.mentions(other)).copied());
             }
         }
         Some(grouped)
@@ -137,14 +147,14 @@ impl Edition {
                 }
                 // Never restore a retired decision or import another meeting's backlog.
                 if label != Label::Current {
-                    if focus.is_some_and(|id| !item.sources.contains(&id)) {
+                    if focus.is_some_and(|id| !self.mentions(item).any(|source| *source == id)) {
                         continue;
                     }
                     has_open_item = true;
                 }
                 let mut refs: Vec<_> = match grouped.get(&item.key) {
                     Some(ids) => ids.iter().filter_map(|id| numbers.get(id)).collect(),
-                    None => item.sources.iter().filter_map(|id| numbers.get(id)).collect(),
+                    None => self.mentions(item).filter_map(|id| numbers.get(id)).collect(),
                 };
                 refs.sort_unstable();
                 let refs = refs.into_iter()
@@ -179,6 +189,7 @@ impl Edition {
             estimated_tokens: context::estimate_tokens(&text),
             text,
             source_ids,
+            deferred: self.deferred.clone(),
             labels: self.labels.clone(),
             comparisons: self.comparisons.clone(),
         })
@@ -188,6 +199,8 @@ impl Edition {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Approval {
+    #[serde(default)]
+    deferred: Deferred,
     series_id: Uuid,
     revision: String,
     expected: Option<String>,
@@ -209,7 +222,15 @@ fn confirm(dir: &Path, request: Approval, language: Language) -> Result<String, 
     {
         return Err("invalid".into());
     }
+    for (key, deferred) in &request.deferred {
+        let item = data.items.iter().find(|i| i.key == *key).ok_or("invalid")?;
+        if deferred.is_empty() || deferred.len() >= item.sources.len()
+            || !deferred.iter().all(|id| item.sources.contains(id)) {
+            return Err("invalid".into());
+        }
+    }
     let edition = Edition {
+        deferred: request.deferred,
         sources: data
             .sources
             .iter()
@@ -351,6 +372,36 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn deferring_a_repeated_decision_does_not_exclude_an_accepted_action() {
+        let root = std::env::temp_dir().join(format!("repeat-{}", Uuid::new_v4()));
+        std::fs::create_dir(&root).unwrap();
+        let lib = update(&root, None, Some(Change::Create { name: "Pilot".into() })).unwrap();
+        let id = *lib.series.keys().next().unwrap();
+        let first = add(&root, 2, "## Decisions\n- Blue");
+        let second = add(&root, 1, "## Decisions\n- Blue\n## Actions\n- Demo");
+        for session in [first, second] {
+            link_saved(&root, id, &session.to_string(), "Pilot").unwrap();
+        }
+        let data = evidence(&root, id).unwrap();
+        let decision = data.items[0].key.clone();
+        let action = data.items[1].key.clone();
+        let approval = || Approval {
+            series_id: id,
+            deferred: BTreeMap::from([(decision.clone(), BTreeSet::from([second]))]),
+            labels: BTreeMap::from([(decision.clone(), Label::Current), (action.clone(), Label::Open)]),
+            revision: data.revision.clone(),
+            comparisons: Comparisons::new(),
+            expected: None,
+        };
+        let confirm_once = || confirm(&root, approval(), Language::En).unwrap();
+        assert_eq!(confirm_once(), confirm_once());
+        let view = evidence(&root, id).unwrap().approved.unwrap();
+        assert!(view.text.lines().any(|line| line == "- Blue [M1]"));
+        assert!(view.text.lines().any(|line| line == "- Demo [M2]"));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn merge_keeps_both_sources_and_only_the_reviewed_wording_in_the_next_meeting() {
         let root = std::env::temp_dir().join(format!("series-{}", Uuid::new_v4()));
         std::fs::create_dir(&root).unwrap();
@@ -364,6 +415,7 @@ mod tests {
         let a = data.items[0].key.clone();
         let b = data.items[1].key.clone();
         let approval = |primary: &str, mode: Mode, expected| Approval {
+            deferred: Deferred::new(),
             series_id: id,
             revision: data.revision.clone(),
             expected,
@@ -431,6 +483,7 @@ mod tests {
         let full = confirm(
             &root,
             Approval {
+                deferred: Deferred::new(),
                 series_id: id,
                 comparisons: BTreeMap::new(),
                 revision: data.revision,
@@ -514,6 +567,7 @@ mod tests {
         let approve = |id| {
             let data = evidence(&root, id).unwrap();
             confirm(&root, Approval {
+                deferred: Deferred::new(),
                 series_id: id, revision: data.revision, expected: None,
                 labels: data.items.iter().map(|i| (i.key.clone(), Label::Current)).collect(),
                 comparisons: BTreeMap::new(),
@@ -578,6 +632,7 @@ mod tests {
         link_saved(&root, id, &first.to_string(), "First").unwrap();
         let data = evidence(&root, id).unwrap();
         let approval = || Approval {
+            deferred: Deferred::new(),
             series_id: id,
             comparisons: BTreeMap::new(),
             revision: data.revision.clone(),
@@ -631,6 +686,7 @@ mod tests {
         let revision = confirm(
             &root,
             Approval {
+                deferred: Deferred::new(),
                 series_id: id,
                 comparisons: BTreeMap::new(),
                 revision: updated.revision,

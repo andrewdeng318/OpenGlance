@@ -23,8 +23,8 @@ const i18n = load('i18n');
 
 test('brief review keeps the last decision when a conflict is declined and excludes unchanged claims', () => {
   const { briefUpdates, reviewedUpdate } = load('brief-updates');
-  const data = { items:['original','conflict','task','unchanged','uncertain'].map(key=>({key})),
-    approved:{labels:{original:'current',unchanged:'current'}} };
+  const data = { items:['original','conflict','task','unchanged','uncertain'].map(key=>({key,sources:[]})),
+    approved:{sourceIds:[], labels:{original:'current',unchanged:'current'}} };
   const labels = {original:'conflicting',conflict:'conflicting',task:'open',unchanged:'current',uncertain:'check'};
   const comparisons = {conflict:{primary:'original',mode:'disputed'}};
   const original = structuredClone({data, labels, comparisons});
@@ -37,6 +37,19 @@ test('brief review keeps the last decision when a conflict is declined and exclu
   assert.deepEqual(Object.keys(decision.comparisons), []);
   assert.deepEqual({data, labels, comparisons}, original);
   assert.equal(briefUpdates({...data, approved:decision},decision.labels,decision.comparisons).length, 0);
+});
+
+test('review a repeated source separately from another action in the same meeting', () => {
+  const { briefUpdates, reviewedUpdate } = load('brief-updates');
+  const { approvedItems } = load('series-api');
+  const items = [{key:'a',sources:['first','second']},{key:'b',sources:['second']}];
+  const labels = {a:'current',b:'open'};
+  const data = {items,approved:{sourceIds:['first'],labels:{a:'current'}}};
+  assert.equal(briefUpdates(data, labels, {}).length, 2);
+  const approved = {...reviewedUpdate(data,labels,{},new Set(['a'])),sourceIds:['first','second']};
+  assert.deepEqual(Array.from(approvedItems(items,approved), i=>i.sources.join()), ['first','second']);
+  assert.equal(briefUpdates({items,approved},labels,{}).length,1);
+  assert.equal(briefUpdates({items,approved:{...approved,deferred:{}}},labels,{}).length,0);
 });
 
 test('the series draft groups changed values without changing source order or approval', () => {

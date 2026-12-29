@@ -2,7 +2,7 @@ import { esc } from './dom';
 import { materialSize } from './material-selection';
 import type { ContextPack } from './types';
 import { upToDate } from './series-api';
-import { briefChanges, briefItems, followUpIds, seriesApi, type Agenda, type Book, type Edition, type Evidence, type Label } from './series-api';
+import { approvedItems, briefChanges, followUpIds, seriesApi, type Agenda, type Book, type Edition, type Evidence, type Label } from './series-api';
 
 export interface SeriesChoice {
   id: string;
@@ -108,7 +108,7 @@ export async function prepareBrief(
       check:tr('待核对','To verify')
     };
     const order:Label[]=focusId?['open','conflicting','current']:['current','open','conflicting'];
-    const rowsForBrief=briefItems(data!.items, brief.comparisons);
+    const rowsForBrief=approvedItems(data!.items, brief);
     const sections=order.map(label=>{
       const items=rowsForBrief.filter(i=>brief.labels[i.key]===label && (!subset||subset.keys.includes(i.key)) && (!focusId||label==='current'||i.sources.includes(focusId)));
       if(!items.length)return '';

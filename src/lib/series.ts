@@ -2,7 +2,7 @@
 import styles from '../styles/series.css?inline';
 import { api } from './api';
 import { briefItems, seriesApi, followUpIds, type Comparisons, type Evidence, type Label } from './series-api';
-import { briefUpdates, reviewedUpdate } from './brief-updates';
+import { addedCitations, briefUpdates, reviewedUpdate } from './brief-updates';
 import { decisionPairs, reviewDraft } from './series-comparison';
 import { mountSearch } from './series-search';
 import { mountMaterials } from './material-qa';
@@ -283,12 +283,14 @@ export async function openSeries(options: Options) {
     const updates = briefUpdates(data, labels, comparisons);
     const rows = updates.map((items, index) => {
       const disputed = items.some(i => labels[i.key] === 'conflicting');
-      const content = items.map(({ key, text, sources: ids }) => {
+      const content = items.map(item => {
+        const { key, text, sources: ids } = item;
+        const added = addedCitations(data!, item);
         const old = approved?.labels[key];
         const before = old ? names[old] : tr('新增','New');
         const refs = ids.map(s => {
           const source = sources.find(item => item.sessionId === s);
-          return `${heading(s)} · ${date(source?.startedAt)}`;
+          return `${added.includes(s)?tr('新增来源 · ','New source · '):''}${heading(s)} · ${date(source?.startedAt)}`;
         });
         const choice = comparisons[key]?.mode;
         const action = choice === 'merged' ? tr('合并来源','Merge sources') :
@@ -480,7 +482,7 @@ export async function openSeries(options: Options) {
           for (const item of updates[Number(box.value)]) rejected.add(item.key);
         }
         const next = reviewedUpdate(data, labels, comparisons, rejected);
-        await seriesApi.approve(id,data,next.labels,next.comparisons);
+        await seriesApi.approve(id,data,next.labels,next.comparisons,next.deferred);
         book=await seriesApi.book();
         await load(id);
         message=data?.approved?.text?tr('已确认。下次会议只需选择这个系列。','Approved. Choose this series at your next meeting.'):
