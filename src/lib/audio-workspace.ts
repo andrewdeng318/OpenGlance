@@ -175,7 +175,7 @@ export async function openAudioImport(saved: (outcome: ArchiveOutcome) => void, 
     catch(e) {
       const errors: Record<string,string> = {
         large:tr('录音超过 2 小时或识别结果过大，请拆分后再试。','Split long recordings or oversized responses into smaller files.'),
-        decode:tr('无法解码，请检查录音格式。','Could not decode this recording.'),
+        decode:tr('读取失败，请选择不超过 1 GB 的受支持录音文件。','Choose a supported recording up to 1 GB.'),
         file:tr('请选择支持的本地文件，最大 1 GB。','Choose a supported file up to 1 GB.'),
         destination:tr('本地地址已改变或模型无效，请检查设置后重新打开。','Check the local address and model, then reopen.'),
         speakersUnavailable:tr('服务未返回说话人分组。请检查模型，或关闭分组后重试。','No speaker groups returned. Check the model or turn grouping off and retry.'),
@@ -225,7 +225,8 @@ export async function openAudioImport(saved: (outcome: ArchiveOutcome) => void, 
     });
     try {
       running = true;
-      controls();
+      revision = undefined;
+      show();
       const candidate = await audioImport.transcribe(id,{endpoint,model,separateSpeakers});
       revision = {candidate,names:{},model};
       status.textContent = canSave ? tr('请核对转写和会议时间，确认后另存为一条新记录。','Review the text and meeting time before saving a new record.') : disabled;

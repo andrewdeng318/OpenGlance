@@ -1,14 +1,51 @@
 // Decode user-selected audio into bounded PCM blocks without writing a temporary recording.
 #import <AudioToolbox/AudioToolbox.h>
 #import <Foundation/Foundation.h>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 typedef bool (*ReceiveAudio)(void *context, const int16_t *samples, size_t count);
+typedef struct { int fd; off_t size; } AudioInput;
+
+static SInt64 input_size(void *ctx) {
+    return ((AudioInput *)ctx)->size;
+}
+
+static OSStatus read_input(void *ctx, SInt64 offset, UInt32 count, void *buffer, UInt32 *used) {
+    AudioInput *input = ctx;
+    *used = 0;
+    if (offset < 0) return kAudio_ParamError;
+    if (offset >= input->size) return noErr;
+    ssize_t n = pread(input->fd, buffer, MIN(count, input->size - offset), offset);
+    if (n < 0) return kAudioFileUnspecifiedError;
+    *used = (UInt32)n;
+    return noErr;
+}
 
 bool og_decode_audio(const char *path, void *context, ReceiveAudio receive) {
     @autoreleasepool {
-        NSURL *url = [NSURL fileURLWithFileSystemRepresentation:path isDirectory:NO relativeToURL:nil];
+        // Validate and decode the same open file. AudioToolbox never reopens a path.
+        int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+        if (fd < 0) return false;
+        struct stat before, after;
+        if (fstat(fd, &before) != 0 || !S_ISREG(before.st_mode) ||
+            before.st_size <= 0 || before.st_size > 1073741824) {
+            close(fd);
+            return false;
+        }
+        AudioInput input = { fd, before.st_size };
+        AudioFileID source = NULL;
         ExtAudioFileRef file = NULL;
-        if (!url || ExtAudioFileOpenURL((__bridge CFURLRef)url, &file) != noErr) return false;
+        if (AudioFileOpenWithCallbacks(&input, read_input, NULL, input_size, NULL, 0, &source) != noErr) {
+            close(fd);
+            return false;
+        }
+        if (ExtAudioFileWrapAudioFileID(source, false, &file) != noErr) {
+            AudioFileClose(source);
+            close(fd);
+            return false;
+        }
         AudioStreamBasicDescription format = {
             .mSampleRate = 16000,
             .mFormatID = kAudioFormatLinearPCM,
@@ -30,6 +67,11 @@ bool og_decode_audio(const char *path, void *context, ReceiveAudio receive) {
             }
         }
         ExtAudioFileDispose(file);
-        return status == noErr;
+        AudioFileClose(source);
+        bool unchanged = fstat(fd, &after) == 0 && before.st_size == after.st_size &&
+            before.st_mtimespec.tv_sec == after.st_mtimespec.tv_sec &&
+            before.st_mtimespec.tv_nsec == after.st_mtimespec.tv_nsec;
+        close(fd);
+        return status == noErr && unchanged;
     }
 }

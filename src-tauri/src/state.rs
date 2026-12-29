@@ -762,7 +762,17 @@ impl ModelClients {
                 .timeout(std::time::Duration::from_secs(90))
         };
         Self {
-            local: builder().no_proxy().build().expect("local HTTP client"),
+            local: builder()
+                .no_proxy()
+                .resolve_to_addrs(
+                    "localhost",
+                    &[
+                        std::net::SocketAddr::from(([127, 0, 0, 1], 0)),
+                        std::net::SocketAddr::from((std::net::Ipv6Addr::LOCALHOST, 0)),
+                    ],
+                )
+                .build()
+                .expect("local HTTP client"),
             remote: builder().build().expect("remote HTTP client"),
         }
     }

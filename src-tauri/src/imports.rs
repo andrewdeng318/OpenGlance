@@ -71,13 +71,12 @@ pub async fn choose_audio(
         return Ok(None);
     };
     let path = file.into_path().map_err(|_| "file")?;
-    let meta = path.symlink_metadata().map_err(|_| "file")?;
     let ext = path
         .extension()
         .and_then(|e| e.to_str())
         .unwrap_or_default()
         .to_ascii_lowercase();
-    if !meta.is_file() || meta.len() > 1_073_741_824 || !FORMATS.contains(&ext.as_str()) {
+    if !FORMATS.contains(&ext.as_str()) {
         return Err("file".into());
     }
     let name = path
@@ -139,6 +138,8 @@ pub async fn transcribe_audio(
         if recording.job.is_some() {
             return Err("busy".into());
         }
+        // A confirmed retry invalidates the unsaved revision even if the new job fails.
+        recording.candidate = None;
         recording.job = Some(cancel.clone());
         recording.samples.clone()
     };
