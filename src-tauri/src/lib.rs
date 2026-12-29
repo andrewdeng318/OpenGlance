@@ -1,3 +1,4 @@
+mod agenda;
 mod ai;
 mod archive;
 mod audio;
@@ -130,6 +131,7 @@ async fn build_snapshot(app: &AppHandle, state: &Arc<AppState>) -> AppSnapshot {
     let mut local = guard.settings.clone();
     local.model_mode = state::ModelMode::Local;
     AppSnapshot {
+        question_scope: ai::QuestionScope::current(&guard),
         local_destination: context::current_llm_destination(&local),
         template: guard.template().cloned(),
         version: app.package_info().version.to_string(),
@@ -929,11 +931,14 @@ async fn end_session(
 #[tauri::command]
 async fn ask_question(
     app: AppHandle,
+    window: WebviewWindow,
     state: State<'_, Arc<AppState>>,
     question: String,
     include_transcript: bool,
+    scope: ai::QuestionScope,
 ) -> Result<AnswerRecord, String> {
-    ai::ask_llm(app, state.inner().clone(), question, include_transcript).await
+    require_overlay_window(&window)?;
+    ai::ask_llm(app, state.inner().clone(), question, include_transcript, ai::QuestionOrigin::Manual(scope)).await
 }
 
 #[tauri::command]
@@ -987,13 +992,12 @@ async fn ask_snapshot_question(
     include_transcript: bool,
 ) -> Result<AnswerRecord, String> {
     require_overlay_window(&window)?;
-    ai::ask_llm_with_snapshot(
+    ai::ask_llm(
         app,
         state.inner().clone(),
-        snapshot_id,
-        expected_destination_key,
         question,
         include_transcript,
+        ai::QuestionOrigin::Snapshot(ai::SnapshotRequest { snapshot_id, expected_destination_key }),
     )
     .await
 }
