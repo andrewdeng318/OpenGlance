@@ -306,8 +306,7 @@ async fn toggle_overlay_internal(app: &AppHandle, state: &Arc<AppState>) -> Resu
     let win = app.get_webview_window("overlay").ok_or("Overlay window not available.")?;
     if win.is_visible().unwrap_or(false) {
         set_click_through_internal(app, state, None).await?;
-        win.hide().map_err(|e| e.to_string())?;
-        state.dictation.discard(Some("overlay"), None);
+        state.dictation.hide(&win).await.map_err(|e| e.to_string())?;
         state.inner.lock().await.overlay_visible = false;
         broadcast_snapshot(app, state);
     } else {
@@ -628,7 +627,7 @@ async fn end_session_internal(
     if navigate_after_save || !save {
         let _ = set_click_through_internal(app, state, None).await;
         if let Some(ov) = app.get_webview_window("overlay") {
-            let _ = ov.hide();
+            let _ = state.dictation.hide(&ov).await;
         }
         state.inner.lock().await.overlay_visible = false;
     }
@@ -916,8 +915,7 @@ async fn show_overlay(app: AppHandle, state: State<'_, Arc<AppState>>) -> Result
 async fn hide_overlay(app: AppHandle, state: State<'_, Arc<AppState>>) -> Result<(), String> {
     set_click_through_internal(&app, state.inner(), None).await?;
     if let Some(win) = app.get_webview_window("overlay") {
-        win.hide().map_err(|e| e.to_string())?;
-        state.dictation.discard(Some("overlay"), None);
+        state.dictation.hide(&win).await.map_err(|e| e.to_string())?;
     }
     state.inner.lock().await.overlay_visible = false;
     broadcast_snapshot(&app, state.inner());
@@ -1429,7 +1427,7 @@ async fn recover_open_meeting(app: AppHandle, state: Arc<AppState>, quitting: bo
     let ended = matches!(inner.session_phase, SessionPhase::Idle | SessionPhase::Ended);
     drop(inner);
     if ended {
-        let _ = win.hide();
+        let _ = state.dictation.hide(&win).await;
         state.inner.lock().await.overlay_visible = false;
         present_main(&app);
     } else if same {
@@ -1585,17 +1583,20 @@ pub fn run() {
                 if matches!(window.label(), "main" | "overlay") {
                     // Keep the webviews and their unsaved drafts available on Dock reopen.
                     api.prevent_close();
-                    let _ = window.hide();
-                    window.state::<Arc<AppState>>().dictation.discard(Some(window.label()), None);
                     if window.label() == "overlay" {
                         resume_pointer(window.app_handle());
-                        let app = window.app_handle().clone();
-                        tauri::async_runtime::spawn(async move {
-                            let state = app.state::<Arc<AppState>>();
-                            state.inner.lock().await.overlay_visible = false;
-                            broadcast_snapshot(&app, state.inner());
-                        });
                     }
+                    let app = window.app_handle().clone();
+                    let label = window.label().to_owned();
+                    tauri::async_runtime::spawn(async move {
+                        let state = app.state::<Arc<AppState>>();
+                        if let Some(win) = app.get_webview_window(&label) {
+                            if state.dictation.hide(&win).await.is_ok() && label == "overlay" {
+                                state.inner.lock().await.overlay_visible = false;
+                                broadcast_snapshot(&app, state.inner());
+                            }
+                        }
+                    });
                 }
             }
         })
@@ -1609,6 +1610,7 @@ pub fn run() {
             dictation::reserve_dictation,
             dictation::start_dictation,
             dictation::stop_dictation,
+            dictation::claim_dictation,
             dictation::cancel_dictation,
             open_system_settings,
             list_audio_devices,

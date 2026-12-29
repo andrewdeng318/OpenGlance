@@ -376,7 +376,8 @@ fn mic_route_changed(
 
 pub(crate) fn microphone_stream(
     preferred_device: &Option<String>,
-    deliver: impl Fn(Vec<f32>, u32) + Send + 'static,
+    tap: Arc<crate::dictation::Tap>,
+    deliver: impl Fn(u64, Vec<f32>, u32) + Send + 'static,
 ) -> Result<(cpal::Stream, cpal::Device, u32, Arc<AtomicBool>), &'static str> {
     let device = find_device(preferred_device).ok_or("device_disconnected")?;
     let supported = device.default_input_config().map_err(|_| "input_failed")?;
@@ -395,8 +396,9 @@ pub(crate) fn microphone_stream(
             device.build_input_stream(
                 &config,
                 move |data: &[f32], _| {
+                    let epoch = tap.epoch();
                     let mono = to_mono_f32(data, channels);
-                    deliver(mono, input_rate);
+                    deliver(epoch, mono, input_rate);
                 },
                 err_fn,
                 None,
@@ -406,6 +408,7 @@ pub(crate) fn microphone_stream(
             device.build_input_stream(
                 &config,
                 move |data: &[i16], _| {
+                    let epoch = tap.epoch();
                     let mono = data
                         .chunks(channels.max(1))
                         .map(|frame| {
@@ -413,7 +416,7 @@ pub(crate) fn microphone_stream(
                             sum / frame.len().max(1) as f32
                         })
                         .collect();
-                    deliver(mono, input_rate);
+                    deliver(epoch, mono, input_rate);
                 },
                 err_fn,
                 None,
@@ -423,6 +426,7 @@ pub(crate) fn microphone_stream(
             device.build_input_stream(
                 &config,
                 move |data: &[u16], _| {
+                    let epoch = tap.epoch();
                     let mono = data
                         .chunks(channels.max(1))
                         .map(|frame| {
@@ -433,7 +437,7 @@ pub(crate) fn microphone_stream(
                             sum / frame.len().max(1) as f32
                         })
                         .collect();
-                    deliver(mono, input_rate);
+                    deliver(epoch, mono, input_rate);
                 },
                 err_fn,
                 None,
@@ -455,9 +459,9 @@ fn read_cpal_input(
     let drops = Arc::new(AtomicU64::new(0));
     let drops_cb = drops.clone();
     let tap = state.dictation.clone();
-    let (stream, device, input_rate, stream_err_flag) = microphone_stream(preferred_device, move |mono, rate| {
+    let (stream, device, input_rate, stream_err_flag) = microphone_stream(preferred_device, tap.clone(), move |epoch, mono, rate| {
         // Split at the device callback, before queued samples can become meeting turns.
-        if channel == "microphone" && tap.route(None, &mono, rate) { return; }
+        if channel == "microphone" && tap.route(epoch, None, &mono, rate) { return; }
         if tx.try_send(mono).is_err() { drops_cb.fetch_add(1, Ordering::Relaxed); }
     })?;
     if stop_flag.load(Ordering::Acquire) { return Ok(false); }

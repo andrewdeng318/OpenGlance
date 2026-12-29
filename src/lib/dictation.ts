@@ -11,6 +11,7 @@ interface Take {
   phase: 'opening' | 'listening' | 'processing';
   shared: boolean;
   start: number;
+  expired: boolean;
 }
 
 // Keep a single controller across overlay re-renders. Project panels own theirs
@@ -99,11 +100,15 @@ export function questionVoice() {
       const text = (await invoke<string>('stop_dictation', { id: job.id })).replace(/[\r\n]+/g, ' ').trim();
       if (!current(job)) return;
       if (!text) return failed(job, 'empty');
+      const claimedAt = Date.now();
+      const visible = await invoke<boolean>('claim_dictation', { id: job.id });
+      if (!current(job)) return;
+      if (!visible || document.hidden || Math.abs(Date.now() - claimedAt) >= 500) return reset();
       if (input.maxLength >= 0 && job.draft.length + text.length - (job.to - job.from) > input.maxLength) {
         return failed(job, 'length');
       }
-      reset();
       input.setRangeText(text, job.from, job.to, 'end');
+      reset();
       input.dispatchEvent(new Event('input', { bubbles: true }));
       input.focus();
     } catch (err) { failed(job, err); }
@@ -113,7 +118,7 @@ export function questionVoice() {
     if (take || input.disabled || !input.isConnected) return;
     const job: Take = {
       id: crypto.randomUUID(), draft: input.value, from: input.selectionStart ?? input.value.length,
-      to: input.selectionEnd ?? input.value.length, phase: 'opening', shared: false, start: 0,
+      to: input.selectionEnd ?? input.value.length, phase: 'opening', shared: false, start: 0, expired: false,
     };
     take = job;
     error = '';
@@ -125,17 +130,22 @@ export function questionVoice() {
     observer = new MutationObserver(() => current(job));
     observer.observe(scope, { childList: true, subtree: true });
     try {
-      const off = await listen<string>('dictation-limit', e => {
-        if (e.payload === job.id) void stop(job);
+      const off = await listen<['reset' | 'limit', string | null]>('dictation-control', e => {
+        if (take !== job) return;
+        if (e.payload[0] === 'reset') return reset();
+        if (e.payload[1] !== job.id) return;
+        job.expired = true;
+        void stop(job);
       });
       if (!current(job)) return off();
       unlisten = off;
       await invoke('reserve_dictation', { id: job.id });
       if (!current(job)) return release(job.id);
+      job.start = performance.now();
       job.shared = await invoke<boolean>('start_dictation', { id: job.id });
       if (!current(job)) return release(job.id);
       job.phase = 'listening';
-      job.start = performance.now();
+      if (job.expired || performance.now() - job.start >= 30000) return void stop(job);
       paint(true);
       timer = window.setInterval(() => {
         if (!current(job)) return;
