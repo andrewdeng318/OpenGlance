@@ -47,6 +47,8 @@ test('formatting, different subjects, a single source and already reviewed terms
     ['成本 ¥1,500.00', 'a'], ['成本 ¥1500', 'b'], ['本地成本 ¥1200', 'b'],
     ['Ship 2027/1/2', 'a'], ['Ship 2027-01-02', 'b'],
     ['Model A15', 'a'], ['Model A20', 'b'], ['Rate 5%', 'a'], ['Rate 7%', 'a'],
+    ['Tax .5%', 'a'], ['Tax .50%', 'b'], ['Tax 0.5%', 'b'],
+    ['SKU2027-01-02-A', 'a'], ['SKU2027-01-03-A', 'b'],
   ].map(([text, source], key) => ({ key: String(key), text, sources: [source], heading: 'Actions' }));
   assert.deepEqual(Object.values(reviewDraft({ items }).labels), Array(items.length).fill('open'));
   items[8].sources = ['b'];

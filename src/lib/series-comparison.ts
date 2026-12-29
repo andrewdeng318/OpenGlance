@@ -14,7 +14,7 @@ function comparable(item: Item) {
   const parts: string[] = [];
   const values: string[] = [];
   let start = 0;
-  const tokens = /(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})日?|(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?/g;
+  const tokens = /(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})日?|(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|\.\d+/g;
   for (const m of text.matchAll(tokens)) {
     const offset = m.index;
     const end = offset + m[0].length;
@@ -24,12 +24,13 @@ function comparable(item: Item) {
     const unit = /^(?:[%元万亿年月日天周秒]|小时|分钟|个月|(?:days?|weeks?|months?|years?|hours?|minutes?|seconds?|USD|EUR|CNY|RMB)\b)/i.test(right);
     const date = m[1] !== undefined;
     if (!money && !unit && !date) continue;
+    if (date && /[a-z0-9_-]/i.test(text.charAt(offset - 1) + text.charAt(end))) continue;
     parts.push(text.slice(start, offset).trim(), date ? 'date' : 'quantity');
     if (date) {
       values.push(m.slice(1).map(Number).join('-'));
     } else {
       const [whole, fraction = ''] = m[0].replaceAll(',', '').split('.');
-      values.push(whole.replace(/^0+(?=\d)/, '') + '.' + fraction.replace(/0+$/, ''));
+      values.push((whole || '0').replace(/^0+(?=\d)/, '') + '.' + fraction.replace(/0+$/, ''));
     }
     start = end;
   }
