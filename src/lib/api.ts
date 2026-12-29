@@ -19,6 +19,9 @@ import type {
   SaveContextPackInput,
   SaveContextPackResult,
   SessionSummary,
+  SavedDetail,
+  MeetingReview,
+  ReviewAction,
   Settings,
   TranscriptSegment,
 } from './types';
@@ -48,7 +51,7 @@ export const api = {
   startSession: () => invoke<void>('start_session'),
   pauseSession: () => invoke<void>('pause_session'),
   resumeSession: () => invoke<void>('resume_session'),
-  endSession: (save: boolean) => invoke<ArchiveOutcome | null>('end_session', { save }),
+  endSession: (save: boolean, sessionId: string) => invoke<ArchiveOutcome | null>('end_session', { save, sessionId }),
   askQuestion: (question: string, includeTranscript: boolean) =>
     invoke<AnswerRecord>('ask_question', { question, includeTranscript }),
   captureSnapshot: () => invoke<PendingSnapshotPreview>('capture_snapshot'),
@@ -65,6 +68,12 @@ export const api = {
   togglePinAnswer: (answerId: string) => invoke<boolean>('toggle_pin_answer', { answerId }),
   saveCurrentSession: () => invoke<ArchiveOutcome>('save_current_session'),
   listSavedSessions: () => invoke<SessionSummary[]>('list_saved_sessions'),
+  readSavedSession: (sessionId: string) => invoke<SavedDetail>('read_saved_session', { sessionId }),
+  updateReview: (request: {
+    sessionId: string; requestId: string; fingerprint: string; revision: string;
+    destinationKey: string; cloudConfirmed: boolean; action: ReviewAction;
+  }) => invoke<MeetingReview>('update_review', { request }),
+  cancelReview: (sessionId: string, requestId: string) => invoke<void>('cancel_review', { sessionId, requestId }),
   deleteSavedSession: (sessionId: string) => invoke<boolean>('delete_saved_session', { sessionId }),
   listContextPacks: () => invoke<ContextPack[]>('list_context_packs'),
   previewContextPack: (content: string) => invoke<ContextPreview>('preview_context_pack', { content }),
@@ -82,14 +91,16 @@ export const api = {
     return typeof res === 'string' ? res : null;
   },
   startDragging: () => getCurrentWindow().startDragging(),
+  onMeetingQuit: (cb: (sessionId: string) => void): Promise<UnlistenFn> =>
+    listen<string>('meeting-quit-requested', (e) => cb(e.payload)),
   onSnapshot: (cb: (snap: AppSnapshot) => void): Promise<UnlistenFn> =>
     listen<AppSnapshot>('app-snapshot', (e) => cb(e.payload)),
   onAudioLevels: (cb: (levels: AudioLevels) => void): Promise<UnlistenFn> =>
     listen<AudioLevels>('audio-levels', (e) => cb(e.payload)),
   onAudioNotice: (cb: (note: { channel: string; message: string }) => void): Promise<UnlistenFn> =>
     listen('audio-notice', (e) => cb(e.payload as { channel: string; message: string })),
-  onTranscriptSegment: (cb: (seg: TranscriptSegment) => void): Promise<UnlistenFn> =>
-    listen<TranscriptSegment>('transcript-segment', (e) => cb(e.payload)),
+  onTranscriptSegment: (cb: (seg: TranscriptSegment, sessionId: string) => void): Promise<UnlistenFn> =>
+    listen<{ segment: TranscriptSegment; sessionId: string }>('transcript-segment', (e) => cb(e.payload.segment, e.payload.sessionId)),
   onAiState: (
     cb: (payload: {
       requestId: string;

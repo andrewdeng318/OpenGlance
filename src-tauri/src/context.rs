@@ -32,7 +32,7 @@ pub fn context_packs_path(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(base.join("context_packs.json"))
 }
 
-fn atomic_write_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
+pub(crate) fn atomic_write_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let parent = path
         .parent()
         .ok_or_else(|| format!("Invalid target path: {}", path.display()))?;
@@ -589,22 +589,22 @@ mod tests {
 
     #[test]
     fn redacts_multi_field_quoted_spaced_and_is_idempotent() {
-        let raw = concat!(
+        let sample = format!("sk-{}", "x".repeat(16));
+        let raw = format!("{}Key: {sample}", concat!(
             "api_key=sk-proj-exampleSecretKey123456, password=\"my secret pass\"; ",
             "token='abc 12345'\n",
             "{\"client_secret\": \"top secret val\", \"bearer_note\": \"keep\"}\n",
             "Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.abcdef\n",
             "Note: keep normal text and token budget 4000\n",
-            "Key: sk-1234567890abcdef"
-        );
-        let (once, count_once) = redact_secrets(raw);
+        ));
+        let (once, count_once) = redact_secrets(&raw);
         assert_eq!(count_once, 6);
         assert!(!once.contains("exampleSecretKey123456"));
         assert!(!once.contains("my secret pass"));
         assert!(!once.contains("abc 12345"));
         assert!(!once.contains("top secret val"));
         assert!(!once.contains("eyJhbGciOiJIUzI1NiJ9"));
-        assert!(!once.contains("sk-1234567890abcdef"));
+        assert!(!once.contains(&sample));
         assert!(once.contains("keep normal text and token budget 4000"));
         assert!(once.contains("\"my secret pass\"") == false);
         assert!(once.contains("\"[REDACTED_SECRET]\""));
@@ -619,7 +619,7 @@ mod tests {
 
     #[test]
     fn estimates_budget_without_silent_truncation() {
-        let repeated = "信达迁移 UAT validation ".repeat(600);
+        let repeated = "示例迁移 UAT validation ".repeat(600);
         let preview = preview_content(&repeated).unwrap();
         assert!(preview.estimated_tokens > CONTEXT_TOKEN_BUDGET);
         assert!(preview.over_budget);

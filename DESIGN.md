@@ -1,0 +1,23 @@
+# OpenGlance desktop design
+
+OpenGlance helps people follow a conversation, ask a question, and revisit a saved meeting. Follow [Apple Human Interface Guidelines](https://developer.apple.com/design/human-interface-guidelines/) for macOS window conventions and keyboard controls. The dimensions here are project decisions for a compact Tauri window. The reference concept and the December 29 Helium design brief inform the layout.
+
+## Visual system
+
+- Use the existing theme in `src/styles/tokens.css`. Light is the initial preference. Support dark and system appearance. Use `--font-sans` for 13px body text at 1.5 line height, 11–12px metadata, and tabular time. Use `--font-mono` for technical identifiers.
+- Use `--overlay-text-bg`, `--surface-1`, `--win-divider`, `--text-1` and `--text-2` for surfaces, rules and type. Use accent for primary actions, emerald for live recording, amber for paused or incomplete, and rose for errors. Pair color with text or icons.
+- Use a 16px window radius, 6–8px controls, 4–8px gaps, 10–12px gutters and the existing overlay shadow. Keep 24px buttons and visible keyboard focus. Respect reduced motion, contrast and transparency preferences.
+
+## Interactions
+
+- At 520×440, use a 42px status row and 34px action row. Preserve the 10px keyboard-operable splitter. Keep both panes visible down to 340px. Hide secondary labels before losing controls. Show elapsed active time and both channel indicators. Keep a visible restore action in the collapsed window.
+- Keep the last answer readable under a waiting indicator. Distinguish streaming, cancellation and failure. Preserve input, transcript inclusion choice and scroll position through updates. Keep the snapshot destination, scope and confirmation accessible in a short window.
+- Protect open meetings from accidental quit. Restore an interactive overlay, focus Cancel in the existing end row and let Escape dismiss it. Confirm discarding separately. Never present a second prompt while saving.
+- Saving keeps the meeting open. Save and end opens the exact local record. An unsuccessful write preserves the paused session. Reading history and drafting a context pack must not invoke a model. Show a back action and require explicit confirmation before removing a saved session.
+- Keep the provider catalog separate from manually entered model IDs. Support keyboard selection, empty discovery, slow connections and stale responses.
+- Refresh permission indicators on focus without requesting access. Preserve the last known indicators on check failure and offer a retry. Keep microphone access separate from system audio and snapshots. Only show the request action when access is missing.
+- In a saved meeting, show the back action, time, archive result, editable notes, scoped follow-ups and original evidence in that order. Place the model and scope next to the action. Require one-time confirmation for each cloud request and never restore that confirmation from a draft. Keep unsaved edits with the corresponding meeting in memory only.
+
+## Acceptance
+
+Use synthetic sessions with distinct IDs and long labels. Exercise 340, 400 and 520px overlays, light and dark, plus the 760px minimum preferences window. Verify keyboard and pointer resizing, pending requests, archive navigation, empty states and failures. Browser results do not establish macOS capture permissions, microphone behavior or native signing.

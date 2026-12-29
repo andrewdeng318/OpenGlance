@@ -55,6 +55,7 @@ export interface Settings {
   mirrorFolder: string | null;
   saveTranscripts: boolean;
   saveAnswers: boolean;
+  autoLocalSummary: boolean;
   snapshotConfirmBeforeSend: boolean;
   snapshotArchiveMode: SnapshotArchiveMode;
 
@@ -182,6 +183,7 @@ export interface AppSnapshot {
   settings: Settings;
   sessionPhase: SessionPhase;
   sessionId: string | null;
+  recordingElapsedMs: number;
   segments: TranscriptSegment[];
   answers: AnswerRecord[];
   aiStatus: AiRequestStatus;
@@ -252,9 +254,37 @@ export interface ArchiveOutcome {
   mirrorExcludedSnapshots?: boolean;
   mirrorError?: string | null;
   snapshotError?: string | null;
+  transcriptionIssue?: 'timeout' | 'failed' | 'interrupted' | null;
   missingFormat?: boolean;
   localWriteError?: string | null;
 }
+
+export type ReviewScope = 'summary' | 'transcript' | 'all';
+export type ReviewAction =
+  | { kind: 'summarize'; automatic: boolean }
+  | { kind: 'ask'; scope: ReviewScope; question: string }
+  | { kind: 'edit'; text: string };
+
+export interface MeetingReview {
+  sessionId: string;
+  revision: string;
+  summary: string;
+  model: string;
+  edited: boolean;
+  followups: { question: string; answer: string; scope: ReviewScope; model: string }[];
+}
+
+export type SavedDetail = { fingerprint: string; review: MeetingReview | null } & (
+  | { format: 'markdown'; data: string }
+  | { format: 'json'; data: {
+      sessionId: string;
+      startedAt: string;
+      endedAt: string | null;
+      transcriptionIssue?: ArchiveOutcome['transcriptionIssue'];
+      segments: TranscriptSegment[];
+      answers: AnswerRecord[];
+      snapshots: { capturedAt: string; appName: string; windowTitle: string; question: string; observations: string }[];
+    } });
 
 export interface SessionSummary {
   sessionId: string;

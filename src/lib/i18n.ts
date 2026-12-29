@@ -31,11 +31,11 @@ export const I18N = {
     permTitle: 'macOS Permissions',
     permSub: 'Grant only what you need. Recording never starts automatically.',
     screenTitle: 'Screen Recording / System Audio',
-    screenDesc: 'Used only to capture system meeting audio playback when you start a session. Window sharing exclusion is a separate best-effort setting.',
+    screenDesc: 'Used for native system audio when selected and for snapshots you request. Your microphone has separate permission.',
     micTitle: 'Microphone',
     micDesc: 'Captures your voice locally or sends audio only to your explicitly configured STT endpoint.',
     permGranted: 'Granted',
-    permNotGranted: 'Not granted',
+    permNotGranted: 'Access not detected',
     permDenied: 'Denied',
     permNotDetermined: 'Not requested',
     permRestricted: 'Restricted',
@@ -43,7 +43,10 @@ export const I18N = {
     requestPerm: 'Request',
     openSettings: 'System Settings',
     recheck: 'Re-check',
-    permRestartHint: 'macOS may require relaunching OpenGlance after granting Screen Recording permission. Manual path: System Settings -> Privacy & Security.',
+    checking: 'Checking…',
+    checkFailed: 'Check failed. Retry to refresh the last known status.',
+    lastCheck: (time: string) => `Checked at ${time}`,
+    permRestartHint: 'Checks again when you return from System Settings without starting capture. If access is still missing, finish your meeting before reopening OpenGlance.',
     modelsTitle: 'Audio & AI Models',
     modelsSub: 'Default is Local Only. No silent fallback to cloud services.',
     modeLocal: 'Local Only',
@@ -58,9 +61,16 @@ export const I18N = {
     sysAudioMode: 'System audio source',
     sysDisabled: 'Disabled (Microphone only)',
     sysLoopback: 'Virtual Loopback (e.g. BlackHole)',
-    sysSck: 'ScreenCaptureKit (planned)',
+    sysSck: 'Native macOS system audio',
     loopbackSelect: 'Loopback device',
-    sckPendingNote: 'Native ScreenCaptureKit system audio streaming is not wired in v0.1.0 yet. Choose a virtual loopback device or stay microphone-only.',
+    sckNote: 'Captures audio playing on this Mac during a session. No video is saved. Audio goes to your configured speech service.',
+    sckPermission: 'System audio unavailable. Check Screen Recording permission in System Settings. Microphone access is independent.',
+    sckFailed: 'System audio stopped. Check access and the display, then pause and resume to retry.',
+    sckFormat: 'Unsupported system audio format. Check the output device or select a loopback device.',
+    dismissNotice: 'Dismiss message',
+    audioDisconnected: 'Input disconnected. Reconnect, then pause and resume.',
+    audioInputFailed: 'Cannot open the audio input. Check your device and permissions.',
+    audioInputFormat: 'Unsupported input format. Select another audio device.',
     sttTitle: 'Speech-to-Text (STT)',
     cloudSttTitle: 'Cloud Speech-to-Text (STT)',
     localLlmTitle: 'Local LLM (OpenAI-compatible)',
@@ -76,6 +86,12 @@ export const I18N = {
     keyConfigured: (origin: string) => `Configured in Keychain for ${origin} (value is never returned to UI).`,
     keyMissing: 'No API key stored for this provider and origin.',
     testConn: 'Test Connection',
+    discoverModels: 'Test & load models',
+    listedModels: (n: number) => `From provider (${n})`,
+    modelExamples: 'Examples · load models to see available IDs',
+    modelManual: 'Manual ID',
+    modelEmpty: 'No models returned. Enter a model ID manually.',
+    modelFilter: 'Filter models',
     testing: 'Testing…',
     dataFlowTitle: 'Data Flow Disclosure',
     cloudAckLabel: 'I understand that Cloud/Hybrid mode sends selected prompts, transcript context, or audio to the configured HTTPS endpoint.',
@@ -99,6 +115,8 @@ export const I18N = {
     saveScope: 'What to save',
     saveTx: 'Transcript segments',
     saveAns: 'AI questions & answers',
+    autoLocalSummary: 'Summarize on Save & End in Local Only mode',
+    noteSource: 'AI meeting notes',
     snapshotArchiveLabel: 'Screenshot archiving',
     snapshotArchiveImage: 'Save image + summary (local only)',
     snapshotArchiveSummary: 'Summary text only (no image file)',
@@ -111,6 +129,22 @@ export const I18N = {
     clearFolder: 'Clear',
     savedSessions: 'Saved Sessions',
     noSessions: 'No saved sessions yet.',
+    openSaved: 'View meeting',
+    backSessions: 'Back to meetings',
+    savedTranscript: 'Saved transcript',
+    savedAnswers: 'Questions and answers',
+    savedSnapshots: 'Window observations',
+    meetingDraft: 'Create context draft',
+    draftBusy: 'Save or discard your current context draft first.',
+    draftLarge: 'This transcript exceeds 200 KB. Copy a shorter excerpt into a context pack.',
+    draftScope: 'Only the transcript is copied. Review the draft before saving or attaching it.',
+    readError: 'Could not open this local record. Return to the list and refresh.',
+    listError: 'Could not load the saved meetings. Try refreshing.',
+    reading: 'Opening local record…',
+    emptyDetail: 'No transcript, answers or observations were saved for this meeting.',
+    confirmDelete: 'Delete the local meeting, notes and follow-ups?',
+    deleteFailed: 'Could not delete this local record. Refresh and try again.',
+    localMeeting: 'Meeting',
     justSavedBadge: 'Just saved',
     sessionCounts: (tx: number, ans: number, snap: number) =>
       snap > 0 ? `${tx} tx · ${ans} ans · ${snap} snap` : `${tx} tx · ${ans} ans`,
@@ -157,14 +191,20 @@ export const I18N = {
     ovDiscardEnd: 'Discard',
     ovCancel: 'Cancel',
     ovEndPrompt: 'End this session?',
+    ovQuitPrompt: 'End before quitting?',
+    ovConfirmDiscard: 'Discard unsaved changes?',
     ovNoSegments: 'No transcript yet. Start a session or ask a question directly below.',
     ovIdle: 'Ready. Press Start session to monitor audio, or type a question below.',
-    ovWaiting: 'Waiting for model response…',
+    ovWaiting: 'Question received. Generating an answer…',
+    ovPrevious: 'Previous answer',
+    ovRetryEdit: 'Edit question',
+    ovIncludeShort: 'Transcript',
+    ovNoTranscript: 'Transcript excluded',
     ovStreaming: 'Streaming answer…',
     ovDone: 'Completed',
     ovCancelled: 'Cancelled — partial answer kept',
     ovFailed: 'Request failed',
-    ovAskPlaceholder: 'Ask a question (Cmd/Ctrl+Enter or Send)…',
+    ovAskPlaceholder: 'Ask a follow-up…',
     ovIncludeTx: 'Include transcript',
     ovSend: 'Send',
     ovStopGen: 'Stop',
@@ -174,8 +214,12 @@ export const I18N = {
     ovPinned: 'Pinned',
     ovSaveNow: 'Save',
     ovJumpLatest: 'Jump to latest',
-    ovTranscriptLabel: 'Transcript',
-    ovAnswerLabel: 'Answer',
+    ovTranscriptLabel: 'Live transcript',
+    ovWaitingFinal: 'Waiting for transcript…',
+    ovIncomplete: 'Some audio was not transcribed. Notes may be incomplete.',
+    ovFinalizing: 'Audio stopped. Finalizing (≤8s)…',
+    ovSttFailure: 'Transcription failed. Check your speech service and model.',
+    ovAnswerLabel: 'AI answer',
     ovSplitLabel: 'Resize transcript and answer',
     ovSplitValue: (percent: number) => `Transcript ${percent}%`,
     ovPhase: {
@@ -183,7 +227,7 @@ export const I18N = {
       starting: 'Starting',
       active: 'Listening',
       paused: 'Paused',
-      stopping: 'Stopping',
+      stopping: 'Saving…',
       ended: 'Ended',
     },
     chMic: 'Microphone',
@@ -220,6 +264,9 @@ export const I18N = {
     ctxEditorTitleNew: 'New Context Pack',
     ctxEditorTitleEdit: 'Edit Context Pack',
     ctxBackLibrary: 'Back to Library',
+    ctxResume: 'Resume draft',
+    ctxDiscard: 'Discard draft',
+    ctxDiscardConfirm: 'Discard unsaved edits?',
     ctxFieldTitle: 'Title',
     ctxFieldTitlePlaceholder: 'e.g. Singapore UAT Migration Brief',
     ctxFieldSource: 'Source label',
@@ -291,11 +338,11 @@ export const I18N = {
     permTitle: 'macOS 权限',
     permSub: '仅按需授权。软件不会在启动时自动录音。',
     screenTitle: '屏幕录制 / 系统音频',
-    screenDesc: '仅用于在你主动开始会话时采集系统播放的会议音频。窗口共享排除属于独立且尽力而为的机制。',
+    screenDesc: '用于你选择的原生系统声音和主动抓图。麦克风权限单独管理。',
     micTitle: '麦克风',
     micDesc: '仅在你开始会话后采集语音，送往本机或你明确配置的语音识别端点。',
     permGranted: '已授权',
-    permNotGranted: '未授权',
+    permNotGranted: '未检测到授权',
     permDenied: '已拒绝',
     permNotDetermined: '尚未请求',
     permRestricted: '受系统限制',
@@ -303,7 +350,10 @@ export const I18N = {
     requestPerm: '请求授权',
     openSettings: '打开系统设置',
     recheck: '重新检测',
-    permRestartHint: '授予屏幕录制权限后可能需要重启 OpenGlance 才生效。手动路径：系统设置 -> 隐私与安全性。',
+    checking: '检查中…',
+    checkFailed: '本次检查失败，已保留上次状态，请重试。',
+    lastCheck: (time: string) => `上次检查 ${time}`,
+    permRestartHint: '从系统设置返回后自动检查，不会开始录音。若已开启却仍未生效，请在会议结束后重新打开 OpenGlance。',
     modelsTitle: '音频与 AI 模型',
     modelsSub: '默认「仅本地」。本地服务离线时绝不会静默切换到云端。',
     modeLocal: '仅本地',
@@ -318,9 +368,16 @@ export const I18N = {
     sysAudioMode: '系统音频来源',
     sysDisabled: '关闭（仅麦克风）',
     sysLoopback: '虚拟回环设备（如 BlackHole）',
-    sysSck: 'ScreenCaptureKit（规划中）',
+    sysSck: 'macOS 原生系统声音',
     loopbackSelect: '回环设备',
-    sckPendingNote: 'v0.1.0 暂未接入原生 ScreenCaptureKit 音频流，请先选用虚拟回环设备或保持仅麦克风模式。',
+    sckNote: '会话期间采集这台 Mac 播放的声音，送往你配置的语音识别服务。不会保存屏幕视频。',
+    sckPermission: '无法采集系统声音，请检查「屏幕录制」权限。麦克风权限独立管理。',
+    sckFailed: '系统声音采集中断。请检查权限和显示器，再暂停并继续会话重试。',
+    sckFormat: '系统音频格式不受支持，请检查输出设备或选择回环设备。',
+    dismissNotice: '关闭提示',
+    audioDisconnected: '输入已断开。重连后请暂停再继续。',
+    audioInputFailed: '无法打开音频输入，请检查设备和权限。',
+    audioInputFormat: '不支持当前输入格式，请更换音频设备。',
     sttTitle: '语音转写 (STT)',
     cloudSttTitle: '云端语音转写 (STT)',
     localLlmTitle: '本地 LLM (OpenAI 兼容)',
@@ -336,6 +393,12 @@ export const I18N = {
     keyConfigured: (origin: string) => `已为 ${origin} 存入钥匙串（明文永不回传界面）。`,
     keyMissing: '当前供应商与端点 origin 尚未保存密钥。',
     testConn: '测试连接',
+    discoverModels: '测试连接并加载模型',
+    listedModels: (n: number) => `服务返回的模型（${n}）`,
+    modelExamples: '示例模型 · 测试连接后查看可用列表',
+    modelManual: '手动输入 ID',
+    modelEmpty: '服务未返回模型列表，可以手动输入模型 ID。',
+    modelFilter: '搜索模型',
     testing: '测试中…',
     dataFlowTitle: '数据去向说明',
     cloudAckLabel: '我已了解云端/混合模式会将选中的问题、转写上下文或音频发送到所配置的 HTTPS 端点。',
@@ -359,6 +422,8 @@ export const I18N = {
     saveScope: '保存内容',
     saveTx: '转写片段',
     saveAns: 'AI 问题与回答',
+    autoLocalSummary: '仅本地模式下，保存并结束时自动生成纪要',
+    noteSource: 'AI 会议纪要',
     snapshotArchiveLabel: '截图归档策略',
     snapshotArchiveImage: '仅本机保存截图 + 要点',
     snapshotArchiveSummary: '仅保存文字要点（不存图片文件）',
@@ -371,6 +436,22 @@ export const I18N = {
     clearFolder: '清除',
     savedSessions: '已保存会话',
     noSessions: '暂无已保存会话。',
+    openSaved: '查看详情',
+    backSessions: '返回会议列表',
+    savedTranscript: '会议转写',
+    savedAnswers: '问答记录',
+    savedSnapshots: '抓图记录',
+    meetingDraft: '转为上下文草稿',
+    draftBusy: '请先保存或放弃正在编辑的上下文草稿。',
+    draftLarge: '转写超过 200 KB，请复制需要的段落到上下文包。',
+    draftScope: '只复制转写内容，检查草稿后再决定是否保存或挂载。',
+    readError: '暂时无法打开这条本地记录，请返回列表刷新后重试。',
+    listError: '无法读取会议列表，请刷新重试。',
+    reading: '正在打开本地记录…',
+    emptyDetail: '本次会议没有保存转写、回答或抓图记录。',
+    confirmDelete: '删除本机会议、纪要和追问？',
+    deleteFailed: '未能删除本地记录，请刷新后重试。',
+    localMeeting: '会议',
     justSavedBadge: '刚刚保存',
     sessionCounts: (tx: number, ans: number, snap: number) =>
       snap > 0 ? `${tx} 条转写 · ${ans} 条问答 · ${snap} 张截图` : `${tx} 条转写 · ${ans} 条问答`,
@@ -417,14 +498,20 @@ export const I18N = {
     ovDiscardEnd: '丢弃',
     ovCancel: '取消',
     ovEndPrompt: '确定结束本次会话？',
+    ovQuitPrompt: '退出前请先结束会议',
+    ovConfirmDiscard: '确认丢弃未保存的内容？',
     ovNoSegments: '暂无转写内容。点击开始会话监听音频，或直接在下方提问。',
     ovIdle: '已就绪。点击「开始会话」监听音频，或在下方输入问题。',
-    ovWaiting: '正在等待模型响应…',
+    ovWaiting: '已收到问题，正在生成回答…',
+    ovPrevious: '上一条回答',
+    ovRetryEdit: '编辑问题',
+    ovIncludeShort: '附带转写',
+    ovNoTranscript: '不附带转写',
     ovStreaming: '正在流式生成回答…',
     ovDone: '已完成',
     ovCancelled: '已取消（已保留部分回答）',
     ovFailed: '请求失败',
-    ovAskPlaceholder: '输入问题（Cmd/Ctrl+Enter 或点击发送）…',
+    ovAskPlaceholder: '输入问题，回车发送…',
     ovIncludeTx: '附带转写上下文',
     ovSend: '发送',
     ovStopGen: '停止',
@@ -434,8 +521,12 @@ export const I18N = {
     ovPinned: '已固定',
     ovSaveNow: '保存',
     ovJumpLatest: '回到最新',
-    ovTranscriptLabel: '转写',
-    ovAnswerLabel: '回答',
+    ovTranscriptLabel: '实时转写',
+    ovWaitingFinal: '等待转写结果…',
+    ovIncomplete: '这场会议有部分语音未完成转写，纪要可能遗漏内容。',
+    ovFinalizing: '已停录，等待最后的转写（最多 8 秒）…',
+    ovSttFailure: '转写失败，请检查语音识别服务和模型。',
+    ovAnswerLabel: 'AI 回答',
     ovSplitLabel: '调整转写与回答区域高度',
     ovSplitValue: (percent: number) => `转写 ${percent}%`,
     ovPhase: {
@@ -443,7 +534,7 @@ export const I18N = {
       starting: '启动中',
       active: '监听中',
       paused: '已暂停',
-      stopping: '正在停止',
+      stopping: '保存中',
       ended: '已结束',
     },
     chMic: '麦克风',
@@ -480,6 +571,9 @@ export const I18N = {
     ctxEditorTitleNew: '新建上下文包',
     ctxEditorTitleEdit: '编辑上下文包',
     ctxBackLibrary: '返回列表',
+    ctxResume: '继续编辑草稿',
+    ctxDiscard: '放弃草稿',
+    ctxDiscardConfirm: '确认放弃未保存的内容？',
     ctxFieldTitle: '标题',
     ctxFieldTitlePlaceholder: '例如：新加坡 UAT 迁移简报',
     ctxFieldSource: '来源标签',
@@ -527,6 +621,38 @@ export function getDict(lang: Language) {
   return I18N[lang] ?? I18N.en;
 }
 
+// Keep service diagnostics out of the overlay, including errors from older records.
+export function formatAnswerError(error: string, lang: Language, partial = false): string {
+  const zh = lang === 'zh';
+  if (error === 'Cancelled by user.') return getDict(lang).ovCancelled;
+  if (partial) return zh
+    ? '回答未完成，已保留收到的部分。可编辑问题后重试。'
+    : 'The answer is incomplete. The text received is still available. Edit the question to try again.';
+  if (/^(No API key stored|Authentication failed)/.test(error))
+    return zh ? '请在“模型与音频”中检查此服务的 API 密钥。' : 'Check the API key for this service in Models & Audio.';
+  if (error.startsWith('Rate limited'))
+    return zh ? '请求过于频繁，请稍后再试。' : 'Too many requests. Try again later.';
+  if (error.startsWith('Request timed out'))
+    return zh ? '等待回答超时，请重试。' : 'The request timed out. Please retry.';
+  if (error.startsWith('Accept the cloud data-flow'))
+    return zh ? '请先在设置中确认云端数据使用说明。' : 'Review and accept the cloud data notice in Settings first.';
+  if (error.startsWith('Confirm sending the mounted context'))
+    return zh ? '请重新确认上下文包的发送目标，或先卸载上下文包。' : 'Confirm the context destination again or detach the context pack.';
+  if (error.startsWith('Mounted context pack exceeds'))
+    return zh ? '请把上下文包精简到 4,000 个词元以内，或先卸载。' : 'Shorten the context pack to 4,000 tokens or detach it.';
+  if (error.startsWith('Wait for this meeting'))
+    return zh ? '请等待本次会议保存完成。' : 'Wait for this meeting to finish saving.';
+  if (error.startsWith('A request is already'))
+    return zh ? '请等待当前回答完成，或先取消。' : 'Wait for the current answer or cancel it first.';
+  if (error.startsWith('Local mode requires'))
+    return zh ? '本地模式只能连接这台电脑上的模型。' : 'Local mode requires a loopback address on this computer.';
+  if (/^(Model or endpoint|Unable to reach|Endpoint URL|Select or enter|Enter a cloud model|Cloud endpoints|Invalid URL)/.test(error))
+    return zh ? '请在“模型与音频”中检查服务地址和模型，并测试连接。' : 'Check the endpoint and model in Models & Audio, then test the connection.';
+  if (error === 'Model returned an empty response.')
+    return zh ? '模型没有返回正文，请重试或更换模型。' : 'The model returned no text. Retry or choose another model.';
+  return zh ? '未能生成回答，请重试或检查模型设置。' : 'No answer received. Retry or check the model settings.';
+}
+
 export function formatArchiveOutcome(outcome: ArchiveOutcome, lang: Language): string {
   const isZh = lang === 'zh';
   if (outcome.status === 'failed') {
@@ -546,6 +672,13 @@ export function formatArchiveOutcome(outcome: ArchiveOutcome, lang: Language): s
   }
 
   const issues: string[] = [];
+  if (outcome.transcriptionIssue === 'interrupted') {
+    issues.push(isZh ? '音频输入曾中断，转写可能不完整' : 'audio input was interrupted, transcript may be incomplete');
+  } else if (outcome.transcriptionIssue === 'timeout') {
+    issues.push(isZh ? '最后的转写超时，已保留收到的内容' : 'final transcription timed out, available text saved');
+  } else if (outcome.transcriptionIssue === 'failed') {
+    issues.push(isZh ? '部分语音转写失败，已保留收到的内容' : 'some speech could not be transcribed, available text saved');
+  }
   if (outcome.snapshotError) {
     issues.push(
       isZh

@@ -2,7 +2,7 @@ import './styles/tokens.css';
 import './styles/app.css';
 import { api } from './lib/api';
 import { applyAppearance, esc, renderSafeMarkdown } from './lib/dom';
-import { formatArchiveOutcome, getDict } from './lib/i18n';
+import { formatAnswerError, formatArchiveOutcome, getDict } from './lib/i18n';
 import { ICON, logoSvg } from './lib/icons';
 import type {
   AnswerRecord,
@@ -31,8 +31,9 @@ interface OverlayState {
   sysStatus: ChannelStatus;
   notice: string | null;
   noticeTone: NoticeTone;
-  endConfirmOpen: boolean;
+  endPrompt: 'end' | 'quit' | 'discard' | null;
   includeTranscript: boolean;
+  questionDraft: string;
   copiedId: string | null;
   autoScrollTx: boolean;
   txHiddenBelow: boolean;
@@ -60,8 +61,9 @@ const state: OverlayState = {
   sysStatus: 'unavailable',
   notice: null,
   noticeTone: 'default',
-  endConfirmOpen: false,
+  endPrompt: null,
   includeTranscript: true,
+  questionDraft: '',
   copiedId: null,
   autoScrollTx: true,
   txHiddenBelow: false,
@@ -91,8 +93,11 @@ function applyArchiveOutcomeNotice(outcome: ArchiveOutcome): void {
   setNotice(formatArchiveOutcome(outcome, lang), archiveTone(outcome));
 }
 
+let previewSeq = 0;
 async function loadPendingSnapshot(): Promise<void> {
+  const seq = ++previewSeq;
   const preview = await api.getPendingSnapshot().catch(() => null);
+  if (seq !== previewSeq || (preview && preview.sessionId !== state.snapshot?.sessionId)) return;
   state.pendingSnapshot = preview;
   state.pendingSnapshotFetchId = preview?.snapshotId ?? null;
   if (preview) {
@@ -169,9 +174,13 @@ function renderSnapshotCard(d: ReturnType<typeof getDict>, isBusy: boolean): str
         ${preview.destinationChanged ? `<div class="notice notice-amber">${esc(d.ovSnapDestChanged)}</div>` : ''}
         ${!preview.visionSupported && preview.visionReason ? `<div class="notice notice-rose">${esc(preview.visionReason)}</div>` : ''}
         <textarea id="ov-snap-question" class="snap-input" placeholder="${esc(d.ovSnapPlaceholder)}">${esc(state.snapshotQuestion)}</textarea>
-        <div class="snap-privacy">${esc(willArchive ? d.ovSnapPrivacy : `${archiveTag}. ${d.ovSnapPrivacy}`)}</div>
+        <div class="snap-privacy">${esc(willArchive ? d.ovSnapPrivacy : `${archiveTag} · ${d.ovSnapPrivacy}`)}</div>
       </div>
     </div>
+    <label class="checkbox-label snap-scope">
+      <input type="checkbox" id="snap-inc-tx" ${state.includeTranscript ? 'checked' : ''} />
+      <span id="snap-tx-scope">${esc(state.includeTranscript ? d.ovIncludeTx : d.ovNoTranscript)}</span>
+    </label>
     <div class="snap-foot">
       <div class="row-wrap">
         <button class="btn btn-xs" data-action="capture-snapshot" ${state.snapshotCapturing || isBusy ? 'disabled' : ''}>${esc(d.ovSnapRecapture)}</button>
@@ -485,7 +494,7 @@ function bindSplit(
   };
 
   const onKeyDown = (event: KeyboardEvent): void => {
-    if (event.isComposing) return;
+    if (event.isComposing || event.ctrlKey || event.altKey || event.metaKey) return;
     const step = event.shiftKey ? SPLIT_KEY_SHIFT_STEP : SPLIT_KEY_STEP;
     let delta: number | null = null;
     let edge: 'min' | 'max' | null = null;
@@ -649,7 +658,7 @@ function renderAnswerContent(pane: HTMLElement): void {
 
   if (state.aiStatus === 'queued') {
     const wait = document.createElement('div');
-    wait.className = 'muted-small';
+    wait.className = 'answer-waiting';
     wait.textContent = d.ovWaiting;
     const bar = document.createElement('div');
     bar.className = 'shimmer-bar';
@@ -657,7 +666,7 @@ function renderAnswerContent(pane: HTMLElement): void {
     if (ans && ans.content) {
       const prevLabel = document.createElement('div');
       prevLabel.className = 'muted-small';
-      prevLabel.textContent = `${ans.providerLabel} / ${ans.model}`;
+      prevLabel.textContent = `${d.ovPrevious} · ${ans.model}`;
       const prevBody = document.createElement('div');
       renderSafeMarkdown(prevBody, ans.content);
       pane.append(prevLabel, prevBody);
@@ -679,7 +688,7 @@ function renderAnswerContent(pane: HTMLElement): void {
     if (state.streamingError) {
       const notice = document.createElement('div');
       notice.className = 'notice notice-rose';
-      notice.textContent = `${d.ovFailed}: ${state.streamingError}`;
+      notice.textContent = formatAnswerError(state.streamingError, state.snapshot.settings.language);
       pane.appendChild(notice);
       return;
     }
@@ -697,12 +706,12 @@ function renderAnswerContent(pane: HTMLElement): void {
   ) {
     const notice = document.createElement('div');
     notice.className = 'notice notice-rose';
-    notice.textContent = `${d.ovFailed}: ${state.streamingError}`;
+    notice.textContent = formatAnswerError(state.streamingError, state.snapshot.settings.language);
     pane.appendChild(notice);
   }
 
   const head = document.createElement('div');
-  head.className = 'row-between';
+  head.className = 'row-between answer-head';
   const meta = document.createElement('div');
   meta.className = 'row-wrap';
   const badge = document.createElement('span');
@@ -725,7 +734,8 @@ function renderAnswerContent(pane: HTMLElement): void {
           : ans.status;
   const modelTag = document.createElement('span');
   modelTag.className = 'muted-small mono';
-  modelTag.textContent = `${ans.providerLabel} / ${ans.model}`;
+  modelTag.title = `${ans.providerLabel} / ${ans.model}`;
+  modelTag.textContent = ans.model;
   meta.append(badge, modelTag);
   if (ans.status === 'completed' && ans.contextPackTitle) {
     const groundedTag = document.createElement('span');
@@ -771,14 +781,21 @@ function renderAnswerContent(pane: HTMLElement): void {
   pinBtn.dataset.action = 'pin-answer';
   pinBtn.dataset.id = ans.answerId;
   pinBtn.textContent = ans.pinned ? d.ovPinned : d.ovPin;
-  actions.append(copyBtn, pinBtn);
+  if (ans.content) actions.append(copyBtn, pinBtn);
+  if (ans.status !== 'completed' && !ans.snapshotId && !ans.snapshotSourceLabel) {
+    const edit = document.createElement('button');
+    edit.className = 'btn btn-xs';
+    edit.dataset.action = 'edit-question';
+    edit.textContent = d.ovRetryEdit;
+    actions.appendChild(edit);
+  }
 
   head.append(meta, actions);
   pane.appendChild(head);
 
   const q = document.createElement('div');
-  q.className = 'muted-small';
-  q.textContent = `Q: ${ans.question}`;
+  q.className = 'answer-question';
+  q.textContent = ans.question;
   pane.appendChild(q);
 
   if (ans.content) {
@@ -795,34 +812,41 @@ function renderAnswerContent(pane: HTMLElement): void {
   if (ans.error && !isBusy) {
     const errBox = document.createElement('div');
     errBox.className = `notice ${ans.status === 'cancelled' ? 'notice-amber' : 'notice-rose'}`;
-    errBox.textContent = ans.error;
+    errBox.textContent = formatAnswerError(ans.error, state.snapshot.settings.language, !!ans.content.trim());
     pane.appendChild(errBox);
   }
 }
 
-function renderTranscriptRows(restoreScrollTop?: number): void {
+function renderTranscriptRows(restoreScrollTop?: number, append = false): void {
   const pane = document.getElementById('ov-transcript');
   const rows = document.getElementById('ov-transcript-rows');
   if (!pane || !rows || !state.snapshot) return;
   const d = getDict(state.snapshot.settings.language);
   const prevScrollTop = restoreScrollTop !== undefined ? restoreScrollTop : pane.scrollTop;
-  rows.textContent = '';
+  const incremental = append && state.segments.length > 1 && rows.children.length === state.segments.length - 1;
+  if (!incremental) rows.textContent = '';
   if (state.segments.length === 0) {
     const empty = document.createElement('div');
     empty.className = 'muted-small';
-    empty.textContent = d.ovNoSegments;
+    empty.textContent = state.snapshot.sessionPhase === 'stopping' ? d.ovWaitingFinal : d.ovNoSegments;
     rows.appendChild(empty);
     state.txHiddenBelow = false;
     updateJumpLatestButton();
     setScrollTopSafe(pane, 0, 'tx');
     return;
   }
-  for (const seg of state.segments) {
+  for (const seg of incremental ? state.segments.slice(-1) : state.segments) {
     const row = document.createElement('div');
     row.className = 'tx-row';
     const ch = document.createElement('span');
     ch.className = 'tx-channel';
-    ch.textContent = seg.channel === 'system_audio' ? d.chSys : d.chMic;
+    ch.textContent = seg.channel === 'system_audio' ? d.ovSys : d.ovMic;
+    ch.title = seg.channel === 'system_audio' ? d.chSys : d.chMic;
+    if (seg.timestamp) {
+      const time = document.createElement('time');
+      time.textContent = new Date(seg.timestamp).toLocaleTimeString('en-GB', { hour12: false });
+      ch.appendChild(time);
+    }
     const txt = document.createElement('span');
     txt.className = 'tx-text';
     txt.textContent = seg.text;
@@ -839,6 +863,15 @@ function renderTranscriptRows(restoreScrollTop?: number): void {
   }
 }
 
+let clockSync = 0;
+function elapsedTime(snap: AppSnapshot): string {
+  const delta = snap.sessionPhase === 'active' ? performance.now() - clockSync : 0;
+  const seconds = Math.floor(((snap.recordingElapsedMs ?? 0) + delta) / 1000);
+  const parts = [Math.floor(seconds / 60) % 60, seconds % 60];
+  if (seconds >= 3600) parts.unshift(Math.floor(seconds / 3600));
+  return parts.map(n => String(n).padStart(2, '0')).join(':');
+}
+
 function render(): void {
   const snap = state.snapshot;
   if (!snap) return;
@@ -847,15 +880,17 @@ function render(): void {
   const phase = snap.sessionPhase;
   const isActive = phase === 'active';
   const isPaused = phase === 'paused';
+  const isSaving = phase === 'stopping';
   const isBusy = state.aiStatus === 'queued' || state.aiStatus === 'streaming';
 
+  const phaseHtml = `<span class="badge phase-tag ${isActive ? 'badge-emerald' : isPaused ? 'badge-amber' : ''}">${esc(d.ovPhase[phase])}${isActive || isPaused ? ` <time id="ov-timer">${elapsedTime(snap)}</time>` : ''}</span>`;
   if (snap.overlayMode === 'pill') {
     clearActiveSplit();
     root.innerHTML = `
       <div class="overlay-pill" data-drag-surface="1">
         <div class="overlay-left">
           <span class="logo-inline">${logoSvg(13)}</span>
-          <span class="badge ${isActive ? 'badge-emerald' : isPaused ? 'badge-amber' : ''}">${esc(d.ovPhase[phase])}</span>
+          ${phaseHtml}
           <span class="level-group">
             <span class="level-item"><span id="ov-mic-dot" class="level-dot ${dotClass(state.micStatus)}"></span><span class="level-meter"><span id="ov-mic-fill" class="level-fill"></span></span></span>
             <span class="level-item"><span id="ov-sys-dot" class="level-dot ${dotClass(state.sysStatus)}"></span><span class="level-meter"><span id="ov-sys-fill" class="level-fill"></span></span></span>
@@ -867,7 +902,7 @@ function render(): void {
               ? `<button class="btn btn-xs" data-action="pause" title="${esc(d.ovPause)}">${ICON.pause(11)}</button>`
               : isPaused
                 ? `<button class="btn btn-xs btn-primary" data-action="resume" title="${esc(d.ovResume)}">${ICON.play(11)}</button>`
-                : `<button class="btn btn-xs btn-primary" data-action="start" title="${esc(d.ovStart)}">${ICON.play(11)}</button>`
+                : isSaving ? '' : `<button class="btn btn-xs btn-primary" data-action="start" title="${esc(d.ovStart)}">${ICON.play(11)}</button>`
           }
           ${
             isActive || isPaused
@@ -882,7 +917,13 @@ function render(): void {
     return;
   }
 
-  const prevInput = (document.getElementById('ov-ask-input') as HTMLInputElement | null)?.value ?? '';
+  const prompt = state.endPrompt === 'discard' ? d.ovConfirmDiscard
+    : state.endPrompt === 'quit' ? d.ovQuitPrompt : d.ovEndPrompt;
+  const focused = document.activeElement;
+  const promptFocus = focused instanceof HTMLButtonElement && focused.closest('#meeting-end')
+    ? focused.dataset.action : null;
+  const editing = focused instanceof HTMLInputElement || focused instanceof HTMLTextAreaElement
+    ? { id: focused.id, start: focused.selectionStart, end: focused.selectionEnd } : null;
   const prevTxPane = document.getElementById('ov-transcript');
   const prevTxScrollTop = prevTxPane ? prevTxPane.scrollTop : lastTxScrollTop;
   const prevAnsPane = document.getElementById('ov-answer-body');
@@ -915,14 +956,14 @@ function render(): void {
       <header class="overlay-topbar" data-drag-surface="1">
         <div class="overlay-left">
           <span class="logo-inline">${logoSvg(13)}</span>
-          <span class="badge ${isActive ? 'badge-emerald' : isPaused ? 'badge-amber' : ''}">${esc(d.ovPhase[phase])}</span>
+          ${phaseHtml}
           <span class="level-group">
             <span class="level-item" title="${esc(d.ovMic)}"><span id="ov-mic-dot" class="level-dot ${dotClass(state.micStatus)}"></span><span>${esc(d.ovMic)}</span><span class="level-meter"><span id="ov-mic-fill" class="level-fill"></span></span></span>
             <span class="level-item" title="${esc(d.ovSys)}"><span id="ov-sys-dot" class="level-dot ${dotClass(state.sysStatus)}"></span><span>${esc(d.ovSys)}</span><span class="level-meter"><span id="ov-sys-fill" class="level-fill"></span></span></span>
           </span>
         </div>
         <div class="overlay-right">
-          <span class="badge ${protClass}" title="${esc(snap.protection.caveat)}">${snap.protection.requested ? ICON.shield(11) : ICON.shieldOff(11)} ${esc(protLabel)}</span>
+          <span class="badge shield ${protClass}" role="img" aria-label="${esc(protLabel)}" title="${esc(protLabel)} · ${esc(snap.protection.caveat)}">${snap.protection.requested ? ICON.shield(13) : ICON.shieldOff(13)}</span>
           <button class="btn-icon ${snap.clickThrough ? 'is-active' : ''}" data-action="click-through" title="${esc(d.ovClickThrough)}">${ICON.cursor(13)}</button>
           <button class="btn-icon" data-action="prefs" title="${esc(d.ovSettings)}">${ICON.gear(13)}</button>
           <button class="btn-icon" data-action="collapse" title="${esc(d.ovCollapse)}">${ICON.minimize(13)}</button>
@@ -936,30 +977,31 @@ function render(): void {
               ? `<button class="btn btn-xs" data-action="pause">${ICON.pause(11)} ${esc(d.ovPause)}</button>`
               : isPaused
                 ? `<button class="btn btn-xs btn-primary" data-action="resume">${ICON.play(11)} ${esc(d.ovResume)}</button>`
-                : `<button class="btn btn-xs btn-primary" data-action="start">${ICON.play(11)} ${esc(d.ovStart)}</button>`
+                : isSaving ? '' : `<button class="btn btn-xs btn-primary" data-action="start">${ICON.play(11)} ${esc(d.ovStart)}</button>`
           }
           ${
             isActive || isPaused
-              ? `<button class="btn btn-xs" data-action="save-now">${ICON.archive(11)} ${esc(d.ovSaveNow)}</button>
-                 <button class="btn btn-xs btn-danger" data-action="ask-end">${ICON.stop(11)} ${esc(d.ovEnd)}</button>`
+              ? `<button class="btn btn-xs" data-action="save-now" title="${esc(d.ovSaveNow)}" aria-label="${esc(d.ovSaveNow)}">${ICON.archive(12)} <span>${esc(d.ovSaveNow)}</span></button>
+                 <button class="btn btn-xs" data-action="ask-end">${ICON.stop(11)} ${esc(d.ovEnd)}</button>`
               : ''
           }
-          <button class="btn btn-xs" data-action="capture-snapshot" ${state.snapshotCapturing || phase === 'stopping' ? 'disabled' : ''}>${ICON.screen(11)} ${esc(state.snapshotCapturing ? d.ovSnapCapturing : d.ovSnapAsk)}</button>
-          ${ctxChipHtml}
+          ${isSaving
+            ? `<span class="muted-small" role="status">${esc(d.ovFinalizing)}</span>`
+            : `<button class="btn btn-xs" data-action="capture-snapshot" ${state.snapshotCapturing ? 'disabled' : ''}>${ICON.screen(11)} ${esc(state.snapshotCapturing ? d.ovSnapCapturing : d.ovSnapAsk)}</button>${ctxChipHtml}`}
         </div>
         <span class="muted-small">${esc(modeTag)}</span>
       </div>
 
       ${
-        state.notice
-          ? `<div class="end-confirm-bar ${state.noticeTone !== 'default' ? `is-${state.noticeTone}` : ''}">
-              <span>${esc(state.notice)}</span>
-              <button class="btn btn-xs btn-ghost" data-action="dismiss-notice">×</button>
+        state.notice && !state.endPrompt
+          ? `<div class="end-confirm-bar overlay-notice ${state.noticeTone !== 'default' ? `is-${state.noticeTone}` : ''}">
+              <span role="status">${esc(state.notice)}</span>
+              <button class="btn btn-xs btn-ghost" data-action="dismiss-notice" aria-label="${esc(d.dismissNotice)}">×</button>
             </div>`
           : ''
       }
 
-      ${renderSnapshotCard(d, isBusy)}
+      ${state.endPrompt ? '' : renderSnapshotCard(d, isBusy)}
 
       <div class="overlay-split">
         <section id="ov-transcript" class="transcript-pane" aria-label="${esc(d.ovTranscriptLabel)}">
@@ -982,12 +1024,16 @@ function render(): void {
       </div>
 
       ${
-        state.endConfirmOpen
-          ? `<div class="end-confirm-bar">
-              <span>${esc(d.ovEndPrompt)}</span>
+        state.endPrompt && !isSaving
+          ? `<div class="end-confirm-bar" id="meeting-end" role="group" aria-labelledby="meeting-end-title" data-session="${esc(snap.sessionId ?? '')}">
+              ${state.endPrompt === 'discard'
+                ? `<button class="btn btn-xs btn-danger" data-action="end-confirm-discard">${esc(d.ovDiscardEnd)}</button>`
+                : ''}
+              <span id="meeting-end-title" role="status">${esc(prompt)}</span>
               <div class="row-wrap">
-                <button class="btn btn-xs btn-primary" data-action="end-save">${esc(d.ovSaveEnd)}</button>
-                <button class="btn btn-xs btn-danger" data-action="end-discard">${esc(d.ovDiscardEnd)}</button>
+                ${state.endPrompt === 'discard' ? '' : `
+                  <button class="btn btn-xs btn-primary" data-action="end-save">${esc(d.ovSaveEnd)}</button>
+                  <button class="btn btn-xs btn-danger" data-action="end-discard">${esc(d.ovDiscardEnd)}</button>`}
                 <button class="btn btn-xs btn-ghost" data-action="end-cancel">${esc(d.ovCancel)}</button>
               </div>
             </div>`
@@ -995,14 +1041,15 @@ function render(): void {
       }
 
       <form class="ask-bar" id="ov-ask-form">
-        <input id="ov-ask-input" class="input" type="text" value="${esc(prevInput)}" placeholder="${esc(d.ovAskPlaceholder)}" ${isBusy ? 'disabled' : ''} />
+        <input id="ov-ask-input" class="input" type="text" ${isSaving ? 'disabled' : ''} autocomplete="off" value="${esc(state.questionDraft)}" aria-label="${esc(d.ovAskPlaceholder)}" placeholder="${esc(d.ovAskPlaceholder)}" />
         <label class="checkbox-label" title="${esc(d.ovIncludeTx)}">
-          <input type="checkbox" id="ov-inc-tx" ${state.includeTranscript ? 'checked' : ''} />
+          <input type="checkbox" id="ov-inc-tx" ${isSaving ? 'disabled' : ''} ${state.includeTranscript ? 'checked' : ''} />
+          ${esc(d.ovIncludeShort)}
         </label>
         ${
           isBusy
             ? `<button class="btn btn-sm btn-danger" type="button" data-action="stop-gen">${ICON.stop(11)} ${esc(d.ovStopGen)}</button>`
-            : `<button class="btn btn-sm btn-primary" type="submit">${ICON.sparkles(12)} ${esc(d.ovSend)}</button>`
+            : `<button class="btn btn-sm btn-primary" type="submit" ${isSaving ? 'disabled' : ''}>${ICON.sparkles(12)} ${esc(d.ovSend)}</button>`
         }
       </form>
     </div>
@@ -1018,32 +1065,52 @@ function render(): void {
   renderTranscriptRows(prevTxScrollTop);
   renderAnswerBody(prevAnsRestore);
   updateMetersInPlace();
+  if (promptFocus) {
+    root.querySelector<HTMLButtonElement>(`#meeting-end [data-action="${promptFocus}"]`)?.focus({ preventScroll: true });
+  }
   if (prevSplitFocused && splitterEl) {
     splitterEl.focus({ preventScroll: true });
   }
 
+  if (editing?.id) {
+    const field = document.getElementById(editing.id) as HTMLInputElement | HTMLTextAreaElement | null;
+    field?.focus({ preventScroll: true });
+    if (editing.start !== null && editing.end !== null) field?.setSelectionRange(editing.start, editing.end);
+  }
+  const incTx = document.getElementById('ov-inc-tx') as HTMLInputElement;
+  const snapTx = document.getElementById('snap-inc-tx') as HTMLInputElement | null;
+  const syncTranscript = (checked: boolean) => {
+    incTx.checked = state.includeTranscript = checked;
+    if (snapTx) snapTx.checked = checked;
+    const scope = document.getElementById('snap-tx-scope');
+    if (scope) scope.textContent = checked ? d.ovIncludeTx : d.ovNoTranscript;
+  };
+  incTx.addEventListener('change', () => syncTranscript(incTx.checked));
+  snapTx?.addEventListener('change', () => syncTranscript(snapTx.checked));
   const form = document.getElementById('ov-ask-form');
   form?.addEventListener('submit', async (e) => {
     e.preventDefault();
     const input = document.getElementById('ov-ask-input') as HTMLInputElement | null;
-    const incTx = document.getElementById('ov-inc-tx') as HTMLInputElement | null;
     const question = input?.value.trim() ?? '';
-    if (!question) return;
-    state.includeTranscript = incTx?.checked ?? true;
+    if (!question || isBusy || isSaving || state.pendingSnapshot || state.snapshot?.sessionId !== snap.sessionId) return;
+    state.questionDraft = '';
     if (input) input.value = '';
     state.streamingError = null;
     try {
       await api.askQuestion(question, state.includeTranscript);
     } catch (err) {
+      if (snap.sessionId !== state.snapshot?.sessionId) return;
+      if (!state.questionDraft) state.questionDraft = question;
       state.streamingError = String(err);
       state.aiStatus = 'failed';
-      state.notice = String(err);
       render();
     }
   });
 
   const askInput = document.getElementById('ov-ask-input') as HTMLInputElement | null;
+  askInput?.addEventListener('input', () => { state.questionDraft = askInput.value; });
   askInput?.addEventListener('keydown', (e) => {
+    if (e.isComposing || e.keyCode === 229) return;
     if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
       e.preventDefault();
       form?.dispatchEvent(new Event('submit', { cancelable: true }));
@@ -1064,6 +1131,7 @@ function render(): void {
     }
   });
   snapInput?.addEventListener('keydown', (e) => {
+    if (e.isComposing || e.keyCode === 229) return;
     if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
       e.preventDefault();
       const sendBtn = document.getElementById('ov-snap-send-btn') as HTMLButtonElement | null;
@@ -1073,6 +1141,22 @@ function render(): void {
     }
   });
 }
+
+function showEndPrompt(prompt: 'end' | 'quit' | 'discard', sessionId: string | null | undefined): void {
+  const snap = state.snapshot;
+  if (!snap || !sessionId || sessionId !== snap.sessionId || !['active', 'paused'].includes(snap.sessionPhase)) return;
+  state.endPrompt = prompt;
+  render();
+  root.querySelector<HTMLButtonElement>('[data-action="end-cancel"]')?.focus();
+}
+
+document.addEventListener('keydown', (event) => {
+  if (event.key !== 'Escape' || event.isComposing || !state.endPrompt) return;
+  event.preventDefault();
+  state.endPrompt = null;
+  render();
+  root.querySelector<HTMLButtonElement>('[data-action="ask-end"]')?.focus();
+});
 
 root.addEventListener('mousedown', (event) => {
   const el = event.target as HTMLElement;
@@ -1086,6 +1170,9 @@ root.addEventListener('click', async (event) => {
   const target = (event.target as HTMLElement).closest<HTMLElement>('[data-action]');
   if (!target) return;
   const action = target.dataset.action;
+  const sessionId = state.snapshot?.sessionId;
+  const promptSession = target.closest<HTMLElement>('#meeting-end')?.dataset.session;
+  if (promptSession && promptSession !== sessionId) return;
   try {
     switch (action) {
       case 'start':
@@ -1098,22 +1185,20 @@ root.addEventListener('click', async (event) => {
         await api.resumeSession();
         break;
       case 'ask-end':
-        state.endConfirmOpen = true;
-        render();
-        break;
       case 'pill-end':
-        await api.setOverlayMode('expanded');
-        state.endConfirmOpen = true;
-        render();
+        if (action === 'pill-end') await api.setOverlayMode('expanded');
+        showEndPrompt('end', sessionId);
         break;
       case 'end-cancel':
-        state.endConfirmOpen = false;
+        state.endPrompt = null;
         render();
         break;
       case 'end-save':
-        state.endConfirmOpen = false;
+        if (!promptSession || !state.endPrompt || state.endPrompt === 'discard') return;
+        state.endPrompt = null;
+        render();
         {
-          const outcome = await api.endSession(true);
+          const outcome = await api.endSession(true, promptSession);
           if (outcome) {
             applyArchiveOutcomeNotice(outcome);
             if (outcome.status === 'failed') {
@@ -1123,8 +1208,13 @@ root.addEventListener('click', async (event) => {
         }
         break;
       case 'end-discard':
-        state.endConfirmOpen = false;
-        await api.endSession(false);
+        showEndPrompt('discard', promptSession);
+        break;
+      case 'end-confirm-discard':
+        if (!promptSession || state.endPrompt !== 'discard') return;
+        state.endPrompt = null;
+        render();
+        await api.endSession(false, promptSession);
         break;
       case 'save-now': {
         const outcome = await api.saveCurrentSession();
@@ -1138,6 +1228,7 @@ root.addEventListener('click', async (event) => {
         render();
         try {
           const preview = await api.captureSnapshot();
+          if (preview.sessionId !== state.snapshot?.sessionId) return;
           state.pendingSnapshot = preview;
           state.pendingSnapshotFetchId = preview.snapshotId;
           const d = getDict(state.snapshot?.settings.language ?? 'en');
@@ -1152,6 +1243,7 @@ root.addEventListener('click', async (event) => {
         break;
       }
       case 'discard-snapshot':
+        previewSeq++;
         await api.discardPendingSnapshot();
         state.pendingSnapshot = null;
         state.pendingSnapshotFetchId = null;
@@ -1159,10 +1251,19 @@ root.addEventListener('click', async (event) => {
         state.snapshotError = null;
         render();
         break;
+      case 'edit-question': {
+        const answer = currentAnswer();
+        const input = document.getElementById('ov-ask-input') as HTMLInputElement | null;
+        if (input && answer) {
+          if (!input.value) input.value = state.questionDraft = answer.question;
+          input.focus();
+        }
+        break;
+      }
       case 'send-snapshot': {
         const preview = state.pendingSnapshot;
         const q = state.snapshotQuestion.trim();
-        if (!preview || !q) return;
+        if (!preview || !q || preview.sessionId !== state.snapshot?.sessionId || preview.destinationChanged || !preview.visionSupported) return;
         state.streamingError = null;
         try {
           await api.askSnapshotQuestion({
@@ -1171,6 +1272,7 @@ root.addEventListener('click', async (event) => {
             question: q,
             includeTranscript: state.includeTranscript,
           });
+          if (state.pendingSnapshot?.snapshotId !== preview.snapshotId) return;
           state.pendingSnapshot = null;
           state.pendingSnapshotFetchId = null;
           state.snapshotQuestionForId = null;
@@ -1270,6 +1372,11 @@ window.matchMedia('(prefers-color-scheme: light)').addEventListener('change', ()
 });
 
 async function boot(): Promise<void> {
+  window.setInterval(() => {
+    if (state.snapshot?.sessionPhase !== 'active') return;
+    const timer = document.getElementById('ov-timer');
+    if (timer) timer.textContent = elapsedTime(state.snapshot);
+  }, 1000);
   const snap = await api.getSnapshot();
   syncFromSnapshot(snap);
   if (snap.pendingSnapshotId) {
@@ -1277,11 +1384,14 @@ async function boot(): Promise<void> {
   }
   render();
 
+  await api.onMeetingQuit((sessionId) => showEndPrompt('quit', sessionId));
+
   await api.onSnapshot((next) => {
     syncFromSnapshot(next);
     if (next.pendingSnapshotId && next.pendingSnapshotId !== state.pendingSnapshotFetchId) {
       loadPendingSnapshot().then(render);
-    } else if (!next.pendingSnapshotId && state.pendingSnapshot) {
+    } else if (!next.pendingSnapshotId) {
+      previewSeq++;
       state.pendingSnapshot = null;
       state.pendingSnapshotFetchId = null;
       state.snapshotQuestionForId = null;
@@ -1301,30 +1411,49 @@ async function boot(): Promise<void> {
   });
 
   await api.onAudioLevels((levels: AudioLevels) => {
+    if (state.snapshot?.sessionPhase !== 'active') return;
     if (levels.micLevel >= 0) {
       state.micLevel = levels.micLevel;
       state.micStatus = levels.micStatus;
-      if (levels.micError) setNotice(levels.micError, 'rose');
     }
     if (levels.sysLevel >= 0) {
       state.sysLevel = levels.sysLevel;
       state.sysStatus = levels.sysStatus;
-      if (levels.sysError) setNotice(levels.sysError, 'rose');
+    }
+    const code = levels.micError || levels.sysError;
+    if (code) {
+      const d = getDict(state.snapshot.settings.language);
+      const labels: Record<string, string> = {
+        sck_permission: d.sckPermission, sck_format: d.sckFormat, sck_failed: d.sckFailed,
+        device_disconnected: d.audioDisconnected, input_format: d.audioInputFormat,
+      };
+      const input = levels.micError ? d.ovMic : d.ovSys;
+      setNotice([input, labels[code] ?? d.audioInputFailed].join(' · '), 'rose');
+      render();
     }
     updateMetersInPlace();
   });
 
-  await api.onAudioNotice((note) => {
-    setNotice(note.message, 'amber');
+  await api.onAudioNotice(() => {
+    if (!state.snapshot) return;
+    setNotice(getDict(state.snapshot.settings.language).ovSttFailure, 'amber');
     render();
   });
 
-  await api.onTranscriptSegment((seg) => {
-    state.segments.push(seg);
+  await api.onTranscriptSegment((seg, sessionId) => {
+    if (!sessionId || state.snapshot?.sessionId !== sessionId || state.segments.some(s => s.segmentId === seg.segmentId)) return;
+    const last = state.segments.at(-1);
+    const append = !last || Date.parse(seg.timestamp) >= Date.parse(last.timestamp);
+    if (append) {
+      state.segments.push(seg);
+    } else {
+      const index = state.segments.findIndex(s => Date.parse(s.timestamp) > Date.parse(seg.timestamp));
+      state.segments.splice(index < 0 ? state.segments.length : index, 0, seg);
+    }
     if (!state.autoScrollTx) {
       state.txHiddenBelow = true;
     }
-    renderTranscriptRows();
+    renderTranscriptRows(undefined, append);
   });
 
   await api.onAiState((payload) => {
@@ -1370,19 +1499,40 @@ async function boot(): Promise<void> {
 }
 
 function syncFromSnapshot(snap: AppSnapshot): void {
+  clockSync = performance.now();
   const sessionChanged = state.snapshot?.sessionId !== snap.sessionId;
   state.snapshot = snap;
   state.micStatus = snap.micStatus;
   state.sysStatus = snap.sysStatus;
   state.segments = snap.segments;
+  if (snap.sessionPhase === 'stopping') {
+    state.sysStatus = 'unavailable';
+    state.micStatus = 'unavailable';
+    state.sysLevel = 0;
+    state.micLevel = 0;
+
+    state.endPrompt = null;
+    state.activeRequestId = null;
+    state.aiStatus = 'idle';
+    state.streamingText = '';
+    state.streamingError = null;
+  }
   if (sessionChanged) {
+    previewSeq++;
+    state.questionDraft = '';
+    state.notice = null;
+    state.snapshotError = null;
+    state.pendingSnapshot = null;
+    state.pendingSnapshotFetchId = null;
+    state.snapshotQuestion = '';
+    state.snapshotQuestionForId = null;
     state.answers = snap.answers;
     state.activeAnswerIdx = snap.answers.length - 1;
     state.activeRequestId = snap.activeRequestId;
     state.aiStatus = snap.aiStatus;
     state.streamingText = '';
     state.streamingError = null;
-    state.endConfirmOpen = false;
+    state.endPrompt = null;
     state.autoScrollTx = true;
     state.txHiddenBelow = false;
   } else {

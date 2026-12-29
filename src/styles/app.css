@@ -424,6 +424,8 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
 }
 .btn-ghost:hover:not(:disabled) { background: var(--surface-2); color: var(--text-1); }
 .btn-sm { padding: 5px 10px; font-size: 12px; }
+.btn[hidden] { display: none; }
+#perm-screen, #perm-mic { flex: none; }
 .btn-xs { padding: 4px 8px; font-size: 11.5px; border-radius: var(--radius-xs); }
 
 .btn-icon {
@@ -576,6 +578,29 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
   background: var(--kbd-bg);
 }
 
+#model-picker .input-group > * { flex: 1 1 0; min-width: 0; }
+#model-picker .select { flex-grow: 2; }
+#model-result:empty { display: none; }
+.meeting-lines { max-height: 42vh; overflow: auto; }
+.meeting-lines > div { display: grid; grid-template-columns: 86px 1fr; gap: 10px; padding: 8px 0; }
+.meeting-lines > div + div, .meeting-entry + .meeting-entry { border-top: 1px solid var(--win-divider); }
+.meeting-source { color: var(--text-2); font-size: 12px; }
+.meeting-source time { display: block; font-size: 11px; font-variant-numeric: tabular-nums; }
+.meeting-text, .meeting-entry { overflow-wrap: anywhere; white-space: pre-wrap; user-select: text; line-height: 1.6; }
+.meeting-entry { white-space: normal; padding: 6px 0; display: grid; gap: 5px; }
+#meeting-title { margin: 10px 0 0; outline: none; }
+#meeting-review { display: contents; }
+.review-card { flex: 0 0 auto; overflow-wrap: anywhere; }
+.review-card h3 { margin: 0; }
+.review-card .muted-small { min-width: 0; overflow-wrap: anywhere; }
+.review-card .textarea { min-height: 54px; resize: vertical; }
+.review-tools { display: flex; gap: 6px; flex-wrap: wrap; }
+.review-body { line-height: 1.65; }
+.review-heading { color: var(--text-1); font-size: 13px; }
+.review-notice { flex-direction: column; }
+.review-notice strong { max-width: 100%; }
+.review-log { max-height: 230px; overflow-y: auto; }
+#review-scope { width: auto; max-width: 100%; font-size: 12px; }
 .session-item {
   display: flex;
   align-items: center;
@@ -617,13 +642,13 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
 
 .overlay-shell {
   height: 100%;
-  border-radius: var(--radius-lg);
   border: 1px solid var(--win-border);
   background: rgba(var(--overlay-rgb), var(--overlay-alpha));
   box-shadow: var(--shadow-overlay);
   display: flex;
   flex-direction: column;
-  overflow: hidden;
+  overflow: hidden auto;
+  border-radius: 16px;
 }
 
 .overlay-shell > :not(.overlay-split):not(.answer-pane) {
@@ -633,7 +658,7 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
 .overlay-split {
   --ov-tx-height: 108px;
   flex: 1 1 0;
-  min-height: 0;
+  min-height: 178px;
   min-width: 0;
   display: grid;
   grid-template-rows: minmax(0, var(--ov-tx-height)) 10px minmax(0, 1fr);
@@ -702,7 +727,7 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
 
 .overlay-splitter:focus-visible {
   outline: 2px solid var(--accent-border);
-  outline-offset: 1px;
+  outline-offset: -2px;
   z-index: 1;
 }
 
@@ -721,6 +746,7 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
 }
 
 .overlay-topbar {
+  height: 42px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -769,6 +795,7 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
   overflow: hidden;
 }
 .level-fill {
+  display: block;
   height: 100%;
   width: 0%;
   background: var(--emerald);
@@ -776,7 +803,8 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
 }
 
 .overlay-status-bar {
-  padding: 5px 10px;
+  padding: 4px 10px;
+  min-height: 34px;
   border-bottom: 1px solid var(--win-divider);
   background: var(--overlay-text-bg);
   display: flex;
@@ -785,8 +813,40 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
   gap: 8px;
   font-size: 11.5px;
   color: var(--text-2);
-  flex-wrap: wrap;
+  white-space: nowrap;
 }
+.overlay-status-bar > .row-wrap { min-width: 0; flex-wrap: nowrap; gap: 5px; }
+.overlay-status-bar .btn, .overlay-right, .phase-tag { flex: none; }
+.phase-tag time { font-variant-numeric: tabular-nums; }
+.overlay-status-bar [data-action="ask-end"]:is(:hover,:focus-visible) {
+  color: var(--rose-text);
+  border-color: var(--rose-border);
+  background: var(--rose-soft);
+}
+.overlay-pill .level-group { padding: 3px 5px; }
+.overlay-pill .level-meter { width: 14px; }
+.overlay-pill .overlay-right, .overlay-pill .overlay-left { gap: 4px; }
+.overlay-topbar .shield { padding: 4px; }
+.overlay-shell .btn-xs, .overlay-pill .btn-xs { min-height: 24px; }
+.overlay-shell .btn:focus-visible, .overlay-shell .btn-icon:focus-visible, .session-item button:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: 1px;
+}
+.transcript-pane::before, .answer-pane::before {
+  content: attr(aria-label);
+  font-size: 11px;
+  font-weight: 650;
+  color: var(--text-2);
+}
+.transcript-pane::before { padding: 7px 10px 0; }
+.answer-pane::before, .answer-waiting { color: var(--accent-text); }
+.answer-waiting { font-weight: 550; }
+.answer-pane > *, .tx-rows { flex-shrink: 0; overflow-wrap: anywhere; }
+.answer-head > .row-wrap:first-child { flex: 1; min-width: 0; flex-wrap: nowrap; }
+.answer-head > .row-wrap:last-child { flex: none; flex-wrap: nowrap; gap: 3px; }
+.answer-head .badge, .answer-head .mono { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.answer-head .badge:first-child { flex: none; }
+.answer-question { border-left: 2px solid var(--accent-border); padding-left: 8px; color: var(--text-2); font-size: 12px; }
 
 .transcript-pane {
   min-height: 0;
@@ -829,17 +889,20 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
 
 .tx-row {
   display: grid;
-  grid-template-columns: 78px minmax(0, 1fr);
+  grid-template-columns: 74px minmax(0, 1fr);
   gap: 8px;
-  font-size: 12px;
+  font-size: 13px;
+  line-height: 1.5;
 }
 .tx-channel {
+  font-size: 11px;
   font-weight: 600;
-  color: var(--text-3);
+  color: var(--text-2);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.tx-channel time { display: block; font-weight: 400; font-size: 10px; font-variant-numeric: tabular-nums; }
 .tx-text { color: var(--text-1); word-break: break-word; }
 
 .answer-pane {
@@ -895,12 +958,23 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 8px 10px;
+  padding: 6px 10px;
+  min-height: 44px;
   border-top: 1px solid var(--win-divider);
   background: var(--overlay-text-bg);
 }
 
+.ask-bar .input { min-width: 0; flex: 1; }
+.ask-bar .checkbox-label { white-space: nowrap; flex: none; font-size: 11px; }
+/* In a compact window the confirmation temporarily takes the composer's space. */
+@media (max-height: 390px) {
+  #meeting-end + .ask-bar { display: none; }
+  .overlay-shell:has(#meeting-end) .overlay-split { min-height: 132px; }
+}
+
 .end-confirm-bar {
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -910,6 +984,12 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
   border-top: 1px solid var(--amber-border);
   font-size: 12px;
 }
+
+/* A wrapped notice must leave the question field and dismissal action in view. */
+.overlay-notice { flex-wrap: nowrap; padding-block: 5px; }
+.overlay-notice > span { min-width: 0; max-height: 4.5em; overflow-y: auto; }
+.overlay-notice > button { flex: none; }
+.overlay-shell:has(.overlay-notice) .overlay-split { min-height: 112px; }
 
 .overlay-pill {
   height: 48px;
@@ -1168,6 +1248,7 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
 
 /* Snapshot Ask Card */
 .snap-card {
+  max-height: calc(100vh - 105px);
   margin: 8px 10px 0;
   border-radius: var(--radius-md);
   border: 1px solid var(--win-border);
@@ -1178,6 +1259,7 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
   flex-shrink: 0;
 }
 .snap-card.is-error {
+  overflow: auto;
   border-color: var(--rose-border);
   background: var(--rose-soft);
   color: var(--rose-text);
@@ -1209,8 +1291,10 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
   white-space: nowrap;
 }
 .snap-preview-row {
+  overflow: auto;
+  min-height: 0;
   display: grid;
-  grid-template-columns: 148px minmax(0, 1fr);
+  grid-template-columns: min(30%, 148px) minmax(0, 1fr);
   gap: 10px;
   padding: 10px;
 }
@@ -1274,6 +1358,36 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
   padding: 7px 10px;
   border-top: 1px solid var(--win-divider);
   background: var(--surface-2);
+}
+.snap-head, .snap-foot, .snap-head-left > :first-child { flex-shrink: 0; }
+.snap-head > .badge { flex-shrink: 0; }
+.snap-scope { padding: 5px 10px; flex-shrink: 0; }
+.snap-details .badge { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.overlay-shell:has(.snap-card:not(.is-error)) .overlay-split { display: none; }
+.overlay-shell:has(.snap-card:not(.is-error)) .ask-bar { display: none; }
+.overlay-shell:has(.snap-card:not(.is-error)) .snap-card { flex: 1 1 auto; min-height: 192px; }
+.overlay-shell:has(.snap-card:not(.is-error)) .snap-preview-row { flex: 1; align-items: start; }
+@media (max-width: 499px) {
+  .overlay-status-bar > .muted-small, .overlay-status-bar > .row-wrap > .badge,
+  .overlay-topbar .level-item > span:nth-child(2) { display: none; }
+  .overlay-status-bar .btn-xs { padding-inline: 6px; }
+  .overlay-topbar .level-meter { width: 18px; }
+  .overlay-right { gap: 3px; }
+  .answer-head .btn-xs { padding-inline: 4px; }
+}
+@media (max-width: 399px) {
+  .snap-head { padding: 5px 6px; }
+  .snap-head-left > :first-child { display: none; }
+  .answer-pane { padding: 5px 10px; gap: 5px; }
+  .answer-pane > .answer-head { min-height: 22px; }
+  .answer-pane .answer-content { font-size: 12.5px; }
+  .overlay-status-bar [data-action="save-now"] span, .overlay-left .logo-inline { display: none; }
+  .overlay-topbar, .overlay-status-bar, .ask-bar, .snap-foot { padding-inline: 6px; }
+  .overlay-topbar .level-meter { width: 12px; }
+  .overlay-status-bar > .row-wrap { gap: 3px; }
+  .overlay-status-bar .btn-xs, .snap-foot .btn-xs { padding-inline: 5px; }
+  .ask-bar .btn { padding-inline: 7px; }
+  .snap-foot, .snap-foot .row-wrap { gap: 3px; }
 }
 .snap-archived-note {
   margin-top: 6px;

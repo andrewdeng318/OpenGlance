@@ -4,6 +4,7 @@ mod audio;
 mod context;
 mod credentials;
 mod platform;
+mod review;
 mod state;
 
 use crate::state::{
@@ -129,6 +130,7 @@ async fn build_snapshot(app: &AppHandle, state: &Arc<AppState>) -> AppSnapshot {
         settings: guard.settings.clone(),
         session_phase: guard.session_phase.clone(),
         session_id,
+        recording_elapsed_ms: guard.recording_clock.elapsed_ms(),
         segments,
         answers,
         ai_status: guard.ai_status.clone(),
@@ -230,6 +232,7 @@ fn register_shortcuts(app: &AppHandle, cfg: &ShortcutConfig) -> Vec<ShortcutRegi
                                 let _ = set_click_through_internal(&ah, &st, false).await;
                                 show_overlay_internal(&ah, &st).await;
                                 if let Some(ov) = ah.get_webview_window("overlay") {
+                                    let _ = ov.set_min_size(Some(LogicalSize::new(340.0, 320.0)));
                                     let _ = ov.set_size(LogicalSize::new(520.0, 440.0));
                                     let _ = ov.set_focus();
                                 }
@@ -374,14 +377,17 @@ async fn start_session_internal(app: &AppHandle, state: &Arc<AppState>) -> Resul
         let sid = rec.session_id.clone();
         guard.session_phase = SessionPhase::Active;
         guard.current_session = Some(rec);
+        guard.recording_clock = state::RecordingClock::default();
+        guard.recording_clock.resume();
         guard.archive_status = ArchiveStatus::Unsaved;
         guard.archive_message = None;
         guard.archive_outcome = None;
         guard.pending_snapshot = None;
         guard.snapshot_blobs.clear();
         guard.stt_warned = false;
-        guard.last_auto_answer_at = None;
-        guard.last_auto_question = None;
+        guard.recent_auto.clear();
+        guard.latest_auto_at = None;
+        guard.pending_auto = None;
         sid
     };
     audio::start_session_capture(app.clone(), state.clone(), session_id);
@@ -395,7 +401,9 @@ async fn pause_session_internal(app: &AppHandle, state: &Arc<AppState>) -> Resul
         if guard.session_phase != SessionPhase::Active {
             return Ok(());
         }
-        audio::stop_all_capture(&mut guard);
+        guard.pending_auto = None;
+        audio::pause_capture(&mut guard);
+        guard.recording_clock.pause();
         guard.session_phase = SessionPhase::Paused;
     }
     broadcast_snapshot(app, state);
@@ -412,6 +420,7 @@ async fn resume_session_internal(app: &AppHandle, state: &Arc<AppState>) -> Resu
             return Err("No paused session to resume.".into());
         };
         guard.session_phase = SessionPhase::Active;
+        guard.recording_clock.resume();
         sid
     };
     audio::start_session_capture(app.clone(), state.clone(), session_id);
@@ -423,25 +432,49 @@ async fn end_session_internal(
     app: &AppHandle,
     state: &Arc<AppState>,
     save: bool,
+    expected_id: Option<&str>,
 ) -> Result<Option<ArchiveOutcome>, String> {
     let _archive_guard = state.archive_lock.lock().await;
-    let (session_opt, settings_clone, blobs_clone) = {
+    let (tasks, ended_at, settings_clone) = {
         let mut guard = state.inner.lock().await;
+        if !matches!(guard.session_phase, SessionPhase::Active | SessionPhase::Paused) {
+            return Err("There is no open session to end.".into());
+        }
+        // An old confirmation must never affect a different meeting.
+        if expected_id.is_some() && expected_id != guard.current_session.as_ref().map(|s| s.session_id.as_str()) {
+            return Ok(None);
+        }
+        guard.recording_clock.pause();
         guard.session_phase = SessionPhase::Stopping;
-        audio::stop_all_capture(&mut guard);
+        let tasks = audio::finish_capture(&mut guard, save);
         if let Some(cancel) = guard.active_cancel.take() {
             cancel.cancel();
         }
         guard.ai_status = AiRequestStatus::Idle;
         guard.active_request_id = None;
-        guard.last_auto_answer_at = None;
-        guard.last_auto_question = None;
+        guard.recent_auto.clear();
+        guard.latest_auto_at = None;
+        guard.pending_auto = None;
         guard.pending_snapshot = None;
+        (tasks, Utc::now(), guard.settings.clone())
+    };
+
+    // The archive lock serializes saves. STT callbacks still need the state lock.
+    if !tasks.is_empty() {
+        broadcast_snapshot(app, state);
+    }
+    let timed_out = !audio::finish_pending(tasks, audio::FINISH_LIMIT).await;
+    let (session_opt, blobs_clone) = {
+        let mut guard = state.inner.lock().await;
+        audio::stop_all_capture(&mut guard);
         let mut rec = guard.current_session.take();
         if let Some(r) = rec.as_mut() {
-            r.ended_at = Some(Utc::now());
+            r.ended_at = Some(ended_at);
+            if timed_out {
+                r.transcription_issue = Some(state::TranscriptionIssue::Timeout);
+            }
         }
-        (rec, guard.settings.clone(), guard.snapshot_blobs.clone())
+        (rec, guard.snapshot_blobs.clone())
     };
 
     let mut navigate_after_save = false;
@@ -455,7 +488,10 @@ async fn end_session_internal(
             guard.archive_outcome = Some(res.clone());
             if res.status == ArchiveStatus::Failed {
                 // Preserve the session so transcript and answers are not lost on write errors.
-                guard.current_session = session_opt;
+                guard.current_session = session_opt.map(|mut record| {
+                    record.ended_at = None;
+                    record
+                });
                 guard.session_phase = SessionPhase::Paused;
             } else {
                 guard.mounted_context = None;
@@ -487,11 +523,13 @@ async fn end_session_internal(
         None
     };
 
-    if navigate_after_save {
+    if navigate_after_save || !save {
         if let Some(ov) = app.get_webview_window("overlay") {
             let _ = ov.hide();
         }
         state.inner.lock().await.overlay_visible = false;
+    }
+    if navigate_after_save {
         if let Some(main) = app.get_webview_window("main") {
             let _ = main.show();
             let _ = main.set_focus();
@@ -544,6 +582,7 @@ async fn capture_snapshot_internal(
         }
         let id = pending.snapshot_id.clone();
         guard.overlay_mode = "expanded".into();
+        guard.pending_auto = None;
         guard.pending_snapshot = Some(pending);
         id
     };
@@ -551,6 +590,7 @@ async fn capture_snapshot_internal(
     let _ = set_click_through_internal(app, state, false).await;
     show_overlay_internal(app, state).await;
     if let Some(ov) = app.get_webview_window("overlay") {
+        let _ = ov.set_min_size(Some(LogicalSize::new(340.0, 320.0)));
         let _ = ov.set_size(LogicalSize::new(520.0, 440.0));
         let _ = ov.set_focus();
     }
@@ -614,6 +654,7 @@ async fn save_settings(
             }
         }
         archive::save_settings(&app, &settings)?;
+        guard.pending_auto = None;
         guard.settings = settings.clone();
         (
             settings.shortcuts.clone(),
@@ -752,11 +793,13 @@ async fn set_overlay_mode(
     let clean = if mode == "pill" { "pill" } else { "expanded" };
     if let Some(win) = app.get_webview_window("overlay") {
         let size = if clean == "pill" {
-            LogicalSize::new(450.0, 56.0)
+            LogicalSize::new(340.0, 56.0)
         } else {
             LogicalSize::new(520.0, 440.0)
         };
-        let _ = win.set_size(size);
+        let min_height = if clean == "pill" { 56.0 } else { 320.0 };
+        win.set_min_size(Some(LogicalSize::new(340.0, min_height))).map_err(|err| err.to_string())?;
+        win.set_size(size).map_err(|err| err.to_string())?;
     }
     state.inner.lock().await.overlay_mode = clean.into();
     broadcast_snapshot(&app, state.inner());
@@ -801,8 +844,9 @@ async fn end_session(
     app: AppHandle,
     state: State<'_, Arc<AppState>>,
     save: bool,
+    session_id: String,
 ) -> Result<Option<ArchiveOutcome>, String> {
-    end_session_internal(&app, state.inner(), save).await
+    end_session_internal(&app, state.inner(), save, Some(&session_id)).await
 }
 
 #[tauri::command]
@@ -888,6 +932,7 @@ async fn set_auto_answer(
         let mut next = guard.settings.clone();
         next.auto_answer = enabled;
         archive::save_settings(&app, &next)?;
+        guard.pending_auto = None;
         guard.settings = next;
     }
     broadcast_snapshot(&app, state.inner());
@@ -896,7 +941,8 @@ async fn set_auto_answer(
 
 #[tauri::command]
 async fn cancel_ai_request(state: State<'_, Arc<AppState>>) -> Result<(), String> {
-    let guard = state.inner.lock().await;
+    let mut guard = state.inner.lock().await;
+    guard.pending_auto = None;
     if let Some(flag) = &guard.active_cancel {
         flag.cancel();
     }
@@ -930,11 +976,25 @@ async fn save_current_session(
     state: State<'_, Arc<AppState>>,
 ) -> Result<ArchiveOutcome, String> {
     let _archive_guard = state.archive_lock.lock().await;
+    // A paused save includes the tail of the previous utterance. Never wait
+    // for a resumed reader or cancel work that can still finish for a retry.
+    let pending = {
+        let guard = state.inner.lock().await;
+        if guard.session_phase == SessionPhase::Paused && guard.settings.save_transcripts {
+            audio::pending_speech(&guard)
+        } else {
+            Vec::new()
+        }
+    };
+    let timed_out = !audio::finish_pending(pending, audio::FINISH_LIMIT).await;
     let (session, settings, blobs) = {
         let guard = state.inner.lock().await;
-        let Some(s) = guard.current_session.clone() else {
+        let Some(mut s) = guard.current_session.clone() else {
             return Err("No active session to archive.".into());
         };
+        if timed_out {
+            s.transcription_issue = Some(state::TranscriptionIssue::Timeout);
+        }
         (s, guard.settings.clone(), guard.snapshot_blobs.clone())
     };
     let saved_session_id = session.session_id.clone();
@@ -957,22 +1017,44 @@ async fn save_current_session(
 }
 
 #[tauri::command]
-fn list_saved_sessions(
+async fn list_saved_sessions(
     app: AppHandle,
     window: WebviewWindow,
+    state: State<'_, Arc<AppState>>,
 ) -> Result<Vec<SessionSummary>, String> {
     require_main_window(&window)?;
-    archive::list_sessions(&app)
+    let _archive_guard = state.archive_lock.lock().await;
+    tauri::async_runtime::spawn_blocking(move || archive::list_sessions(&app))
+        .await.map_err(|err| err.to_string())?
 }
 
 #[tauri::command]
-fn delete_saved_session(
+async fn read_saved_session(
     app: AppHandle,
     window: WebviewWindow,
+    state: State<'_, Arc<AppState>>,
+    session_id: String,
+) -> Result<review::SavedMeeting, String> {
+    require_main_window(&window)?;
+    let _archive_guard = state.archive_lock.lock().await;
+    tauri::async_runtime::spawn_blocking(move || review::open(&archive::sessions_dir(&app)?, &session_id))
+        .await.map_err(|err| err.to_string())?
+}
+
+#[tauri::command]
+async fn delete_saved_session(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: State<'_, Arc<AppState>>,
     session_id: String,
 ) -> Result<bool, String> {
     require_main_window(&window)?;
-    archive::delete_session(&app, &session_id)
+    let _archive_guard = state.archive_lock.lock().await;
+    if let Some((_, job)) = state.review_jobs.lock().await.get(&session_id) {
+        job.cancel();
+    }
+    tauri::async_runtime::spawn_blocking(move || archive::delete_session(&app, &session_id))
+        .await.map_err(|err| err.to_string())?
 }
 
 #[tauri::command]
@@ -1011,6 +1093,7 @@ async fn save_context_pack(
             .is_some_and(|m| m.pack_id == result.pack.id)
         {
             if result.pack.over_budget {
+                guard.pending_auto = None;
                 guard.mounted_context = None;
             } else if let Some(mounted) = guard.mounted_context.as_mut() {
                 mounted.pack_updated_at = result.pack.updated_at.clone();
@@ -1049,6 +1132,7 @@ async fn delete_context_pack(
             .as_ref()
             .is_some_and(|m| m.pack_id == id)
         {
+            guard.pending_auto = None;
             guard.mounted_context = None;
             unmounted = true;
         }
@@ -1114,6 +1198,7 @@ async fn mount_context_pack(
         };
         let meta = context::build_mounted_meta(Some(&mounted), &guard.settings)
             .expect("mounted context metadata missing");
+        guard.pending_auto = None;
         guard.mounted_context = Some(mounted);
         meta
     };
@@ -1125,12 +1210,93 @@ async fn mount_context_pack(
 async fn detach_context_pack(app: AppHandle, state: State<'_, Arc<AppState>>) -> Result<(), String> {
     let had_mounted = {
         let mut guard = state.inner.lock().await;
+        guard.pending_auto = None;
         guard.mounted_context.take().is_some()
     };
     if had_mounted {
         broadcast_snapshot(&app, state.inner());
     }
     Ok(())
+}
+
+fn has_open_meeting(phase: &SessionPhase) -> bool {
+    !matches!(phase, SessionPhase::Idle | SessionPhase::Ended)
+}
+
+fn present_main(app: &AppHandle) {
+    if let Some(main) = app.get_webview_window("main") {
+        let _ = main.unminimize();
+        let _ = main.show();
+        let _ = main.set_focus();
+    }
+}
+
+async fn recover_open_meeting(app: AppHandle, state: Arc<AppState>, quitting: bool) {
+    let (sid, collapsed) = {
+        let mut inner = state.inner.lock().await;
+        if !has_open_meeting(&inner.session_phase) {
+            drop(inner);
+            present_main(&app);
+            return;
+        }
+        let collapsed = inner.overlay_mode == "pill";
+        inner.overlay_mode = "expanded".into();
+        (inner.current_session.as_ref().map(|s| s.session_id.clone()), collapsed)
+    };
+    let Some(win) = app.get_webview_window("overlay") else {
+        present_main(&app);
+        return;
+    };
+    if collapsed {
+        let _ = win.set_min_size(Some(LogicalSize::new(340.0, 320.0)));
+        let _ = win.set_size(LogicalSize::new(520.0, 440.0));
+    }
+    let _ = set_click_through_internal(&app, &state, false).await;
+    let _ = win.unminimize();
+    show_overlay_internal(&app, &state).await;
+    // A save may finish while the window is being restored.
+    let inner = state.inner.lock().await;
+    let same = has_open_meeting(&inner.session_phase)
+        && inner.current_session.as_ref().map(|s| &s.session_id) == sid.as_ref();
+    let can_end = matches!(inner.session_phase, SessionPhase::Active | SessionPhase::Paused);
+    let ended = matches!(inner.session_phase, SessionPhase::Idle | SessionPhase::Ended);
+    drop(inner);
+    if ended {
+        let _ = win.hide();
+        state.inner.lock().await.overlay_visible = false;
+        present_main(&app);
+    } else if same {
+        let _ = win.set_focus();
+        if quitting && can_end {
+            if let Some(id) = sid {
+                let _ = app.emit_to("overlay", "meeting-quit-requested", id);
+            }
+        }
+    }
+}
+
+fn guard_meeting_exit(app: &AppHandle) -> bool {
+    let Some(state) = app.try_state::<Arc<AppState>>() else { return false };
+    // Never block the macOS event loop waiting for a worker that needs it.
+    if state.inner.try_lock().is_ok_and(|inner| !has_open_meeting(&inner.session_phase)) {
+        return false;
+    }
+    tauri::async_runtime::spawn(recover_open_meeting(app.clone(), state.inner().clone(), true));
+    true
+}
+
+fn handle_app_event(app: &AppHandle, event: tauri::RunEvent) {
+    match event {
+        tauri::RunEvent::ExitRequested { api, .. } if guard_meeting_exit(app) => {
+            api.prevent_exit();
+        }
+        #[cfg(target_os = "macos")]
+        tauri::RunEvent::Reopen { .. } => {
+            let Some(state) = app.try_state::<Arc<AppState>>() else { return };
+            tauri::async_runtime::spawn(recover_open_meeting(app.clone(), state.inner().clone(), false));
+        }
+        _ => {}
+    }
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -1161,6 +1327,8 @@ pub fn run() {
             }
 
             app.manage(state.clone());
+            #[cfg(target_os = "macos")]
+            platform::install_quit_guard(handle.clone())?;
 
             // Always provide a menu bar tray recovery surface.
             let show_ov = MenuItem::with_id(&handle, "show_overlay", "Show Overlay", true, None::<&str>)?;
@@ -1174,8 +1342,7 @@ pub fn run() {
 
             let tray_icon = tauri::image::Image::from_bytes(include_bytes!("../icons/tray.png"))?;
             TrayIconBuilder::with_id("main-tray")
-                .icon(tray_icon)
-                .icon_as_template(true)
+                .icon_templated(tray_icon)
                 .menu(&menu)
                 .tooltip("OpenGlance")
                 .on_menu_event(|app_handle, event| {
@@ -1201,7 +1368,7 @@ pub fn run() {
                         }
                         "stop_session" => {
                             tauri::async_runtime::spawn(async move {
-                                let _ = end_session_internal(&ah, &st, true).await;
+                                let _ = end_session_internal(&ah, &st, true, None).await;
                             });
                         }
                         "quit" => {
@@ -1230,6 +1397,23 @@ pub fn run() {
             }
 
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if matches!(window.label(), "main" | "overlay") {
+                    // Keep the webviews and their unsaved drafts available on Dock reopen.
+                    api.prevent_close();
+                    let _ = window.hide();
+                    if window.label() == "overlay" {
+                        let app = window.app_handle().clone();
+                        tauri::async_runtime::spawn(async move {
+                            let state = app.state::<Arc<AppState>>();
+                            state.inner.lock().await.overlay_visible = false;
+                            broadcast_snapshot(&app, state.inner());
+                        });
+                    }
+                }
+            }
         })
         .invoke_handler(tauri::generate_handler![
             get_snapshot,
@@ -1262,6 +1446,9 @@ pub fn run() {
             toggle_pin_answer,
             save_current_session,
             list_saved_sessions,
+            read_saved_session,
+            review::update_review,
+            review::cancel_review,
             delete_saved_session,
             list_context_packs,
             preview_context_pack,
@@ -1270,13 +1457,23 @@ pub fn run() {
             mount_context_pack,
             detach_context_pack,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running OpenGlance");
+        .build(tauri::generate_context!())
+        .expect("error while building OpenGlance")
+        .run(handle_app_event);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_idle_and_ended_meetings_can_quit_without_intervention() {
+        for phase in [SessionPhase::Active, SessionPhase::Paused, SessionPhase::Starting, SessionPhase::Stopping] {
+            assert!(has_open_meeting(&phase));
+        }
+        assert!(!has_open_meeting(&SessionPhase::Idle));
+        assert!(!has_open_meeting(&SessionPhase::Ended));
+    }
 
     #[test]
     fn detects_cloud_destination_changes() {

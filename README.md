@@ -10,7 +10,43 @@ A lightweight, local-first desktop AI meeting assistant built with **Tauri 2 + R
 - **Explicit data flow & local-first defaults**: Local-only processing by default. Optional cloud BYOK and hybrid modes clearly disclose where audio, transcripts, context, and answers are sent, with no silent fallback from local to cloud.
 - **Portable session archive**: Versioned JSON session storage in the app data directory, optional Markdown export, and optional user-selected mirror folder (sync status reports local write success only, not remote cloud completion).
 
-## Planned Stack
+## System audio on macOS
+
+In Models & Audio, select the native macOS system audio source and save the settings. Open Permissions to check Screen Recording access. Returning from System Settings refreshes the check. If macOS asks for a restart, finish or save any active meeting first.
+
+Native capture starts only when you start or resume a meeting. The stream attaches only an audio output. It never provides screen frames to the app. A snapshot is a separate action with a preview. Microphone permission is independent. If native capture fails, check the system channel and pause and resume to retry. You can also select a virtual input device between meetings.
+
+## Automatic answers
+
+With automatic answers enabled, the selected input can trigger a question. If another question arrives during an automatic reply or its 2.5-second cooldown, only the newest distinct follow-up waits. It expires after ten seconds. Repeated questions across inputs are suppressed for ten seconds, including changes in case, spacing and trailing punctuation. A manual request, pause, cancellation, failure, settings change or meeting end clears the waiting question.
+
+Automatic requests include the detected question and only explicitly permitted context packs. They omit previous transcript lines and snapshots.
+
+## Meeting review
+
+Closing a window hides it. Use the Dock icon to return to the meeting or preferences. During an active or paused meeting, Command-Q restores the interactive overlay. Press Escape to cancel, save and end to review the local record, or confirm discard twice. OpenGlance stays open for review. Quit again when the meeting is closed.
+
+**Save** writes the current meeting and keeps it open. **Save & End** opens the saved record in Archive & Privacy. Use **Back to meetings** to reopen a different record. A failed local write leaves the meeting paused for retry.
+
+**Pause** stops both inputs immediately. With transcript saving enabled, audio already collected can finish transcription using the configured speech service. You can resume without waiting. Late text stays in the original meeting in speech order and does not trigger a new automatic answer. Saving while paused waits up to eight seconds for pending speech. If a paused save times out, its copy is marked incomplete and a later save can include the remaining text.
+
+If an input disconnects, the other input keeps running. OpenGlance transcribes the last buffered speech from the stopped input without generating a new automatic answer. When transcript saving is enabled, the archive flags the interruption and skips automatic notes. Check the selected device, then pause and resume to reconnect. Silence alone does not mark a recording as incomplete.
+
+When you save and end a meeting with transcript saving enabled, capture stops immediately. OpenGlance waits up to eight seconds for the last speech requests. A timeout or transcription failure marks the archive as incomplete and skips automatic notes. You can still inspect the available text and request notes manually. Discarding a meeting cancels pending work.
+
+Use **Test & load models** to request the available IDs from the configured language model service. OpenGlance reads up to 50 pages within ten seconds, removes duplicates and keeps your current selection. If a page fails or a cursor repeats, reload the list or enter the ID manually. A listed model may still lack a required capability, such as image input.
+
+If an answer is cut short, the overlay keeps the text received and marks it incomplete. Incomplete answers are excluded from AI meeting notes. A model service error does not copy the service's error body into a meeting record.
+
+New archives use the full meeting ID. Older short filenames still open without migration. OpenGlance writes new files with owner-only permissions on macOS. A mirror service may apply its own permissions. Turning off AI question and answer storage also omits snapshot questions and observations from new exports. Deleting local history leaves mirror copies and independent context packs untouched.
+
+In Local Only mode, configure an OpenAI-compatible loopback model to generate notes automatically after a successful Save & End. Disable this in Archive & Privacy if preferred. Creating notes and follow-ups requires saving AI questions and answers. Opening history never starts inference. Cloud and Hybrid requests require a separate confirmation for each review action.
+
+Choose notes only, transcript only, or the available meeting text for a follow-up. The model receives no image files or audio. Markdown-only archives support transcript extraction from standard OpenGlance entries. Review results live beside the local archive in a private `.review` file and stay out of the optional mirror. Removing the local record also removes its review. A separate context pack you saved from that record remains in your library.
+
+Choose **Draft context from notes** to inspect and edit the draft. Save it, then use **Mount to Session** when you want to use it in another meeting.
+
+## Stack
 
 - **Desktop shell & native layer**: Tauri 2 + Rust (`edition = "2024"`)
 - **macOS native APIs**: `objc2-app-kit` (`NSPanel`, `NSWindowSharingNone` best-effort request), `screencapturekit` (system audio, macOS 13+), `cpal` (microphone)
@@ -19,7 +55,7 @@ A lightweight, local-first desktop AI meeting assistant built with **Tauri 2 + R
 
 ## Status
 
-Pre-Phase 2 architecture & native validation. See [docs/architecture.md](docs/architecture.md) for the revised architecture, privacy/security boundaries, and phased acceptance matrix.
+The macOS app is in active development. See [docs/architecture.md](docs/architecture.md) for the architecture, privacy boundaries, and native acceptance matrix. Capture and sharing behavior must be validated with the target macOS version and meeting client.
 
 ## Native Verification Spikes
 

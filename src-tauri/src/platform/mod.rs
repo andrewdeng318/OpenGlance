@@ -7,6 +7,9 @@ use tauri::WebviewWindow;
 mod macos;
 
 #[cfg(target_os = "macos")]
+pub(crate) mod system_audio;
+
+#[cfg(target_os = "macos")]
 pub use macos::*;
 
 #[cfg(not(target_os = "macos"))]
@@ -43,9 +46,6 @@ pub fn configure_overlay_window(window: &WebviewWindow, exclude_from_capture: bo
         caveat: "Window capture exclusion is best-effort and depends on the OS and capture client.".into(),
     }
 }
-
-#[cfg(not(target_os = "macos"))]
-pub fn set_activation_policy_accessory() {}
 
 #[derive(Debug, Clone)]
 pub struct CapturedFrame {

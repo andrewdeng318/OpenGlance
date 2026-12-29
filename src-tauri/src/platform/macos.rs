@@ -30,6 +30,19 @@ unsafe extern "C" {
     fn og_free_buffer(ptr: *mut u8);
 }
 
+pub fn install_quit_guard(app: tauri::AppHandle) -> Result<(), &'static str> {
+    unsafe extern "C" {
+        fn og_install_quit_guard(callback: &block2::DynBlock<dyn Fn() -> Bool>) -> Bool;
+    }
+    let callback = RcBlock::new(move || Bool::new(crate::guard_meeting_exit(&app)));
+    // AppKit invokes the copied block on the main thread for the application lifetime.
+    if unsafe { og_install_quit_guard(&callback) }.as_bool() {
+        Ok(())
+    } else {
+        Err("Unable to install the macOS meeting quit guard.")
+    }
+}
+
 pub fn capture_frontmost_window() -> Result<CapturedFrame, String> {
     let mut window_id: u32 = 0;
     let mut width: u32 = 0;
@@ -233,11 +246,6 @@ pub fn configure_overlay_window(
         error: tauri_err,
         caveat: "Best-effort exclusion only. On macOS 15.4+ and newer capture clients, windows may still appear in screen sharing.".into(),
     }
-}
-
-pub fn set_activation_policy_accessory() {
-    // Left as default regular app while onboarding/preferences window is shown
-    // so Dock and Cmd+Tab remain accessible during initial setup.
 }
 
 #[cfg(test)]

@@ -13,7 +13,9 @@ use std::sync::mpsc::sync_channel;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
+use tokio::sync::watch;
 use uuid::Uuid;
+use crate::state::{RuntimeInner, TranscriptionIssue};
 
 const CHANNEL_CAPACITY: usize = 64;
 const TARGET_SAMPLE_RATE: u32 = 16_000;
@@ -49,12 +51,71 @@ pub fn list_input_devices() -> Vec<AudioDeviceInfo> {
     out
 }
 
-pub fn stop_all_capture(inner: &mut crate::state::RuntimeInner) {
-    for (_, flag) in inner.mic_stop_flags.drain() {
-        flag.store(true, Ordering::SeqCst);
+pub const FINISH_LIMIT: Duration = Duration::from_secs(8);
+
+fn stop_readers(inner: &mut RuntimeInner) {
+    for flag in inner.mic_stop_flags.values() {
+        flag.store(true, Ordering::Release);
     }
     inner.mic_status = ChannelStatus::Unavailable;
     inner.sys_status = ChannelStatus::Unavailable;
+}
+
+pub fn stop_all_capture(inner: &mut RuntimeInner) {
+    stop_readers(inner);
+    inner.mic_stop_flags.clear();
+    inner.capture_tasks = None;
+    inner.pending_captures.clear();
+}
+
+// Each reader and transcription holds one receiver. Pausing stops the devices
+// immediately but lets already buffered speech finish under its own stop tokens.
+pub fn pause_capture(inner: &mut RuntimeInner) {
+    if !inner.settings.save_transcripts {
+        stop_all_capture(inner);
+        return;
+    }
+    stop_readers(inner);
+    let flags = std::mem::take(&mut inner.mic_stop_flags);
+    inner.pending_captures.retain(|batch| batch.tasks.receiver_count() > 0);
+    if let Some(tasks) = inner.capture_tasks.take().filter(|t| t.receiver_count() > 0) {
+        inner.pending_captures.push(crate::state::PendingCapture { flags, tasks });
+    }
+}
+
+pub fn pending_speech(inner: &RuntimeInner) -> Vec<watch::Sender<()>> {
+    inner.pending_captures.iter()
+        .filter(|batch| batch.tasks.receiver_count() > 0)
+        .map(|batch| batch.tasks.clone())
+        .collect()
+}
+
+pub fn finish_capture(inner: &mut RuntimeInner, save: bool) -> Vec<watch::Sender<()>> {
+    if !save {
+        stop_all_capture(inner);
+        return Vec::new();
+    }
+    pause_capture(inner);
+    pending_speech(inner)
+}
+
+pub async fn finish_pending(tasks: Vec<watch::Sender<()>>, limit: Duration) -> bool {
+    // One deadline for the whole meeting, even after several quick pauses.
+    tokio::time::timeout(limit, async {
+        for batch in tasks {
+            batch.closed().await;
+        }
+    }).await.is_ok()
+}
+
+fn accepts_transcript(inner: &RuntimeInner, session: &str, channel: &str, token: &Arc<AtomicBool>) -> bool {
+    let same = |flag: &Arc<AtomicBool>| Arc::ptr_eq(flag, token);
+    matches!(inner.session_phase, SessionPhase::Active | SessionPhase::Paused | SessionPhase::Stopping)
+        && inner.current_session.as_ref().is_some_and(|s| s.session_id == session)
+        && (inner.mic_stop_flags.get(channel).is_some_and(same)
+            || inner.pending_captures.iter().any(|batch| {
+                batch.tasks.receiver_count() > 0 && batch.flags.get(channel).is_some_and(same)
+            }))
 }
 
 pub fn start_session_capture(app: AppHandle, state: Arc<AppState>, expected_session_id: String) {
@@ -63,7 +124,7 @@ pub fn start_session_capture(app: AppHandle, state: Arc<AppState>, expected_sess
     tauri::async_runtime::spawn(async move {
         let mic_stop = Arc::new(AtomicBool::new(false));
         let sys_stop = Arc::new(AtomicBool::new(false));
-        let (mic_device, sys_mode, loopback_device) = {
+        let (mic_device, sys_mode, loopback_device, exclude_process) = {
             let mut guard = state_clone.inner.lock().await;
             let matches_session = guard.session_phase == SessionPhase::Active
                 && guard
@@ -71,26 +132,27 @@ pub fn start_session_capture(app: AppHandle, state: Arc<AppState>, expected_sess
                     .as_ref()
                     .map(|s| s.session_id.as_str())
                     == Some(expected_session_id.as_str());
-            if !matches_session {
+            // A delayed start must not replace a reader started by a faster resume.
+            if !matches_session || guard.capture_tasks.is_some() {
                 return;
             }
-            stop_all_capture(&mut guard);
+            guard.capture_tasks = Some(watch::channel(()).0);
             guard.mic_status = ChannelStatus::Starting;
             let sys = match guard.settings.system_audio_mode {
                 SystemAudioMode::Disabled => ChannelStatus::Unavailable,
-                SystemAudioMode::Loopback => ChannelStatus::Starting,
-                SystemAudioMode::ScreenCaptureKit => ChannelStatus::Unavailable,
+                SystemAudioMode::Loopback | SystemAudioMode::ScreenCaptureKit => ChannelStatus::Starting,
             };
             guard.sys_status = sys;
             // Register stop tokens inside the same lock acquisition as the session check.
             guard.mic_stop_flags.insert("microphone".into(), mic_stop.clone());
-            if matches!(guard.settings.system_audio_mode, SystemAudioMode::Loopback) {
+            if !matches!(guard.settings.system_audio_mode, SystemAudioMode::Disabled) {
                 guard.mic_stop_flags.insert("system_audio".into(), sys_stop.clone());
             }
             (
                 guard.settings.mic_device.clone(),
                 guard.settings.system_audio_mode.clone(),
                 guard.settings.loopback_device.clone(),
+                guard.settings.exclude_current_process_audio,
             )
         };
 
@@ -119,13 +181,26 @@ pub fn start_session_capture(app: AppHandle, state: Arc<AppState>, expected_sess
                 );
             });
         } else if matches!(sys_mode, SystemAudioMode::ScreenCaptureKit) {
-            let _ = app.emit(
-                "audio-notice",
-                serde_json::json!({
-                    "channel": "system_audio",
-                    "message": "Native ScreenCaptureKit audio stream is not wired in v0.1.0 yet. Select a virtual loopback device (e.g. BlackHole) or continue in microphone-only mode."
-                }),
-            );
+            std::thread::spawn(move || {
+                let channel = "system_audio";
+                #[cfg(target_os = "macos")]
+                let error = {
+                    use crate::platform::system_audio::{Stream, RATE};
+                    match Stream::open(exclude_process, &sys_stop) {
+                        Ok(mut stream) => {
+                            let drops = Arc::new(AtomicU64::new(0));
+                            let count = drops.clone();
+                            process_pcm(app, state_clone, rt, channel, expected_session_id,
+                                sys_stop, RATE, drops, move || stream.next(&count));
+                            return;
+                        }
+                        Err(code) => code,
+                    }
+                };
+                #[cfg(not(target_os = "macos"))]
+                let error = { let _ = exclude_process; "sck_failed" };
+                input_failure(&app, &state_clone, channel, &expected_session_id, &sys_stop, error);
+            });
         }
     });
 }
@@ -179,32 +254,50 @@ fn emit_channel_state(
     let _ = app.emit("audio-levels", payload);
 }
 
-fn update_status(
-    rt: &tokio::runtime::Handle,
-    state: &Arc<AppState>,
+// These transitions run on the input worker, never on the real-time callback.
+// Commit a failure before notifying the UI or allowing a save to see the change.
+fn set_input_status(
+    inner: &mut RuntimeInner,
     channel: &str,
-    expected_session_id: &str,
-    stop_flag: &Arc<AtomicBool>,
+    session: &str,
+    token: &Arc<AtomicBool>,
     status: ChannelStatus,
+) -> bool {
+    if inner.session_phase != SessionPhase::Active
+        || token.load(Ordering::Acquire)
+        || !inner.mic_stop_flags.get(channel).is_some_and(|current| Arc::ptr_eq(current, token))
+    {
+        return false;
+    }
+    let Some(record) = inner.current_session.as_mut().filter(|s| s.session_id == session) else {
+        return false;
+    };
+    if matches!(status, ChannelStatus::Failed | ChannelStatus::Disconnected) {
+        // A stopped input can finish transcription, but cannot trigger auto-answer.
+        token.store(true, Ordering::Release);
+        record.transcription_issue.get_or_insert(TranscriptionIssue::Interrupted);
+    }
+    if channel == "microphone" {
+        inner.mic_status = status;
+    } else {
+        inner.sys_status = status;
+    }
+    true
+}
+
+fn input_failure(
+    app: &AppHandle, state: &AppState, channel: &str, session: &str,
+    token: &Arc<AtomicBool>, code: &str,
 ) {
-    let st = state.clone();
-    let ch = channel.to_string();
-    let sid = expected_session_id.to_string();
-    let tok = stop_flag.clone();
-    rt.spawn(async move {
-        let mut guard = st.inner.lock().await;
-        let still_current = guard.session_phase == SessionPhase::Active
-            && guard.current_session.as_ref().is_some_and(|s| s.session_id == sid)
-            && guard.mic_stop_flags.get(&ch).is_some_and(|f| Arc::ptr_eq(f, &tok));
-        if !still_current {
-            return;
-        }
-        if ch == "microphone" {
-            guard.mic_status = status;
-        } else {
-            guard.sys_status = status;
-        }
-    });
+    let status = if code == "device_disconnected" {
+        ChannelStatus::Disconnected
+    } else {
+        ChannelStatus::Failed
+    };
+    let applied = set_input_status(&mut state.inner.blocking_lock(), channel, session, token, status.clone());
+    if applied {
+        emit_channel_state(app, channel, 0.0, status, 0, Some(code.into()));
+    }
 }
 
 fn run_cpal_worker(
@@ -216,37 +309,15 @@ fn run_cpal_worker(
     preferred_device: Option<String>,
     stop_flag: Arc<AtomicBool>,
 ) {
-    let Some(device) = find_device(&preferred_device) else {
-        update_status(&rt, &state, channel, &expected_session_id, &stop_flag, ChannelStatus::Disconnected);
-        if !stop_flag.load(Ordering::Relaxed) {
-            emit_channel_state(
-                &app,
-                channel,
-                0.0,
-                ChannelStatus::Disconnected,
-                0,
-                Some("Selected input device not found.".into()),
-            );
-        }
+    if stop_flag.load(Ordering::Acquire) {
         return;
+    }
+    let fail = |code| input_failure(&app, &state, channel, &expected_session_id, &stop_flag, code);
+    let Some(device) = find_device(&preferred_device) else {
+        return fail("device_disconnected");
     };
-
-    let supported = match device.default_input_config() {
-        Ok(cfg) => cfg,
-        Err(err) => {
-            update_status(&rt, &state, channel, &expected_session_id, &stop_flag, ChannelStatus::Failed);
-            if !stop_flag.load(Ordering::Relaxed) {
-                emit_channel_state(
-                    &app,
-                    channel,
-                    0.0,
-                    ChannelStatus::Failed,
-                    0,
-                    Some(format!("Unable to query input config: {err}")),
-                );
-            }
-            return;
-        }
+    let Ok(supported) = device.default_input_config() else {
+        return fail("input_failed");
     };
 
     let sample_format = supported.sample_format();
@@ -257,23 +328,8 @@ fn run_cpal_worker(
     let drops = Arc::new(AtomicU64::new(0));
     let stream_err_flag = Arc::new(AtomicBool::new(false));
 
-    let err_app = app.clone();
     let err_flag_cb = stream_err_flag.clone();
-    let err_stop_cb = stop_flag.clone();
-    let err_fn = move |err| {
-        err_flag_cb.store(true, Ordering::SeqCst);
-        if err_stop_cb.load(Ordering::Relaxed) {
-            return;
-        }
-        emit_channel_state(
-            &err_app,
-            channel,
-            0.0,
-            ChannelStatus::Failed,
-            0,
-            Some(format!("Audio stream error: {err}")),
-        );
-    };
+    let err_fn = move |_| err_flag_cb.store(true, Ordering::Release);
 
     let drops_cb = drops.clone();
     let stream_res = match sample_format {
@@ -334,56 +390,70 @@ fn run_cpal_worker(
                 None,
             )
         }
-        other => {
-            update_status(&rt, &state, channel, &expected_session_id, &stop_flag, ChannelStatus::Failed);
-            if !stop_flag.load(Ordering::Relaxed) {
-                emit_channel_state(
-                    &app,
-                    channel,
-                    0.0,
-                    ChannelStatus::Failed,
-                    0,
-                    Some(format!("Unsupported sample format: {other:?}")),
-                );
-            }
-            return;
-        }
+        _ => return fail("input_format"),
     };
 
-    let stream = match stream_res {
-        Ok(s) => s,
-        Err(err) => {
-            update_status(&rt, &state, channel, &expected_session_id, &stop_flag, ChannelStatus::Failed);
-            if !stop_flag.load(Ordering::Relaxed) {
-                emit_channel_state(
-                    &app,
-                    channel,
-                    0.0,
-                    ChannelStatus::Failed,
-                    0,
-                    Some(format!("Failed to open audio stream: {err}")),
-                );
-            }
-            return;
-        }
+    let Ok(stream) = stream_res else {
+        return fail("input_failed");
     };
-
-    if let Err(err) = stream.play() {
-        update_status(&rt, &state, channel, &expected_session_id, &stop_flag, ChannelStatus::Failed);
-        if !stop_flag.load(Ordering::Relaxed) {
-            emit_channel_state(
-                &app,
-                channel,
-                0.0,
-                ChannelStatus::Failed,
-                0,
-                Some(format!("Failed to start audio stream: {err}")),
-            );
-        }
+    if stop_flag.load(Ordering::Acquire) {
         return;
     }
+    if stream.play().is_err() {
+        return fail("input_failed");
+    }
 
-    update_status(&rt, &state, channel, &expected_session_id, &stop_flag, ChannelStatus::Active);
+    process_pcm(app, state, rt, channel, expected_session_id, stop_flag, input_rate, drops, move || {
+        if stream_err_flag.load(Ordering::Acquire) {
+            return rx.try_recv().map(Some).map_err(|_| "device_disconnected");
+        }
+        match rx.recv_timeout(Duration::from_millis(80)) {
+            Ok(mono) => Ok(Some(mono)),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Ok(None),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => Err("device_disconnected"),
+        }
+    });
+    drop(stream);
+}
+
+fn process_pcm(
+    app: AppHandle, state: Arc<AppState>, rt: tokio::runtime::Handle, channel: &'static str,
+    expected_session_id: String, stop_flag: Arc<AtomicBool>, input_rate: u32, drops: Arc<AtomicU64>,
+    mut next: impl FnMut() -> Result<Option<Vec<f32>>, &'static str>,
+) {
+    let Some(tasks) = rt.block_on(async {
+        let inner = state.inner.lock().await;
+        if stop_flag.load(Ordering::Acquire)
+            || !accepts_transcript(&inner, &expected_session_id, channel, &stop_flag)
+        {
+            return None;
+        }
+        inner.capture_tasks.as_ref().map(watch::Sender::subscribe)
+    }) else {
+        return;
+    };
+    let submit = |samples: &[f32], timestamp: chrono::DateTime<Utc>| {
+        if samples.is_empty() || tasks.has_changed().is_err() {
+            return;
+        }
+        let mut pending = tasks.clone();
+        let wav = encode_wav_16k_mono(samples, input_rate);
+        let st = state.clone();
+        let ap = app.clone();
+        let sid = expected_session_id.clone();
+        let tok = stop_flag.clone();
+        rt.spawn(async move {
+            tokio::select! {
+                biased;
+                _ = pending.changed() => {}
+                _ = maybe_transcribe_chunk(ap, st, channel, sid, tok, wav, timestamp) => {}
+            }
+        });
+    };
+    let mut reported = ChannelStatus::Active;
+    if !set_input_status(&mut state.inner.blocking_lock(), channel, &expected_session_id, &stop_flag, reported.clone()) {
+        return;
+    }
     let mut last_emit = Instant::now();
     let mut peak_rms = 0.0_f32;
     let mut last_signal_at = Instant::now();
@@ -391,10 +461,13 @@ fn run_cpal_worker(
     let mut speech_active = false;
     let mut last_voice_at = Instant::now();
     let mut speech_started_at = Instant::now();
+    let mut timestamp = Utc::now();
 
-    while !stop_flag.load(Ordering::Relaxed) && !stream_err_flag.load(Ordering::Relaxed) {
-        match rx.recv_timeout(Duration::from_millis(80)) {
-            Ok(mono) => {
+    while !stop_flag.load(Ordering::Acquire) {
+        match next() {
+            // The device callback may have unblocked after the user paused.
+            _ if stop_flag.load(Ordering::Acquire) => break,
+            Ok(Some(mono)) => {
                 let rms = compute_rms(&mono);
                 if rms > peak_rms {
                     peak_rms = rms;
@@ -406,33 +479,33 @@ fn run_cpal_worker(
                     if !speech_active {
                         speech_active = true;
                         speech_started_at = Instant::now();
+                        timestamp = Utc::now();
                     }
                     last_voice_at = Instant::now();
                 }
                 if speech_active {
                     speech_buf.extend_from_slice(&mono);
-                    let chunk_ms = speech_started_at.elapsed().as_millis() as u64;
-                    let silence_ms = last_voice_at.elapsed().as_millis() as u64;
-                    if (silence_ms >= SILENCE_FLUSH_MS && chunk_ms >= MIN_CHUNK_MS)
-                        || chunk_ms >= MAX_CHUNK_MS
-                    {
-                        let samples = std::mem::take(&mut speech_buf);
-                        speech_active = false;
-                        if !samples.is_empty() && !stop_flag.load(Ordering::Relaxed) {
-                            let wav = encode_wav_16k_mono(&samples, input_rate);
-                            let st = state.clone();
-                            let ap = app.clone();
-                            let sid = expected_session_id.clone();
-                            let tok = stop_flag.clone();
-                            rt.spawn(async move {
-                                maybe_transcribe_chunk(ap, st, channel, sid, tok, wav).await;
-                            });
-                        }
-                    }
                 }
             }
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
-            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+            Ok(None) => {}
+            Err(code) => {
+                input_failure(&app, &state, channel, &expected_session_id, &stop_flag, code);
+                // Release the device and flush the last utterance just as on pause.
+                break;
+            }
+        }
+
+        // System audio can stop delivering buffers entirely when playback goes quiet.
+        if speech_active {
+            let chunk_ms = speech_started_at.elapsed().as_millis() as u64;
+            let silence_ms = last_voice_at.elapsed().as_millis() as u64;
+            if (silence_ms >= SILENCE_FLUSH_MS && chunk_ms >= MIN_CHUNK_MS)
+                || chunk_ms >= MAX_CHUNK_MS
+            {
+                submit(&speech_buf, timestamp);
+                speech_buf.clear();
+                speech_active = false;
+            }
         }
 
         if last_emit.elapsed() >= Duration::from_millis(120) && !stop_flag.load(Ordering::Relaxed) {
@@ -441,6 +514,12 @@ fn run_cpal_worker(
             } else {
                 ChannelStatus::Active
             };
+            if status != reported {
+                if !set_input_status(&mut state.inner.blocking_lock(), channel, &expected_session_id, &stop_flag, status.clone()) {
+                    break;
+                }
+                reported = status.clone();
+            }
             let normalized = (peak_rms * 7.5).clamp(0.0, 1.0);
             emit_channel_state(
                 &app,
@@ -455,32 +534,10 @@ fn run_cpal_worker(
         }
     }
 
-    drop(stream);
-    let still_current = rt.block_on(async {
-        let mut guard = state.inner.lock().await;
-        let matches = guard
-            .mic_stop_flags
-            .get(channel)
-            .is_some_and(|f| Arc::ptr_eq(f, &stop_flag));
-        if matches {
-            guard.mic_stop_flags.remove(channel);
-            if channel == "microphone" {
-                guard.mic_status = ChannelStatus::Unavailable;
-            } else {
-                guard.sys_status = ChannelStatus::Unavailable;
-            }
-        }
-        matches
-    });
-    if still_current {
-        emit_channel_state(
-            &app,
-            channel,
-            0.0,
-            ChannelStatus::Unavailable,
-            drops.load(Ordering::Relaxed),
-            None,
-        );
+    // Release the input before encoding the final sentence on pause or save.
+    drop(next);
+    if speech_active {
+        submit(&speech_buf, timestamp);
     }
 }
 
@@ -543,22 +600,11 @@ async fn maybe_transcribe_chunk(
     expected_session_id: String,
     stop_flag: Arc<AtomicBool>,
     wav_bytes: Vec<u8>,
+    timestamp: chrono::DateTime<Utc>,
 ) {
-    if stop_flag.load(Ordering::Relaxed) {
-        return;
-    }
     let (mode, cloud_ok, stt_url, stt_model, stt_lang, cloud_stt_provider) = {
         let guard = state.inner.lock().await;
-        let still_current = guard.session_phase == SessionPhase::Active
-            && guard
-                .current_session
-                .as_ref()
-                .is_some_and(|s| s.session_id == expected_session_id)
-            && guard
-                .mic_stop_flags
-                .get(channel)
-                .is_some_and(|f| Arc::ptr_eq(f, &stop_flag));
-        if !still_current {
+        if !accepts_transcript(&guard, &expected_session_id, channel, &stop_flag) {
             return;
         }
         let (url, model) = match guard.settings.model_mode {
@@ -578,119 +624,96 @@ async fn maybe_transcribe_chunk(
         )
     };
 
-    if stt_url.trim().is_empty() || model_empty(&stt_model) {
-        return;
-    }
-    if matches!(mode, ModelMode::Cloud) && !cloud_ok {
-        return;
-    }
-
-    let base_url = if matches!(mode, ModelMode::Cloud) {
-        let Ok((base, _)) = validate_endpoint(&stt_url, false) else {
-            return;
-        };
-        base
-    } else {
-        let Ok(base) = validate_local_endpoint(&stt_url) else {
-            return;
-        };
-        base
-    };
-    let endpoint = format!("{}/audio/transcriptions", base_url.trim_end_matches('/'));
-
-    let part = Part::bytes(wav_bytes)
-        .file_name("chunk.wav")
-        .mime_str("audio/wav");
-    let Ok(file_part) = part else {
-        return;
-    };
-    let mut form = Form::new()
-        .part("file", file_part)
-        .text("model", stt_model);
-    if stt_lang != "auto" && !stt_lang.trim().is_empty() {
-        form = form.text("language", stt_lang);
-    }
-
-    let mut req = state.http.post(&endpoint).multipart(form);
-    if matches!(mode, ModelMode::Cloud) {
-        if let Ok(Some(key)) = load_api_key_internal(cloud_stt_provider.as_str(), &base_url) {
-            req = req.bearer_auth(key);
-        } else {
-            return;
+    let result = async {
+        if stt_url.trim().is_empty() || model_empty(&stt_model) {
+            return None;
         }
-    }
-
-    match req.timeout(Duration::from_secs(20)).send().await {
-        Ok(resp) if resp.status().is_success() => {
-            if let Ok(json) = resp.json::<serde_json::Value>().await {
-                let text = json
-                    .get("text")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("")
-                    .trim()
-                    .to_string();
-                if !text.is_empty() {
-                    let seg = TranscriptSegment {
-                        segment_id: Uuid::new_v4().to_string(),
-                        channel: channel.into(),
-                        text,
-                        timestamp: Utc::now(),
-                    };
-                    let committed = {
-                        let mut guard = state.inner.lock().await;
-                        let still_same = guard.session_phase == SessionPhase::Active
-                            && guard
-                                .current_session
-                                .as_ref()
-                                .is_some_and(|s| s.session_id == expected_session_id)
-                            && guard
-                                .mic_stop_flags
-                                .get(channel)
-                                .is_some_and(|f| Arc::ptr_eq(f, &stop_flag));
-                        if still_same {
-                            if let Some(session) = guard.current_session.as_mut() {
-                                session.segments.push(seg.clone());
-                            }
-                            guard.stt_warned = false;
-                        }
-                        still_same
-                    };
-                    if committed {
-                        let _ = app.emit("transcript-segment", seg.clone());
-                        crate::ai::maybe_auto_answer(app, state, seg, expected_session_id, stop_flag).await;
-                    }
-                }
-            }
+        if matches!(mode, ModelMode::Cloud) && !cloud_ok {
+            return None;
         }
-        _ => {
-            let should_warn = {
-                let mut guard = state.inner.lock().await;
-                let still_same = guard.session_phase == SessionPhase::Active
-                    && guard
-                        .current_session
-                        .as_ref()
-                        .is_some_and(|s| s.session_id == expected_session_id)
-                    && guard
-                        .mic_stop_flags
-                        .get(channel)
-                        .is_some_and(|f| Arc::ptr_eq(f, &stop_flag));
-                if !still_same || guard.stt_warned {
-                    false
-                } else {
-                    guard.stt_warned = true;
-                    true
-                }
+
+        let base_url = if matches!(mode, ModelMode::Cloud) {
+            let Ok((base, _)) = validate_endpoint(&stt_url, false) else {
+                return None;
             };
-            if should_warn {
-                let _ = app.emit(
-                    "audio-notice",
-                    serde_json::json!({
-                        "channel": channel,
-                        "message": "STT endpoint is unreachable; audio levels remain active without live transcription."
-                    }),
-                );
+            base
+        } else {
+            let Ok(base) = validate_local_endpoint(&stt_url) else {
+                return None;
+            };
+            base
+        };
+        let endpoint = format!("{}/audio/transcriptions", base_url.trim_end_matches('/'));
+
+        let part = Part::bytes(wav_bytes)
+            .file_name("chunk.wav")
+            .mime_str("audio/wav");
+        let Ok(file_part) = part else {
+            return None;
+        };
+        let mut form = Form::new()
+            .part("file", file_part)
+            .text("model", stt_model);
+        if stt_lang != "auto" && !stt_lang.trim().is_empty() {
+            form = form.text("language", stt_lang);
+        }
+
+        let mut req = state.http.post(&endpoint).multipart(form);
+        if matches!(mode, ModelMode::Cloud) {
+            if let Ok(Some(key)) = load_api_key_internal(cloud_stt_provider.as_str(), &base_url) {
+                req = req.bearer_auth(key);
+            } else {
+                return None;
             }
         }
+        let response = req.timeout(Duration::from_secs(20)).send().await.ok()?;
+        let json = response.error_for_status().ok()?.json::<serde_json::Value>().await.ok()?;
+        Some(json.get("text")?.as_str()?.trim().to_owned())
+    }.await;
+    let mut guard = state.inner.lock().await;
+    if !accepts_transcript(&guard, &expected_session_id, channel, &stop_flag) {
+        return;
+    }
+    let Some(text) = result else {
+        if let Some(session) = &mut guard.current_session {
+            session.transcription_issue.get_or_insert(TranscriptionIssue::Failed);
+        }
+        if guard.session_phase == SessionPhase::Active && !guard.stt_warned {
+            guard.stt_warned = true;
+            drop(guard);
+            let _ = app.emit("audio-notice", serde_json::json!({
+                "channel": channel,
+                "message": "Transcription failed. Check your speech service and model."
+            }));
+        }
+        return;
+    };
+    if text.is_empty() {
+        return;
+    }
+    let seg = TranscriptSegment {
+        segment_id: Uuid::new_v4().to_string(),
+        channel: channel.into(),
+        text,
+        timestamp,
+    };
+    if let Some(session) = guard.current_session.as_mut() {
+        // A slow speech request must not move an earlier utterance past the final sentence.
+        let index = session.segments.partition_point(|s| s.timestamp <= timestamp);
+        session.segments.insert(index, seg.clone());
+    }
+    guard.stt_warned = false;
+    // Late text from before a pause is useful, but must not answer a question
+    // after the user has already resumed a different part of the conversation.
+    let start_answer = crate::ai::queue_auto_answer(&mut guard, &seg, &expected_session_id, stop_flag);
+    drop(guard);
+    let _ = app.emit("transcript-segment", serde_json::json!({
+        "sessionId": expected_session_id,
+        "segment": seg,
+    }));
+    if start_answer {
+        // An answer may take much longer than STT. Never include it in the save barrier.
+        tauri::async_runtime::spawn(crate::ai::run_auto_answers(app, state));
     }
 }
 
@@ -708,6 +731,163 @@ pub fn get_default_archive_dir(app: &AppHandle) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn save_waits_for_pending_speech_and_rejects_late_or_unrelated_segments() {
+        use crate::state::{SessionRecord, Settings};
+        let state = Arc::new(AppState::new(Settings::default()));
+        let flag = Arc::new(AtomicBool::new(false));
+        let session = SessionRecord::new(ModelMode::Local);
+        let sid = session.session_id.clone();
+        let (tasks, reader) = watch::channel(());
+        let mut inner = state.inner.lock().await;
+        inner.settings.save_transcripts = true;
+        inner.mic_stop_flags.insert("microphone".into(), flag.clone());
+        inner.session_phase = SessionPhase::Stopping;
+        inner.current_session = Some(session);
+        inner.capture_tasks = Some(tasks);
+        let tasks = finish_capture(&mut inner, true);
+        assert!(flag.load(Ordering::Acquire));
+        assert!(accepts_transcript(&inner, &sid, "microphone", &flag));
+        assert!(!accepts_transcript(&inner, "other", "microphone", &flag));
+        assert!(!accepts_transcript(&inner, &sid, "system_audio", &flag));
+        assert!(!accepts_transcript(&inner, &sid, "microphone", &Arc::new(AtomicBool::new(false))));
+        drop(inner);
+
+        let worker = state.clone();
+        let pending = reader.clone();
+        drop(reader);
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(15)).await;
+            let mut guard = worker.inner.lock().await;
+            guard.current_session.as_mut().unwrap().segments.push(TranscriptSegment {
+                segment_id: "last".into(), channel: "microphone".into(),
+                text: "Final sentence".into(), timestamp: Utc::now(),
+            });
+            drop(pending);
+        });
+        assert!(finish_pending(tasks, Duration::from_secs(2)).await);
+        let mut inner = state.inner.lock().await;
+        assert_eq!(inner.current_session.as_ref().unwrap().segments[0].text, "Final sentence");
+        stop_all_capture(&mut inner);
+        assert!(!accepts_transcript(&inner, &sid, "microphone", &flag));
+    }
+
+    #[tokio::test]
+    async fn timeout_discard_and_disabled_transcripts_close_the_pending_queue() {
+        let (tasks, mut reader) = watch::channel(());
+        assert!(!finish_pending(vec![tasks], Duration::from_millis(5)).await);
+        assert!(reader.changed().await.is_err());
+        let state = AppState::new(crate::state::Settings::default());
+        let mut inner = state.inner.lock().await;
+        for (save, enabled) in [(false, true), (true, false)] {
+            let (tasks, reader) = watch::channel(());
+            inner.capture_tasks = Some(tasks);
+            inner.settings.save_transcripts = enabled;
+            assert!(finish_capture(&mut inner, save).is_empty());
+            assert!(reader.has_changed().is_err());
+        }
+    }
+
+    fn open_reader(inner: &mut RuntimeInner) -> (Arc<AtomicBool>, watch::Receiver<()>) {
+        let (tasks, reader) = watch::channel(());
+        let token = Arc::new(AtomicBool::new(false));
+        inner.mic_stop_flags.insert("system_audio".into(), token.clone());
+        inner.capture_tasks = Some(tasks);
+        inner.sys_status = ChannelStatus::Active;
+        inner.session_phase = SessionPhase::Active;
+        (token, reader)
+    }
+
+    #[tokio::test]
+    async fn failure_stops_only_the_matching_input_and_preserves_its_pending_speech() {
+        let state = AppState::new(crate::state::Settings::default());
+        let mut inner = state.inner.lock().await;
+        let session = crate::state::SessionRecord::new(ModelMode::Local);
+        let id = session.session_id.clone();
+        inner.current_session = Some(session);
+        let (token, _reader) = open_reader(&mut inner);
+        let mic = Arc::new(AtomicBool::new(false));
+        inner.mic_stop_flags.insert("microphone".into(), mic.clone());
+        assert!(set_input_status(&mut inner, "system_audio", &id, &token, ChannelStatus::NoSignal));
+        assert!(set_input_status(&mut inner, "system_audio", &id, &token, ChannelStatus::Active));
+        assert!(!set_input_status(&mut inner, "system_audio", "wrong", &token, ChannelStatus::Failed));
+        assert!(!set_input_status(&mut inner, "system_audio", &id, &mic, ChannelStatus::Failed));
+        assert!(inner.current_session.as_ref().unwrap().transcription_issue.is_none());
+        assert!(set_input_status(&mut inner, "system_audio", &id, &token, ChannelStatus::Disconnected));
+        assert!(!set_input_status(&mut inner, "system_audio", &id, &token, ChannelStatus::Active));
+        assert_eq!(inner.sys_status, ChannelStatus::Disconnected);
+        assert!(token.load(Ordering::Acquire));
+        assert!(!mic.load(Ordering::Acquire));
+        assert!(accepts_transcript(&inner, &id, "system_audio", &token));
+        assert_eq!(inner.current_session.as_ref().unwrap().transcription_issue, Some(TranscriptionIssue::Interrupted));
+        stop_all_capture(&mut inner);
+        assert!(!accepts_transcript(&inner, &id, "system_audio", &token));
+    }
+
+    #[tokio::test]
+    async fn paused_speech_survives_resume_without_authorizing_another_reader() {
+        let state = AppState::new(crate::state::Settings::default());
+        let mut inner = state.inner.lock().await;
+        inner.settings.save_transcripts = true;
+        let session = crate::state::SessionRecord::new(ModelMode::Local);
+        let id = session.session_id.clone();
+        inner.current_session = Some(session);
+        let (first, first_job) = open_reader(&mut inner);
+        pause_capture(&mut inner);
+        inner.session_phase = SessionPhase::Paused;
+        assert!(first.load(Ordering::Acquire));
+        assert!(matches!(inner.sys_status, ChannelStatus::Unavailable));
+        assert!(inner.mic_stop_flags.is_empty());
+        assert!(accepts_transcript(&inner, &id, "system_audio", &first));
+        assert!(!accepts_transcript(&inner, "different", "system_audio", &first));
+        assert!(!accepts_transcript(&inner, &id, "microphone", &first));
+        let paused_save = pending_speech(&inner);
+        let (second, second_job) = open_reader(&mut inner);
+        assert!(accepts_transcript(&inner, &id, "system_audio", &first));
+        assert!(accepts_transcript(&inner, &id, "system_audio", &second));
+        assert!(!second.load(Ordering::Acquire));
+        assert!(!finish_pending(pending_speech(&inner), Duration::ZERO).await);
+        assert!(first_job.has_changed().is_ok());
+        drop(first_job);
+        assert!(finish_pending(paused_save, Duration::from_secs(1)).await);
+        assert!(!accepts_transcript(&inner, &id, "system_audio", &first));
+        assert!(!second.load(Ordering::Acquire));
+        pause_capture(&mut inner);
+        assert_eq!(inner.pending_captures.len(), 1);
+        let (third, third_job) = open_reader(&mut inner);
+        inner.session_phase = SessionPhase::Stopping;
+        let all = finish_capture(&mut inner, true);
+        assert_eq!(all.len(), 2);
+        assert!(third.load(Ordering::Acquire));
+        drop(third_job);
+        assert!(!finish_pending(all.clone(), Duration::ZERO).await);
+        drop(second_job);
+        assert!(finish_pending(all, Duration::from_secs(1)).await);
+        stop_all_capture(&mut inner);
+        assert!(inner.pending_captures.is_empty());
+    }
+
+    #[tokio::test]
+    async fn discard_and_private_pause_cancel_every_capture() {
+        let state = AppState::new(crate::state::Settings::default());
+        let mut inner = state.inner.lock().await;
+        for discard in [true, false] {
+            inner.settings.save_transcripts = true;
+            let (_, old) = open_reader(&mut inner);
+            pause_capture(&mut inner);
+            let (_, new) = open_reader(&mut inner);
+            if discard {
+                assert!(finish_capture(&mut inner, false).is_empty());
+            } else {
+                inner.settings.save_transcripts = false;
+                pause_capture(&mut inner);
+            }
+            assert!(old.has_changed().is_err());
+            assert!(new.has_changed().is_err());
+            assert!(pending_speech(&inner).is_empty());
+        }
+    }
 
     #[test]
     fn encodes_valid_16k_mono_wav_header() {

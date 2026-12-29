@@ -1,6 +1,7 @@
 import './styles/tokens.css';
 import './styles/app.css';
 import { api } from './lib/api';
+import { ReviewPanel } from './lib/review';
 import { applyAppearance, esc } from './lib/dom';
 import { formatArchiveOutcome, getDict } from './lib/i18n';
 import { ICON, logoSvg } from './lib/icons';
@@ -19,6 +20,8 @@ import {
   type ModelMode,
   type PermissionReport,
   type SessionSummary,
+  type SavedDetail,
+  type ReviewScope,
   type Settings,
   type SnapshotArchiveMode,
   type SystemAudioMode,
@@ -39,7 +42,12 @@ interface ContextDraft {
   dirty: boolean;
 }
 
+interface MeetingView { id: string; detail: SavedDetail | null; failed: boolean; panel?: ReviewPanel }
+
 interface MainState {
+  meeting: MeetingView | null;
+  deleteConfirm: string | null;
+  sessionsFailed: boolean;
   snapshot: AppSnapshot | null;
   draft: Settings | null;
   rerunOnboarding: boolean;
@@ -53,6 +61,7 @@ interface MainState {
   packsError: string | null;
   ctxView: ContextView;
   ctxDraft: ContextDraft;
+  confirmDiscardDraft: boolean;
   ctxPreview: ContextPreview | null;
   ctxPreviewSeq: number;
   ctxPreviewTimer: number | null;
@@ -96,11 +105,15 @@ const state: MainState = {
   permissions: null,
   devices: [],
   sessions: [],
+  meeting: null,
+  deleteConfirm: null,
+  sessionsFailed: false,
   packs: [],
   packsLoading: false,
   packsError: null,
   ctxView: 'library',
   ctxDraft: emptyContextDraft(),
+  confirmDiscardDraft: false,
   ctxPreview: null,
   ctxPreviewSeq: 0,
   ctxPreviewTimer: null,
@@ -202,17 +215,68 @@ async function refreshCredentialStatuses(): Promise<void> {
   state.cloudSttKey = stt;
 }
 
+let permissionCheck = 0;
+let permissionBusy = false;
+let permissionFailed = false;
+let checkedAt = '';
+
+function updatePermissionControls(): void {
+  if (!state.draft || !root.querySelector('[data-action="recheck-perms"]')) return;
+  const d = getDict(state.draft.language);
+  for (const [name, status] of [['screen', state.permissions?.screenRecording], ['mic', state.permissions?.microphone]] as const) {
+    const badge = document.getElementById('perm-' + name);
+    if (badge) badge.innerHTML = permBadge(status, d);
+    const request = root.querySelector<HTMLButtonElement>(`[data-action="req-${name}"]`);
+    if (request) {
+      request.hidden = status === 'granted' || status === 'restricted' || status === 'denied';
+      request.disabled = permissionBusy;
+    }
+  }
+  const check = root.querySelector<HTMLButtonElement>('[data-action="recheck-perms"]')!;
+  check.disabled = permissionBusy;
+  check.innerHTML = ICON.refresh(13) + ' ' + esc(permissionBusy ? d.checking : d.recheck);
+  const hint = document.getElementById('permission-status');
+  if (hint) hint.textContent = permissionFailed ? d.checkFailed : checkedAt ? d.lastCheck(checkedAt) : '';
+}
+
+async function refreshPermissions(operation = api.checkPermissions): Promise<void> {
+  const seq = ++permissionCheck;
+  permissionBusy = true;
+  permissionFailed = false;
+  updatePermissionControls();
+  try {
+    const report = await operation();
+    if (seq !== permissionCheck) return;
+    state.permissions = report;
+    checkedAt = new Date().toLocaleTimeString('en-GB');
+  } catch {
+    if (seq === permissionCheck) permissionFailed = true;
+  } finally {
+    if (seq === permissionCheck) {
+      permissionBusy = false;
+      updatePermissionControls();
+    }
+  }
+}
+
 async function refreshPermissionsAndDevices(): Promise<void> {
-  const [perms, devs] = await Promise.all([
-    api.checkPermissions().catch(() => null),
-    api.listAudioDevices().catch(() => []),
-  ]);
-  if (perms) state.permissions = perms;
+  const [, devs] = await Promise.all([refreshPermissions(), api.listAudioDevices().catch(() => [])]);
   state.devices = devs;
 }
 
+window.addEventListener('focus', () => {
+  if (!permissionBusy && root.querySelector('[data-action="recheck-perms"]')) {
+    void refreshPermissions();
+  }
+});
+
+let sessionsRequest = 0;
 async function refreshSessions(): Promise<void> {
-  state.sessions = await api.listSavedSessions().catch(() => []);
+  const seq = ++sessionsRequest;
+  const sessions = await api.listSavedSessions().catch(() => null);
+  if (seq !== sessionsRequest) return;
+  state.sessionsFailed = sessions === null;
+  state.sessions = sessions ?? [];
 }
 
 async function refreshContextPacks(): Promise<void> {
@@ -519,6 +583,16 @@ function renderContextLibrary(d: ReturnType<typeof getDict>): string {
     </div>
     ${renderContextDestinationBanner(d)}
     ${errBanner}
+    ${state.ctxDraft.dirty ? `<div class="notice notice-amber">
+      <span style="flex:1;overflow-wrap:anywhere">${esc(state.confirmDiscardDraft ? d.ctxDiscardConfirm : state.ctxDraft.title || d.ctxEditorTitleNew)}</span>
+      <div class="row-wrap">
+        ${state.confirmDiscardDraft
+          ? `<button class="btn btn-xs" data-action="ctx-keep">${esc(d.ovCancel)}</button>
+             <button class="btn btn-xs btn-danger" data-action="ctx-discard">${esc(d.ctxDiscard)}</button>`
+          : `<button class="btn btn-xs" data-action="ctx-resume">${esc(d.ctxResume)}</button>
+             <button class="btn btn-xs btn-ghost" data-action="ctx-ask-discard">${esc(d.ctxDiscard)}</button>`}
+      </div>
+    </div>` : ''}
     <div class="row-between" style="flex-wrap:wrap;">
       <div class="row-wrap">
         <button class="btn btn-sm btn-primary" data-action="ctx-new" ${state.packsError ? 'disabled' : ''}>${ICON.fileText(13)} ${esc(d.ctxNewBtn)}</button>
@@ -815,7 +889,9 @@ function permBadge(status: string | undefined, d: ReturnType<typeof getDict>): s
 function dataFlowRows(s: Settings): Array<{ stage: string; dest: string }> {
   const isZh = s.language === 'zh';
   const audioDest =
-    s.systemAudioMode === 'loopback'
+    s.systemAudioMode === 'screen_capture_kit'
+      ? isZh ? '本机（麦克风 + 系统声音）' : 'This Mac (Mic + System Audio)'
+      : s.systemAudioMode === 'loopback'
       ? isZh
         ? '本机（麦克风 + 回环）'
         : 'This Mac (Mic + Loopback)'
@@ -845,12 +921,43 @@ function dataFlowRows(s: Settings): Array<{ stage: string; dest: string }> {
   ];
 }
 
+const connectionRevision = { llm: 0, stt: 0 };
+
+function invalidateConnection(service: 'llm' | 'stt'): void {
+  connectionRevision[service]++;
+  if (service === 'llm') state.llmTest = null;
+  else state.sttTest = null;
+}
+
+function connectionMessage(res: ConnectionTestResult, zh: boolean): string {
+  if (res.ok) {
+    if (res.service === 'llm' && !res.models.length) {
+      return zh ? '已连接，服务未列出模型。可手动填写模型 ID。' : 'Connected. No models listed. Enter a model ID manually.';
+    }
+    if (res.isLanHttp) return zh ? '连接成功，局域网 HTTP 未加密' : 'Connected over unencrypted LAN HTTP.';
+    return zh ? '连接成功' : 'Connected';
+  }
+  if (res.statusCode === 401 || res.statusCode === 403 || /Keychain/.test(res.message))
+    return zh ? '请检查此服务在钥匙串中的 API 密钥。' : 'Check the API key for this service in Keychain.';
+  if (res.statusCode === 429)
+    return zh ? '服务暂时限制请求，请稍后重试。' : 'Too many requests. Try again later.';
+  if (res.message.includes('complete model list'))
+    return zh ? '模型列表未加载完整，请重新加载。' : 'Could not load the complete model list. Try again.';
+  if (res.message.includes('did not return a model list'))
+    return zh ? '服务未返回有效的模型列表，请检查接口地址。' : 'Invalid model list. Check the endpoint URL.';
+  if (res.message.includes('timed out')) return zh ? '连接超时，请重试。' : 'Connection timed out. Try again.';
+  if (res.message.includes('loopback')) return zh ? '本地模式只能连接这台电脑上的服务。' : 'Use a loopback address in local mode.';
+  if (res.message.startsWith('Cloud endpoints')) return zh ? '云端接口必须使用 HTTPS。' : 'Use HTTPS for a cloud endpoint.';
+  if (res.statusCode) return (zh ? '连接失败' : 'Connection failed') + ' (HTTP ' + res.statusCode + ')';
+  return zh ? '无法连接服务，请检查接口地址和服务状态。' : 'Check the service URL and availability.';
+}
+
 function renderTestResult(res: ConnectionTestResult | null): string {
   if (!res) return '';
   const cls = res.ok ? 'notice-emerald' : 'notice-rose';
   const icon = res.ok ? ICON.check(13) : ICON.alert(13);
-  const extra = res.models.length > 0 ? ` (${res.models.slice(0, 4).join(', ')}${res.models.length > 4 ? '…' : ''})` : '';
-  return `<div class="notice ${cls}">${icon}<span>${esc(res.message)} · ${res.latencyMs}ms${esc(extra)}</span></div>`;
+  const message = connectionMessage(res, state.draft?.language === 'zh');
+  return `<div class="notice ${cls}">${icon}<span>${esc(message)} · ${res.latencyMs} ms</span></div>`;
 }
 
 function renderPermissionsSection(d: ReturnType<typeof getDict>): string {
@@ -866,7 +973,7 @@ function renderPermissionsSection(d: ReturnType<typeof getDict>): string {
           <div class="field-title">${ICON.screen(13)} ${esc(d.screenTitle)}</div>
           <div class="field-desc">${esc(d.screenDesc)}</div>
         </div>
-        ${permBadge(p?.screenRecording, d)}
+        <span id="perm-screen">${permBadge(p?.screenRecording, d)}</span>
       </div>
       <div class="row-wrap">
         <button class="btn btn-sm" data-action="req-screen">${esc(d.requestPerm)}</button>
@@ -879,7 +986,7 @@ function renderPermissionsSection(d: ReturnType<typeof getDict>): string {
           <div class="field-title">${ICON.mic(13)} ${esc(d.micTitle)}</div>
           <div class="field-desc">${esc(d.micDesc)}</div>
         </div>
-        ${permBadge(p?.microphone, d)}
+        <span id="perm-mic">${permBadge(p?.microphone, d)}</span>
       </div>
       <div class="row-wrap">
         <button class="btn btn-sm" data-action="req-mic">${esc(d.requestPerm)}</button>
@@ -888,6 +995,7 @@ function renderPermissionsSection(d: ReturnType<typeof getDict>): string {
     </div>
     <div class="row-wrap">
       <button class="btn btn-sm" data-action="recheck-perms">${ICON.refresh(13)} ${esc(d.recheck)}</button>
+      <span id="permission-status" class="muted-small" role="status"></span>
     </div>
     <div class="notice">${ICON.info(13)}<span>${esc(d.permRestartHint)}</span></div>
   `;
@@ -916,11 +1024,21 @@ function renderModelsSection(d: ReturnType<typeof getDict>): string {
 
   const llmCatalog = PROVIDER_CATALOG[s.cloudProvider];
   const sttCatalog = PROVIDER_CATALOG[s.cloudSttProvider];
-  const llmModelsList = [
-    ...llmCatalog.models,
-    ...(state.llmTest?.ok && s.modelMode !== 'local' ? state.llmTest.models : []),
-  ];
-  const localModelsList = state.llmTest?.ok && s.modelMode === 'local' ? state.llmTest.models : [];
+  const tested = state.llmTest?.ok;
+  const models = tested ? state.llmTest!.models : s.modelMode === 'local' ? [] : llmCatalog.models;
+  const catalogLabel = tested ? d.listedModels(models.length) : d.modelExamples;
+  const modelPicker = models.length
+    ? `<div id="model-picker" class="field">
+        <span class="field-label">${esc(catalogLabel)}</span>
+        <div class="input-group">
+          ${models.length > 8 ? `<input type="search" id="model-search" class="input" placeholder="${esc(d.modelFilter)}" aria-label="${esc(d.modelFilter)}" />` : ''}
+          <select id="model-options" class="select" aria-label="${esc(catalogLabel)}">
+            <option value="">${esc(d.modelManual)}</option>
+            ${models.map(m => `<option value="${esc(m)}" ${m === (s.modelMode === 'local' ? s.localLlmModel : s.cloudModel) ? 'selected' : ''}>${esc(m)}</option>`).join('')}
+          </select>
+        </div>
+      </div>`
+    : tested ? `<span class="muted-small" id="model-picker">${esc(d.modelEmpty)}</span>` : '';
 
   const flowHtml = dataFlowRows(s)
     .map(
@@ -986,7 +1104,7 @@ function renderModelsSection(d: ReturnType<typeof getDict>): string {
       }
       ${
         s.systemAudioMode === 'screen_capture_kit'
-          ? `<div class="notice notice-amber">${ICON.alert(13)}<span>${esc(d.sckPendingNote)}</span></div>`
+          ? `<div class="notice">${ICON.info(13)}<span>${esc(d.sckNote)}</span></div>`
           : ''
       }
     </div>
@@ -1073,7 +1191,7 @@ function renderModelsSection(d: ReturnType<typeof getDict>): string {
             <div class="card-header">
               <div class="card-title">${ICON.cpu(13)} ${esc(d.localLlmTitle)}</div>
               <button class="btn btn-xs" data-action="test-conn" data-service="llm" data-cloud="0" ${state.testingService === 'llm' ? 'disabled' : ''}>
-                ${esc(state.testingService === 'llm' ? d.testing : d.testConn)}
+                ${esc(state.testingService === 'llm' ? d.testing : d.discoverModels)}
               </button>
             </div>
             <div class="form-grid-2">
@@ -1083,19 +1201,17 @@ function renderModelsSection(d: ReturnType<typeof getDict>): string {
               </label>
               <label class="field">
                 <span class="field-label">${esc(d.model)}</span>
-                <input class="input mono" list="local-llm-models" type="text" data-bind="localLlmModel" value="${esc(s.localLlmModel)}" placeholder="qwen3:8b" />
-                <datalist id="local-llm-models">
-                  ${localModelsList.map((m) => `<option value="${esc(m)}"></option>`).join('')}
-                </datalist>
+                <input class="input mono" type="text" data-bind="localLlmModel" value="${esc(s.localLlmModel)}" placeholder="qwen3:8b" />
               </label>
             </div>
-            ${renderTestResult(state.llmTest)}
+            ${modelPicker}
+            <div id="model-result">${renderTestResult(state.llmTest)}</div>
           </div>`
         : `<div class="card">
             <div class="card-header">
               <div class="card-title">${ICON.cloud(13)} ${esc(d.cloudLlmTitle)}</div>
               <button class="btn btn-xs" data-action="test-conn" data-service="llm" data-cloud="1" ${state.testingService === 'llm' ? 'disabled' : ''}>
-                ${esc(state.testingService === 'llm' ? d.testing : d.testConn)}
+                ${esc(state.testingService === 'llm' ? d.testing : d.discoverModels)}
               </button>
             </div>
             <div class="form-grid-2">
@@ -1112,12 +1228,10 @@ function renderModelsSection(d: ReturnType<typeof getDict>): string {
               </label>
               <label class="field">
                 <span class="field-label">${esc(d.model)}</span>
-                <input class="input mono" list="cloud-llm-models" type="text" data-bind="cloudModel" value="${esc(s.cloudModel)}" placeholder="${esc(llmCatalog.models[0] || 'model-id')}" />
-                <datalist id="cloud-llm-models">
-                  ${[...new Set(llmModelsList)].map((m) => `<option value="${esc(m)}"></option>`).join('')}
-                </datalist>
+                <input class="input mono" type="text" data-bind="cloudModel" value="${esc(s.cloudModel)}" placeholder="${esc(llmCatalog.models[0] || 'model-id')}" />
               </label>
             </div>
+            ${modelPicker}
             ${
               s.cloudProvider === 'custom'
                 ? `<label class="field">
@@ -1141,7 +1255,7 @@ function renderModelsSection(d: ReturnType<typeof getDict>): string {
                     : d.keyMissing
               )}</span>
             </div>
-            ${renderTestResult(state.llmTest)}
+            <div id="model-result">${renderTestResult(state.llmTest)}</div>
           </div>`
     }
 
@@ -1232,6 +1346,86 @@ function renderOverlaySection(d: ReturnType<typeof getDict>): string {
   `;
 }
 
+function meetingTime(value: string): string {
+  return new Date(value).toLocaleString(state.draft?.language === 'zh' ? 'zh-CN' : 'en-US', {
+    dateStyle: 'medium', timeStyle: 'medium',
+  });
+}
+
+async function openSavedSession(id: string, justEnded = false): Promise<void> {
+  state.meeting?.panel?.leave();
+  const view: MeetingView = { id, detail: null, failed: false };
+  state.meeting = view;
+  state.deleteConfirm = null;
+  render();
+  try {
+    const detail = await api.readSavedSession(id);
+    if (state.meeting !== view || state.tab !== 'archive') return;
+    if (detail.format === 'json' && detail.data.sessionId !== id) throw new Error('Unexpected meeting ID');
+    if (detail.review && detail.review.sessionId !== id) throw new Error('Unexpected review ID');
+    view.panel = ReviewPanel.open(id, detail, () => state.snapshot!, () => {
+      if (state.meeting !== view || state.tab !== 'archive') return;
+      const panel = document.getElementById('meeting-review');
+      if (!panel) return;
+      panel.innerHTML = view.panel!.html(state.draft!.language);
+      const log = panel.querySelector('.review-log');
+      if (log) log.scrollTop = log.scrollHeight;
+      panel.querySelector('[role="alert"],[role="status"]')?.scrollIntoView({block: 'nearest'});
+    });
+    view.detail = view.panel.detail;
+  } catch {
+    view.failed = true;
+  }
+  if (state.meeting !== view || state.tab !== 'archive') return;
+  render();
+  document.getElementById('meeting-title')?.focus();
+  if (justEnded) view.panel?.auto();
+}
+
+function renderMeeting(d: ReturnType<typeof getDict>, view: MeetingView, banner: string): string {
+  const detail = view.detail;
+  const record = detail?.format === 'json' ? detail.data : null;
+  const started = record?.startedAt ?? state.sessions.find(s => s.sessionId === view.id)?.startedAt;
+  if (record?.transcriptionIssue && !banner) {
+    banner = `<div class="notice notice-amber" role="status">${esc(d.ovIncomplete)}</div>`;
+  }
+  const tx = record?.segments ?? [];
+  const answers = record?.answers ?? [];
+  const snaps = record?.snapshots ?? [];
+  const body = view.failed ? `<div class="notice notice-rose" role="alert">${esc(d.readError)}</div>`
+    : !detail ? `<div role="status">${esc(d.reading)}</div>`
+    : detail.format === 'markdown' ? `<div class="card"><div class="meeting-text">${esc(detail.data)}</div></div>`
+    : `
+      ${tx.length ? `<section class="card">
+        <div class="card-header">
+          <h3 class="card-title">${esc(d.savedTranscript)} · ${tx.length}</h3>
+          <button class="btn btn-sm btn-primary" data-action="meeting-draft">${esc(d.meetingDraft)}</button>
+        </div>
+        <div class="muted-small">${esc(d.draftScope)}</div>
+        <div class="meeting-lines">${tx.map(seg => `<div>
+          <span class="meeting-source">${esc(seg.channel === 'system_audio' ? d.chSys : d.chMic)}
+            <time>${esc(new Date(seg.timestamp).toLocaleTimeString('en-GB'))}</time></span>
+          <span class="meeting-text">${esc(seg.text)}</span></div>`).join('')}</div>
+      </section>` : ''}
+      ${answers.length ? `<section class="card"><h3 class="card-title">${esc(d.savedAnswers)} · ${answers.length}</h3>
+        ${answers.map(a => `<article class="meeting-entry">
+          <strong>${esc(a.question)}</strong>
+          <div class="muted-small">${esc(a.model)} · ${esc(a.status === 'completed' ? d.ovDone : a.status === 'cancelled' ? d.ovCancelled : d.ovFailed)}</div>
+          <div class="meeting-text">${esc(a.content)}</div>
+        </article>`).join('')}</section>` : ''}
+      ${snaps.length ? `<section class="card"><h3 class="card-title">${esc(d.savedSnapshots)} · ${snaps.length}</h3>
+        ${snaps.map(s => `<article class="meeting-entry">
+          <div class="muted-small">${esc(meetingTime(s.capturedAt))} · ${esc(s.appName)} · ${esc(s.windowTitle)}</div>
+          <strong>${esc(s.question)}</strong>
+          <div class="meeting-text">${esc(s.observations)}</div>
+        </article>`).join('')}</section>` : ''}
+      ${tx.length + answers.length + snaps.length ? '' : `<div class="card">${esc(d.emptyDetail)}</div>`}`;
+  return `<div class="section-head">
+    <button class="btn btn-sm" data-action="back-sessions">‹ ${esc(d.backSessions)}</button>
+    <h2 id="meeting-title" tabindex="-1">${esc(d.localMeeting)}${started ? ' · ' + esc(meetingTime(started)) : ''}</h2>
+  </div>${banner}<div id="meeting-review">${view.panel?.html(state.draft!.language) ?? ''}</div>${body}`;
+}
+
 function renderArchiveCard(d: ReturnType<typeof getDict>, includeSessions: boolean): string {
   const s = state.draft!;
   const dir = state.snapshot?.defaultArchiveDir ?? '';
@@ -1248,7 +1442,10 @@ function renderArchiveCard(d: ReturnType<typeof getDict>, includeSessions: boole
         <button class="btn btn-xs btn-ghost" data-action="dismiss-archive-banner">×</button>
       </div>`
     : '';
-  const sessionsHtml =
+  if (includeSessions && state.meeting) {
+    return renderMeeting(d, state.meeting, banner?.sessionId === state.meeting.id ? bannerHtml : '');
+  }
+  const sessionsHtml = state.sessionsFailed ? `<div class="notice notice-rose">${esc(d.listError)}</div>` :
     state.sessions.length === 0
       ? `<div class="muted-small">${esc(d.noSessions)}</div>`
       : state.sessions
@@ -1258,18 +1455,37 @@ function renderArchiveCard(d: ReturnType<typeof getDict>, includeSessions: boole
               return `<div class="session-item ${isHighlighted ? 'is-highlighted' : ''}" data-session-id="${esc(sess.sessionId)}">
               <div class="field-meta">
                 <div class="row-wrap">
-                  <span class="field-title mono">${esc(sess.startedAt.slice(0, 19).replace('T', ' '))} · ${esc(sess.mode)}</span>
+                  <span class="field-title">${esc(meetingTime(sess.startedAt))}</span>
                   ${isHighlighted ? `<span class="badge badge-accent">${esc(d.justSavedBadge)}</span>` : ''}
                 </div>
-                <div class="muted-small mono">${esc(sess.sessionId)} · ${esc(d.sessionCounts(sess.segmentCount, sess.answerCount, sess.snapshotCount ?? 0))}</div>
+                <div class="muted-small">${esc(d.sessionCounts(sess.segmentCount, sess.answerCount, sess.snapshotCount ?? 0))}</div>
               </div>
-              <button class="btn btn-xs btn-danger" data-action="delete-session" data-id="${esc(sess.sessionId)}">${ICON.trash(12)} ${esc(d.deleteBtn)}</button>
+              <div class="row-wrap">
+                ${state.deleteConfirm === sess.sessionId
+                  ? `<span>${esc(d.confirmDelete)}</span>
+                    <button class="btn btn-xs" data-action="delete-session">${esc(d.ovCancel)}</button>
+                    <button class="btn btn-xs btn-danger" data-action="confirm-delete-session" data-id="${esc(sess.sessionId)}">${esc(d.deleteBtn)}</button>`
+                  : `<button class="btn btn-xs" data-action="open-session" data-id="${esc(sess.sessionId)}">${esc(d.openSaved)}</button>
+                    <button class="btn btn-xs btn-ghost" data-action="delete-session" aria-label="${esc(d.deleteBtn)}" title="${esc(d.deleteBtn)}" data-id="${esc(sess.sessionId)}">${ICON.trash(12)}</button>`}
+              </div>
             </div>`;
             }
           )
           .join('');
 
   return `
+    ${
+      includeSessions
+        ? `<div class="card">
+            <div class="card-header">
+              <div class="card-title">${esc(d.savedSessions)}</div>
+              <button class="btn btn-xs" data-action="refresh-sessions">${ICON.refresh(12)}</button>
+            </div>
+            ${bannerHtml}
+            ${sessionsHtml}
+          </div>`
+        : ''
+    }
     <div class="card">
       <div class="card-title">${ICON.archive(13)} ${esc(d.archiveTitle)}</div>
       <div class="muted-small mono">${esc(dir)}</div>
@@ -1278,6 +1494,7 @@ function renderArchiveCard(d: ReturnType<typeof getDict>, includeSessions: boole
           <span class="field-label">${esc(d.saveScope)}</span>
           <label class="checkbox-label"><input type="checkbox" data-bind="saveTranscripts" ${s.saveTranscripts ? 'checked' : ''} /><span>${esc(d.saveTx)}</span></label>
           <label class="checkbox-label"><input type="checkbox" data-bind="saveAnswers" ${s.saveAnswers ? 'checked' : ''} /><span>${esc(d.saveAns)}</span></label>
+          <label class="checkbox-label"><input type="checkbox" data-bind="autoLocalSummary" ${s.autoLocalSummary ? 'checked' : ''} ${s.saveAnswers ? '' : 'disabled'} /><span>${esc(d.autoLocalSummary)}</span></label>
         </div>
         <div class="field">
           <span class="field-label">${esc(d.saveFormats)}</span>
@@ -1304,18 +1521,6 @@ function renderArchiveCard(d: ReturnType<typeof getDict>, includeSessions: boole
         <span class="muted-small">${esc(d.mirrorDesc)}</span>
       </div>
     </div>
-    ${
-      includeSessions
-        ? `<div class="card">
-            <div class="card-header">
-              <div class="card-title">${esc(d.savedSessions)}</div>
-              <button class="btn btn-xs" data-action="refresh-sessions">${ICON.refresh(12)}</button>
-            </div>
-            ${bannerHtml}
-            ${sessionsHtml}
-          </div>`
-        : ''
-    }
   `;
 }
 
@@ -1451,7 +1656,7 @@ function renderPreferences(): string {
   } else if (state.tab === 'overlay') {
     content = renderOverlaySection(d);
   } else {
-    content = `
+    content = state.meeting ? renderArchiveCard(d, true) : `
       <div class="section-head">
         <h2>${esc(d.archiveTitle)}</h2>
         <p>${esc(d.archiveSub)}</p>
@@ -1502,6 +1707,7 @@ function render(): void {
   }
   applyAppearance(state.draft.appearance);
   root.innerHTML = isOnboarding() ? renderOnboarding() : renderPreferences();
+  updatePermissionControls();
   if (!isOnboarding() && state.tab === 'context' && state.ctxView === 'editor') {
     updateEditorPreviewInPlace();
   }
@@ -1548,6 +1754,17 @@ root.addEventListener('click', async (event) => {
   if (!target || !state.draft) return;
   const action = target.dataset.action;
   const s = state.draft;
+  if (action?.startsWith('review-') && action !== 'review-draft') {
+    await state.meeting?.panel?.click(action);
+    return;
+  }
+  if (state.ctxDraft.dirty && (action === 'ctx-new' || action === 'ctx-edit' || (action === 'ctx-import' && state.ctxView !== 'editor'))) {
+    state.confirmDiscardDraft = false;
+    state.ctxView = 'library';
+    render();
+    showToast(getDict(s.language).draftBusy);
+    return;
+  }
 
   switch (action) {
     case 'set-step':
@@ -1567,11 +1784,17 @@ root.addEventListener('click', async (event) => {
       render();
       break;
     case 'set-tab':
+      state.meeting?.panel?.leave();
+      state.meeting = null;
+      state.deleteConfirm = null;
       state.tab = (target.dataset.tab as PrefTab) ?? 'general';
-      if (state.tab === 'permissions' || state.tab === 'models') {
-        await refreshPermissionsAndDevices();
+      if (state.tab === 'permissions') {
+        render();
+        await refreshPermissions();
+        return;
       }
       if (state.tab === 'models') {
+        await refreshPermissionsAndDevices();
         await refreshCredentialStatuses();
       }
       if (state.tab === 'context') {
@@ -1588,6 +1811,28 @@ root.addEventListener('click', async (event) => {
       break;
     case 'ctx-reload':
       await refreshContextPacks();
+      render();
+      break;
+    case 'ctx-resume':
+      state.confirmDiscardDraft = false;
+      state.ctxView = 'editor';
+      render();
+      schedulePreviewRefresh(true);
+      break;
+    case 'ctx-ask-discard':
+    case 'ctx-keep':
+      state.confirmDiscardDraft = action === 'ctx-ask-discard';
+      render();
+      break;
+    case 'ctx-discard':
+      if (!state.confirmDiscardDraft || state.ctxSaving) return;
+      cancelScheduledPreview();
+      state.ctxPreviewSeq++;
+      state.ctxDraft = emptyContextDraft();
+      state.confirmDiscardDraft = false;
+      state.ctxPreview = null;
+      state.ctxPreviewError = null;
+      state.ctxPreviewLoading = false;
       render();
       break;
     case 'ctx-new':
@@ -1629,7 +1874,9 @@ root.addEventListener('click', async (event) => {
       break;
     }
     case 'ctx-back-library':
+      if (state.ctxSaving) return;
       cancelScheduledPreview();
+      state.confirmDiscardDraft = false;
       state.ctxView = 'library';
       state.ctxMountTargetId = null;
       state.ctxMountCloudConfirmedKey = null;
@@ -1735,18 +1982,16 @@ root.addEventListener('click', async (event) => {
     case 'set-mode':
       if (isSessionOpen()) return;
       s.modelMode = (target.dataset.mode as ModelMode) ?? 'local';
-      state.sttTest = null;
-      state.llmTest = null;
+      invalidateConnection('stt');
+      invalidateConnection('llm');
       await refreshCredentialStatuses();
       render();
       break;
     case 'req-screen':
-      state.permissions = await api.requestScreenPermission().catch(() => state.permissions);
-      render();
+      await refreshPermissions(api.requestScreenPermission);
       break;
     case 'req-mic':
-      state.permissions = await api.requestMicPermission().catch(() => state.permissions);
-      render();
+      await refreshPermissions(api.requestMicPermission);
       break;
     case 'open-settings': {
       const pane = target.dataset.pane === 'microphone' ? 'microphone' : 'screen_recording';
@@ -1754,8 +1999,7 @@ root.addEventListener('click', async (event) => {
       break;
     }
     case 'recheck-perms':
-      await refreshPermissionsAndDevices();
-      render();
+      await refreshPermissions();
       break;
     case 'refresh-devices':
       state.devices = await api.listAudioDevices().catch(() => []);
@@ -1779,6 +2023,7 @@ root.addEventListener('click', async (event) => {
         error: String(e),
       }));
       input.value = '';
+      if (!res.error) invalidateConnection(which);
       if (which === 'stt') state.cloudSttKey = res;
       else state.cloudLlmKey = res;
       showToast(res.error ?? (s.language === 'zh' ? '密钥已更新至钥匙串。' : 'API key updated in Keychain.'));
@@ -1790,6 +2035,7 @@ root.addEventListener('click', async (event) => {
       const provider = which === 'stt' ? s.cloudSttProvider : s.cloudProvider;
       const url = which === 'stt' ? activeCloudSttUrl(s) : activeCloudLlmUrl(s);
       const res = await api.deleteApiKey(provider, url);
+      if (!res.error) invalidateConnection(which);
       if (which === 'stt') state.cloudSttKey = res;
       else state.cloudLlmKey = res;
       showToast(res.error ?? (s.language === 'zh' ? '已删除密钥。' : 'API key removed.'));
@@ -1808,6 +2054,9 @@ root.addEventListener('click', async (event) => {
             ? activeCloudLlmUrl(s)
             : s.localLlmUrl;
       const provider = service === 'stt' ? (isCloud ? s.cloudSttProvider : null) : isCloud ? s.cloudProvider : null;
+      if (state.testingService) return;
+      const mode = s.modelMode;
+      const revision = connectionRevision[service];
       state.testingService = service;
       render();
       const res = await api.testConnection(service, url, provider, isCloud).catch((e): ConnectionTestResult => ({
@@ -1819,9 +2068,14 @@ root.addEventListener('click', async (event) => {
         message: String(e),
         models: [],
       }));
-      if (service === 'stt') state.sttTest = res;
-      else state.llmTest = res;
       state.testingService = null;
+      const now = state.draft;
+      if (!now || now.modelMode !== mode || revision !== connectionRevision[service]) { render(); return; }
+      const sameTarget = service === 'stt'
+        ? isCloud ? now.cloudSttProvider === provider && activeCloudSttUrl(now) === url : now.sttUrl === url
+        : isCloud ? now.cloudProvider === provider && activeCloudLlmUrl(now) === url : now.localLlmUrl === url;
+      if (sameTarget && service === 'stt') state.sttTest = res;
+      if (sameTarget && service === 'llm') state.llmTest = res;
       render();
       break;
     }
@@ -1837,21 +2091,76 @@ root.addEventListener('click', async (event) => {
       s.mirrorFolder = null;
       render();
       break;
+    case 'open-session':
+      if (target.dataset.id) await openSavedSession(target.dataset.id);
+      break;
+    case 'back-sessions': {
+      const id = state.meeting?.id;
+      state.meeting?.panel?.leave();
+      state.meeting = null;
+      if (id && !state.sessions.some(s => s.sessionId === id)) await refreshSessions();
+      render();
+      if (id) root.querySelector<HTMLElement>(`[data-action="open-session"][data-id="${CSS.escape(id)}"]`)?.focus();
+      break;
+    }
+    case 'review-draft':
+    case 'meeting-draft': {
+      const detail = state.meeting?.detail;
+      if (!detail) return;
+      const notes = action === 'review-draft';
+      const content = notes ? detail.review?.summary
+        : detail.format === 'json' ? detail.data.segments.map(seg => seg.text).join('\n') : '';
+      if (!content?.trim()) return;
+      const started = detail.format === 'json' ? detail.data.startedAt : state.sessions.find(r => r.sessionId === state.meeting?.id)?.startedAt;
+      const d = getDict(s.language);
+      if (state.ctxDraft.dirty || state.ctxSaving) {
+        showToast(d.draftBusy);
+        return;
+      }
+      if (new TextEncoder().encode(content).length > CONTEXT_MAX_BYTES) {
+        showToast(d.draftLarge);
+        return;
+      }
+      cancelScheduledPreview();
+      state.ctxDraft = {
+        ...emptyContextDraft(), dirty: true, content,
+        title: started ? `${d.localMeeting} · ${meetingTime(started)}` : d.localMeeting,
+        sourceLabel: notes ? d.noteSource : d.savedTranscript,
+      };
+      state.ctxPreview = null;
+      state.ctxPreviewError = null;
+      state.tab = 'context';
+      state.meeting?.panel?.leave();
+      state.meeting = null;
+      state.ctxView = 'editor';
+      render();
+      schedulePreviewRefresh(true);
+      document.getElementById('ctx-title-input')?.focus();
+      break;
+    }
     case 'refresh-sessions':
+      state.deleteConfirm = null;
       await refreshSessions();
       render();
       break;
-    case 'delete-session': {
-      const id = target.dataset.id;
-      if (!id) return;
-      try {
-        await api.deleteSavedSession(id);
-        await refreshSessions();
-        showToast(s.language === 'zh' ? '会话已删除。' : 'Session deleted.');
-      } catch (err) {
-        showToast(String(err));
-      }
+    case 'delete-session':
+      state.deleteConfirm = target.dataset.id ?? null;
       render();
+      break;
+    case 'confirm-delete-session': {
+      const id = target.dataset.id;
+      if (!id || state.deleteConfirm !== id) return;
+      state.deleteConfirm = null;
+      target.setAttribute('disabled', '');
+      const deleted = await api.deleteSavedSession(id).catch(() => false);
+      if (deleted) ReviewPanel.forget(id);
+      if (deleted && state.highlightedSessionId === id) {
+        state.lastArchiveBanner = null;
+        state.highlightedSessionId = null;
+      }
+      await refreshSessions();
+      render();
+      showToast(deleted ? (s.language === 'zh' ? '本地记录已删除。' : 'Local record deleted.') : getDict(s.language).deleteFailed);
       break;
     }
     case 'skip-defaults': {
@@ -1889,8 +2198,31 @@ root.addEventListener('click', async (event) => {
 
 root.addEventListener('input', (event) => {
   const el = event.target as HTMLInputElement | HTMLTextAreaElement;
+  const panel = state.meeting?.panel;
+  if (panel && el.id === 'review-question') { panel.question = el.value; return; }
+  if (panel && el.id === 'review-editor') { panel.edit = el.value; return; }
+  if (panel && el.id === 'review-scope') { panel.scope = el.value as ReviewScope; return; }
   const s = state.draft;
   if (!s) return;
+  if (el.id === 'model-search') {
+    const options = document.getElementById('model-options') as HTMLSelectElement;
+    const term = el.value.trim().toLowerCase();
+    const matches = (state.llmTest?.models ?? []).filter(m => m.toLowerCase().includes(term));
+    const d = getDict(s.language);
+    options.replaceChildren(new Option(d.listedModels(matches.length), ''), ...matches.map(m => new Option(m, m)));
+    return;
+  }
+  if (el.dataset.bind === 'cloudModel' || el.dataset.bind === 'localLlmModel') {
+    const options = document.getElementById('model-options') as HTMLSelectElement | null;
+    if (options) {
+      options.value = el.value;
+      if (options.selectedIndex === -1) options.selectedIndex = 0;
+    }
+  }
+  if (el.dataset.bind === 'cloudCustomUrl' || el.dataset.bind === 'localLlmUrl') {
+    document.getElementById('model-picker')?.remove();
+    document.getElementById('model-result')?.remove();
+  }
   if (el.id === 'ctx-title-input') {
     state.ctxDraft.title = el.value;
     state.ctxDraft.dirty = true;
@@ -1920,21 +2252,23 @@ root.addEventListener('input', (event) => {
   }
   const bind = el.dataset.bind;
   if (!bind) return;
-  if (bind === 'sttUrl') s.sttUrl = el.value;
-  else if (bind === 'sttModel') s.sttModel = el.value;
+  if (bind === 'sttUrl') {
+    s.sttUrl = el.value;
+    invalidateConnection('stt');
+  } else if (bind === 'sttModel') s.sttModel = el.value;
   else if (bind === 'cloudSttUrl') {
     s.cloudSttUrl = el.value;
-    state.sttTest = null;
+    invalidateConnection('stt');
     state.cloudSttKey = null;
     s.cloudDisclosureAccepted = false;
   } else if (bind === 'cloudSttModel') s.cloudSttModel = el.value;
   else if (bind === 'localLlmUrl') {
     s.localLlmUrl = el.value;
-    state.llmTest = null;
+    invalidateConnection('llm');
   } else if (bind === 'localLlmModel') s.localLlmModel = el.value;
   else if (bind === 'cloudCustomUrl') {
     s.cloudCustomUrl = el.value;
-    state.llmTest = null;
+    invalidateConnection('llm');
     state.cloudLlmKey = null;
     s.cloudDisclosureAccepted = false;
   } else if (bind === 'cloudModel') s.cloudModel = el.value;
@@ -1945,6 +2279,13 @@ root.addEventListener('change', async (event) => {
   const el = event.target as HTMLInputElement | HTMLSelectElement;
   const s = state.draft;
   if (!s) return;
+  if (el.id === 'model-options') {
+    const key = s.modelMode === 'local' ? 'localLlmModel' : 'cloudModel';
+    const input = root.querySelector<HTMLInputElement>(`[data-bind="${key}"]`);
+    if (input && el.value) input.value = s[key] = el.value;
+    if (!el.value) input?.select();
+    return;
+  }
   if (el.id === 'ctx-file-input' && el instanceof HTMLInputElement) {
     const file = el.files?.[0];
     el.value = '';
@@ -1983,6 +2324,7 @@ root.addEventListener('change', async (event) => {
     else if (bind === 'showMenuBarIcon') s.showMenuBarIcon = el.checked;
     else if (bind === 'saveTranscripts') s.saveTranscripts = el.checked;
     else if (bind === 'saveAnswers') s.saveAnswers = el.checked;
+    else if (bind === 'autoLocalSummary') s.autoLocalSummary = el.checked;
     else if (bind === 'exportJson') s.exportJson = el.checked;
     else if (bind === 'exportMarkdown') s.exportMarkdown = el.checked;
     render();
@@ -2000,14 +2342,14 @@ root.addEventListener('change', async (event) => {
   else if (bind === 'cloudProvider') {
     s.cloudProvider = el.value as CloudProvider;
     s.cloudModel = PROVIDER_CATALOG[s.cloudProvider].models[0] ?? '';
-    state.llmTest = null;
+    invalidateConnection('llm');
     s.cloudDisclosureAccepted = false;
     await refreshCredentialStatuses();
     render();
   } else if (bind === 'cloudSttProvider') {
     s.cloudSttProvider = el.value as CloudProvider;
     s.cloudSttUrl = PROVIDER_CATALOG[s.cloudSttProvider].defaultUrl;
-    state.sttTest = null;
+    invalidateConnection('stt');
     s.cloudDisclosureAccepted = false;
     await refreshCredentialStatuses();
     render();
@@ -2056,13 +2398,9 @@ async function boot(): Promise<void> {
       state.tab = 'archive';
       state.highlightedSessionId = endedOutcome!.sessionId;
       state.lastArchiveBanner = endedOutcome;
-      showToast(formatArchiveOutcome(endedOutcome!, state.draft?.language ?? nextSnap.settings.language));
-      refreshSessions().then(() => {
-        render();
-        const el = root.querySelector<HTMLElement>(
-          `[data-session-id="${CSS.escape(endedOutcome!.sessionId)}"]`
-        );
-        el?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      void openSavedSession(endedOutcome!.sessionId, endedOutcome!.status === 'saved');
+      void refreshSessions().then(() => {
+        if (state.tab === 'archive' && !state.meeting) render();
       });
     } else if (prevPhase !== nextSnap.sessionPhase && nextSnap.sessionPhase === 'ended') {
       refreshSessions().then(render);
