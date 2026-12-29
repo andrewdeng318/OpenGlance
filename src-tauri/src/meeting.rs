@@ -38,6 +38,8 @@ pub struct Start {
     pub template: Template,
     pub instruction: String,
     pub packs: Vec<Attachment>,
+    #[serde(default)]
+    pub recurring_ids: Vec<String>,
     pub destination_key: String,
     pub expected_system_mode: SystemAudioMode,
     pub enable_system: bool,

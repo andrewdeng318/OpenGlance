@@ -7,7 +7,8 @@ import { mountSearch } from './series-search';
 import { seriesActions, type ActionBoard } from './series-actions';
 import { mountActions } from './series-tasks';
 import { mountAgenda } from './series-agenda';
-import type { Agenda } from './series-api';
+import { upToDate, type Agenda, type Reference } from './series-api';
+import type { ContextPack } from './types';
 import { esc } from './dom';
 import { ICON, logoSvg } from './icons';
 
@@ -48,7 +49,8 @@ export async function openSeries(options: Options) {
   let draftItems: Evidence['items'] = [];
   let comparisons: Comparisons = {};
   let pairs: ReturnType<typeof decisionPairs> = [];
-  let page: 'brief' | 'records' | 'search' | 'tasks' | 'agenda' = 'brief';
+  let page: 'brief' | 'records' | 'search' | 'tasks' | 'agenda' | 'materials' = 'brief';
+  let references: Reference[] = [];
   let agenda: ReturnType<typeof mountAgenda> | undefined;
   let vocabulary: Awaited<ReturnType<typeof seriesApi.vocabulary>>;
   let tasks: ActionBoard | undefined;
@@ -78,6 +80,7 @@ export async function openSeries(options: Options) {
   async function load(key:string) {
     const loaded = key && snap.settings.saveAnswers ? await seriesApi.evidence(key) : undefined;
     id=key;
+    references=[];
     data=loaded;
     ({ labels, items: draftItems } = data ? reviewDraft(data) : { labels: {}, items: [] });
     comparisons = {...data?.approved?.comparisons};
@@ -158,6 +161,34 @@ export async function openSeries(options: Options) {
   function empty(title:string,copy:string,action:string,label:string) {
     return `<div class="empty">${ICON.folder(26)}<h2>${title}</h2><p>${copy}</p>${button(action,label,'btn-primary')}</div>`;
   }
+  function materials() {
+    const pinned = references.map(({approved},i)=>{
+      if(!approved)return '';
+      const fresh = upToDate(references[i]);
+      return `<div class="entry"><div><strong>${esc(approved.title)}</strong>
+        <div class="item-meta">${date(approved.updatedAt)} · ${approved.estimatedTokens} tokens
+        <span class="badge ${fresh?'':'warn'}">${fresh?tr('已确认','Approved'):tr('新版待核对，暂不带入','Changed · excluded')}</span></div></div>
+        ${button('inspect:'+i,fresh?tr('查看原文','Read'):tr('核对新版','Compare'),fresh?'compact':'btn-primary compact')}
+        ${button('unpin:'+i,tr('移除引用','Unlink'),'compact')}</div>`;
+    }).join('');
+    return `<section class="brief-section"><div class="section-head"><h2 class="section-title">${tr('常用资料','Recurring materials')}</h2>
+      ${button('library','＋ '+tr('引用资料库','Link from library'),'compact')}</div>
+      <p class="quiet">${tr('下次开会默认勾选，可逐项取消。移除引用不会删除原文。','Preselected next time. Uncheck items for one meeting. Unlinking keeps the original.')}</p>
+      ${pinned||`<p>${tr('暂未引用资料。','No linked materials yet.')}</p>`}</section>`;
+  }
+  function inspect(i:number) {
+    const ref=references[i];
+    const revised=ref.approved&&!upToDate(ref);
+    const version=(p:ContextPack,label:string)=>`<section><strong>${label} · ${esc(p.title)}</strong>
+      <p class="quiet">${date(p.updatedAt)} · ${p.estimatedTokens} tokens</p><div class="note">${esc(p.content)}</div></section>`;
+    const save=!upToDate(ref)&&!ref.current.overBudget;
+    sheet(revised?tr('核对版本差异','Compare revisions'):tr('查看资料','Review material'),
+      `<p class="quiet">${tr('仅为当前系列保存引用。资料库保留被引用的已脱敏版本，供下次核对。','Only this series changes. The library retains linked redacted versions for comparison.')}</p>
+      <div class="reference-diff">${revised?version(ref.approved!,tr('已确认','Approved')):''}
+      ${version(ref.current,tr('资料库当前版本','Current library version'))}</div>
+      ${ref.current.overBudget?tr('超出容量，请先精简。','Over limit. Shorten this pack first.'):''}`,
+      save?'pin:'+i:'',revised?tr('确认使用新版','Approve revision'):tr('设为常用资料','Link material'));
+  }
   function render() {
     disposePanel?.();
     disposePanel = undefined;
@@ -183,6 +214,7 @@ export async function openSeries(options: Options) {
       <div class="header-actions">${button('add','＋ '+tr('归入历史会议','Add meetings')+`<span class="btn-count">${available().length}</span>`)}
       ${page==='agenda'?'':button('continue',ICON.play(13)+tr('接续系列','Continue series'),'btn-primary',startBlocked)}</div></div>
       <div class="tabs"><button class="tab-btn" aria-selected="${page==='brief'}" data-do="brief">${tr('系列简报','Brief')}</button>
+      <button class="tab-btn" aria-selected="${page==='materials'}" data-do="materials">${tr('系列资料','Materials')}</button>
       <button class="tab-btn" aria-selected="${page==='records'}" data-do="records">${tr('会议记录','Meetings')} (${total})</button>
       <button class="tab-btn" aria-selected="${page==='search'}" data-do="search" ${data?'':'disabled'}>${tr('搜索与提问','Search & ask')}</button>
       <button class="tab-btn" aria-selected="${page==='tasks'}" data-do="tasks" ${data?'':'disabled'}>${tr('待办','Actions')}</button>
@@ -192,7 +224,7 @@ export async function openSeries(options: Options) {
       <div class="ws-body"><div role="status">${message?`<p class="notice-bar">${esc(message)}</p>`:''}</div>
       ${focus?`<div class="notice-bar">${heading(focusId)}${button('add',tr('将这场会议归入本系列','Add this meeting'),'compact')}</div>`:''}
       ${hint?`<p class="quiet warn">${hint} ${page!=='records'&&total?button('records',tr('查看记录','View meetings'),'compact'):''}</p>`:''}
-      ${!total?empty(tr('先加入相关会议','Add related meetings'),tr('可一次选择多场。原始记录保留在归档中。','Select several at once. Original records stay in your archive.'),'add',tr('归入历史会议','Add meetings')):
+      ${page==='materials'?materials():!total?empty(tr('先加入相关会议','Add related meetings'),tr('可一次选择多场。原始记录保留在归档中。','Select several at once. Original records stay in your archive.'),'add',tr('归入历史会议','Add meetings')):
         page==='records'?list():page!=='brief'?'':data?.items.length?brief(data):empty(tr('还没有可整理的纪要','No notes to consolidate'),
           tr('打开已有会议生成纪要，再返回这里更新简报。','Prepare notes for a saved meeting, then return to update this brief.'),'records',tr('查看会议记录','View meetings'))}
       </div></main>`;
@@ -280,6 +312,20 @@ export async function openSeries(options: Options) {
         if(!selection?.keys.length)return;
         close();options.continue(id,selection);return;
       }
+      case 'materials':
+        references=await seriesApi.materials(id);
+        page='materials';break;
+      case 'library':
+        sheet(tr('引用资料库','Link from library'),references.map(({current:p,approved},i)=>approved?'':`<div class="entry">
+          <span>${esc(p.title)} · ${p.estimatedTokens} tokens</span>${button('inspect:'+i,tr('查看并引用','Review and link'))}</div>`).join('')||
+          tr('没有其他资料可引用，请先在「上下文包」中添加。','No other materials available. Add a context pack first.'));
+        return;
+      case 'inspect':inspect(Number(key));return;
+      case 'pin':case 'unpin':
+        references=await seriesApi.materials(id,references[Number(key)],action==='unpin');
+        message=action==='unpin'?tr('已移除引用，原文保留。','Unlinked. The original remains in your library.'):
+          tr('已更新，下次接续时默认勾选。','Updated. Preselected next time.');
+        pop.close();break;
       case 'vocabulary':
         vocabulary=await seriesApi.vocabulary(id);
         showVocabulary();return;

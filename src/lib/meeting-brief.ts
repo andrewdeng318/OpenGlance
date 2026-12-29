@@ -1,4 +1,7 @@
 import { esc } from './dom';
+import { materialSize } from './material-selection';
+import type { ContextPack } from './types';
+import { upToDate } from './series-api';
 import { briefChanges, briefItems, followUpIds, seriesApi, type Agenda, type Book, type Edition, type Evidence, type Label } from './series-api';
 
 export interface SeriesChoice {
@@ -6,6 +9,9 @@ export interface SeriesChoice {
   name: string;
   title: string;
   brief: Edition | null;
+  linkOnly: boolean;
+  materials: ContextPack[];
+  recurringIds: string[];
   focusId?: string;
   agenda?: Agenda;
   vocabularyVersion?: string;
@@ -26,7 +32,13 @@ export async function prepareBrief(
   const focus = typeof scope === 'string' ? scope : undefined;
   const agenda = typeof scope === 'object' ? scope : undefined;
   if (agenda && agenda.version !== full?.version) throw new Error('stale');
-  const glossary = await seriesApi.vocabulary(id);
+  const [glossary, library] = await Promise.all([seriesApi.vocabulary(id), seriesApi.materials(id)]);
+  const pins = library.filter(ref => ref.approved);
+  const canInclude = !!full || pins.some(upToDate) || glossary.terms.length > 0;
+  const saved = same && !current.linkOnly ? current.materials : undefined;
+  const temporary = saved?.filter(p=>!current?.recurringIds.includes(p.id) && !pins.some(r=>r.current.id===p.id)) ?? [];
+  const chosenIds = new Set(pins.filter(r=>upToDate(r) && (!saved || saved.some(p=>
+    p.id===r.current.id && p.updatedAt===r.current.updatedAt))).map(r=>r.current.id));
   const dates = new Map(data?.sources.map(s=>[s.sessionId,s.startedAt]));
   const source = (key:string) => {
     const time = dates.get(key);
@@ -43,7 +55,7 @@ export async function prepareBrief(
         <button id="follow" type="button">${tr('跟进某一场','Follow up')}</button>
         ${agenda?`<button id="agenda" type="button">${tr('所选议程','Agenda')}</button>`:''}
       </div>
-      <label><input type="checkbox" id="link-only" ${!full||same&&!current.brief?'checked':''} ${!full?'disabled':''}>
+      <label><input type="checkbox" id="link-only" ${!canInclude||same&&current.linkOnly?'checked':''} ${!canInclude?'disabled':''}>
         ${tr('仅关联不带入','Link only')}</label>
     </div>
     <select id="follow-meeting" aria-label="${tr('选择要跟进的会议','Meeting to follow up')}" hidden>
@@ -54,7 +66,8 @@ export async function prepareBrief(
         ${tr('本场转写使用系列术语纠错','Correct this meeting’s transcripts')} · ${glossary.terms.length}</label>
       <details><summary>${tr('查看术语','View glossary')}</summary>
         ${glossary.terms.map(t=>`<p>${esc(t.aliases.join(', '))} → <b>${esc(t.name)}</b></p>`).join('')}</details></div>`:''}
-    <div class="prep-scroll" aria-live="polite"></div>`;
+    <div class="prep-scroll"><div id="brief-preview"></div><div id="recurring"></div></div>
+    <div class="prep-total" role="status"></div>`;
   const title = root.querySelector<HTMLInputElement>('#series-title')!;
   const whole = root.querySelector<HTMLButtonElement>('#whole')!;
   const follow = root.querySelector<HTMLButtonElement>('#follow')!;
@@ -62,7 +75,27 @@ export async function prepareBrief(
   const correct = root.querySelector<HTMLInputElement>('#correct-terms');
   const only = root.querySelector<HTMLInputElement>('#link-only')!;
   const meeting = root.querySelector<HTMLSelectElement>('#follow-meeting')!;
-  const panel = root.querySelector<HTMLElement>('.prep-scroll')!;
+  const panel = root.querySelector<HTMLElement>('#brief-preview')!;
+  const recurring = root.querySelector<HTMLElement>('#recurring')!;
+  const total = root.querySelector<HTMLElement>('.prep-total')!;
+  function refresh() {
+    if (!selected) return;
+    const recurring = selected.linkOnly ? [] : pins.filter(r=>upToDate(r) && chosenIds.has(r.current.id)).map(r=>r.current);
+    selected.recurringIds = recurring.map(p=>p.id);
+    selected.materials = selected.linkOnly ? [] : [...recurring, ...temporary];
+    const size = materialSize(selected.materials, selected.brief?.text);
+    total.classList.toggle('over', size.over);
+    total.textContent = `${size.count} / 12 · ${size.tokens} / 4,000 tokens` +
+      (size.over ? tr(' · 请减少资料',' · Remove material to continue') : '');
+    apply.disabled = size.over;
+  }
+  recurring.onchange = e => {
+    const input = e.target as HTMLInputElement;
+    const key = input.dataset.pin;
+    if (!key) return;
+    if (input.checked) chosenIds.add(key); else chosenIds.delete(key);
+    refresh();
+  };
 
   function draw(brief:Edition, focusId?:string, subset?:Agenda) {
     const numbers = new Map(brief.sourceIds.map((key,i)=>[key,i+1]));
@@ -122,11 +155,16 @@ export async function prepareBrief(
   async function update(focused:boolean, subset?:Agenda) {
     const step=++generation;
     const linked=only.checked;
+    if (linked) subset=undefined;
+    if (correct) {
+      correct.disabled=linked;
+      if (linked) correct.checked=false;
+    }
     const focusId=focused&&!linked?meeting.value:undefined;
     selected=undefined;
     apply.disabled=true;
     whole.disabled=linked;
-    follow.disabled=linked||!eligible.length;
+    follow.disabled=linked||!full||!eligible.length;
     whole.setAttribute('aria-pressed',String(!focused&&!linked&&!subset));
     if(chosen) {
       chosen.disabled=linked;
@@ -134,7 +172,9 @@ export async function prepareBrief(
     }
     follow.setAttribute('aria-pressed',String(focused&&!linked));
     meeting.hidden=!focused||linked;
-    panel.scrollTop=0;
+    panel.parentElement!.scrollTop=0;
+    recurring.replaceChildren();
+    total.textContent='';
     panel.textContent=tr('正在读取简报…','Loading brief…');
     let brief=linked?null:full;
     if(focusId || subset) {
@@ -149,10 +189,16 @@ export async function prepareBrief(
       }
     }
     if(brief)draw(brief,focusId,subset);
-    else panel.innerHTML=`<p>${full?tr('保存并结束后归入系列，不带入任何历史简报。','Save and end to link this meeting without prior context.'):
-      tr('尚无可用的已确认简报。本场只关联，稍后可在系列中整理。','No approved brief. Link now and organize the series later.')}</p>`;
-    selected={id,name:book.series[id],title:'',brief,focusId,agenda:subset};
-    apply.disabled=false;
+    else panel.innerHTML=`<p>${linked?tr('只归入系列，不带入简报或常用资料。','Link without the brief or recurring materials.'):
+      tr('尚无已确认的简报，可先选用常用资料。','No approved brief yet. You can still use recurring materials.')}</p>`;
+    if (pins.length) recurring.innerHTML=`<section class="prep-card"><h3>${tr('常用资料 · 仅调整本场','Recurring materials · this meeting only')}</h3>
+      ${pins.map(ref=>`<div class="pin-row"><label><input type="checkbox" data-pin="${esc(ref.current.id)}"
+        ${linked||!upToDate(ref)?'disabled':''} ${!linked&&chosenIds.has(ref.current.id)?'checked':''}>
+        ${esc(ref.current.title)} · ${ref.current.estimatedTokens} tokens</label>
+        ${upToDate(ref)?`<details><summary>${tr('查看原文','Review text')}</summary><pre>${esc(ref.current.content)}</pre></details>`:
+          `<span class="sub">${tr('新版未带入，请在「系列资料」中核对。','New version excluded. Compare it in Materials.')}</span>`}</div>`).join('')}</section>`;
+    selected={id,name:book.series[id],title:'',brief,focusId,agenda:subset,linkOnly:linked,materials:[],recurringIds:[]};
+    refresh();
   }
   whole.onclick=()=>void update(false);
   follow.onclick=meeting.onchange=()=>void update(true);

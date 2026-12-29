@@ -393,7 +393,9 @@ async fn start_session_internal(app: &AppHandle, state: &Arc<AppState>, request:
         let series_link = request.as_ref().and_then(|r| r.series.as_ref()).map(|s| (s.id,s.title.clone()));
         let plan = match request {
             Some(input) => {
-                let packs = if input.packs.is_empty() { Vec::new() } else { context::load_packs(app)? };
+                let packs = if input.packs.is_empty() { Vec::new() } else {
+                    context::meeting_packs(&context::context_packs_path(app)?, input.series.as_ref().map(|s| s.id), &input.recurring_ids)?
+                };
                 let plan = if series_link.is_some() {
                     input.with_series(&archive::sessions_dir(app)?, &guard.settings, packs)?
                 } else { input.prepare(&guard.settings, &packs)? };
@@ -1372,6 +1374,10 @@ pub fn run() {
         .setup(|app| {
             let handle = app.handle().clone();
             let settings = archive::load_settings(&handle);
+            // Retry a failed cleanup on next series access without blocking startup.
+            if series::recover_materials(&handle).is_err() {
+                eprintln!("Series material cleanup pending");
+            }
             let state = Arc::new(AppState::new(settings.clone()));
             let shortcuts = register_shortcuts(&handle, &settings.shortcuts);
             let prot = app.get_webview_window("overlay").map(|overlay| {
@@ -1526,6 +1532,7 @@ pub fn run() {
             series::actions::series_actions,
             series::series_evidence,
             series::vocabulary::series_vocabulary,
+            series::series_materials,
             series::brief::draft_series_brief,
             series::brief::ask::ask_series,
             series::edition::approve_series_brief,

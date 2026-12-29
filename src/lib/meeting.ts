@@ -4,6 +4,7 @@ import { api } from './api';
 import { esc } from './dom';
 import { ICON } from './icons';
 import { seriesApi } from './series-api';
+import { materialSize } from './material-selection';
 import { prepareBrief, type SeriesChoice } from './meeting-brief';
 import type { Agenda } from './series-api';
 import type { MeetingTemplate, MeetingStart, ContextPack } from './types';
@@ -91,7 +92,7 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
   const automatic = () => !manual && rule.trigger !== 'manual';
   const name = (r:Rule) => ['interview','interviewer'].includes(r.id) ? tr('面试','Interview') : r.name;
   function choose(r:Rule) {
-    rule = r; manual = cloud = enableSystem = false; docs=[];
+    rule = r; manual = cloud = enableSystem = false;
     render();
   }
   function group(label:string, items:[string,string][], selected:string) {
@@ -139,7 +140,7 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
           ${docs.map(d=>`<span class="chip"><span>${esc(d.title)}</span></span>`).join('')||`<span class="sub">${tr('未选择，不沿用上一场资料','None selected. No carry-over.')}</span>`}</div>
           ${button('materials',tr('选择资料','Select materials'),'link')}</div>
           <div class="row"><span>${seriesLabel}</span><span class="sub">${ephemeral?tr('仅会中模式不关联系列','Unavailable in live-only mode'):
-            series?esc(series.name)+' · '+(series.brief?(series.agenda?tr('会前议程','Agenda'):series.focusId?tr('跟进单场','Follow-up'):tr('已确认的简报','Approved brief'))+' · '+tokens()+' tokens':linkOnly)+(series.vocabularyVersion?tr(' · 术语纠错',' · Glossary'):''):tr('独立会议','Standalone meeting')}</span>
+            series?esc(series.name)+' · '+(series.brief?(series.agenda?tr('会前议程','Agenda'):series.focusId?tr('跟进单场','Follow-up'):tr('已确认的简报','Approved brief'))+' · '+tokens()+' tokens':series.linkOnly?linkOnly:tr('暂无简报','No brief'))+(series.vocabularyVersion?tr(' · 术语纠错',' · Glossary'):''):tr('独立会议','Standalone meeting')}</span>
             ${button('series',series?tr('查看或更改','Review or change'):tr('选择系列','Choose series'),'link',ephemeral)}</div>
           <div class="row"><span>${storage}</span>${group(storage,[['private',tr('仅会中','Live only')],['notes',s.saveAnswers?tr('生成纪要','Notes'):tr('仅留档','Archive')]],ephemeral?'private':'notes')}
           <span class="sub">${ephemeral?tr('结束后清空，不写入本地归档','Cleared on end. No local archive.'):archiveNote}</span></div>
@@ -177,7 +178,7 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
     if (!dialog.open) return;
     sheet(esc(book.series[id]), '<div id="meeting-brief"></div>',
       'use-series',tr('确认选择','Apply'));
-    pending=await prepareBrief(pop,book,data,id,series,focusId,tr);
+    pending=await prepareBrief(pop,book,data,id,series && {...series,materials:docs},focusId,tr);
   }
   function edit(copy:boolean) {
     const r=copy ? rule : builtins[0];
@@ -240,6 +241,7 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
         focusId:series.focusId,agendaKeys:series.agenda?.keys,vocabularyVersion:series.vocabularyVersion,
         cloudConfirmed:cloud&&confirmed} : undefined,
       packs:docs.map(({id,updatedAt})=>({id,updatedAt})),destinationKey:destination().key,
+      recurringIds:docs.filter(p=>series?.recurringIds.includes(p.id)).map(p=>p.id),
       enableSystem,expectedSystemMode:enableSystem?'screen_capture_kit':s.systemAudioMode};
   }
   async function begin(input:MeetingStart|null){
@@ -269,20 +271,20 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
       }
       case 'local': case 'cloud': cloud=key==='cloud';break;
       case 'manual':case 'enable':case 'reset': manual=key==='manual';enableSystem=key==='enable';break;
-      case 'private':case 'notes':ephemeral=key==='private';if(ephemeral)series=undefined;break;
+      case 'private':case 'notes':ephemeral=key==='private';if(ephemeral && series){series=undefined;docs=[];}break;
       case 'series':await pickSeries();return;
       case 'standalone':if(series)docs=[];series=undefined;pop.close();break;
       case 'use-series':{
         const choice=pending?.();
         if(!choice || ephemeral)return;
-        if(series?.id!==choice.id)docs=[];
+        docs=choice.materials;
         series=choice;
         pending=undefined;pop.close();break;
       }
       case 'materials':await materials();return;
       case 'select':{
         const selection=[...pop.querySelectorAll<HTMLInputElement>('input:checked')].map(el=>packs[Number(el.dataset.doc)]);
-        if(selection.length+(series?.brief?1:0)>12 || selection.reduce((n,p)=>n+p.estimatedTokens,tokens())>4000) {
+        if(materialSize(selection,series?.brief?.text).over) {
           pop.querySelector('#error')!.textContent=tr('最多 12 份，合计不超过 4,000 个 token。','Limit 12 materials and 4,000 tokens.');return;
         }
         docs=selection;pop.close();break;
@@ -295,11 +297,12 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
       case 'quick':await begin(null);return;
       case 'start':
         if(sourceBlocked()||modelBlocked())return;
-        if(docs.length+(series?.brief?1:0)>12 || docs.reduce((n,p)=>n+p.estimatedTokens,tokens())>4000)throw new Error('materials');
+        if(materialSize(docs,series?.brief?.text).over)throw new Error('materials');
         if(cloud) {
           sheet(tr('确认本次云端回答','Confirm cloud processing'),`<p>${esc(destination().label)}</p><p>${esc(destination().endpoint)}</p>
             <p>${automatic()?tr('自动发送匹配的发言，以及手动问题和所选上下文。','Send matching utterances automatically, manual questions and chosen context.'):tr('只在提问时发送问题和所选上下文。','Send questions and selected context on demand.')}</p>
             <p>${tr('本次资料','Materials')} · ${esc(docs.map(d=>d.title).join(' · ')||tr('无','None'))}</p>
+            ${docs.map(d=>`<details><summary>${esc(d.title)} · ${d.estimatedTokens} tokens</summary><pre>${esc(d.content)}</pre></details>`).join('')}
             ${series?.brief?`<p>${tr('以下系列简报将随问题发送','This brief will accompany questions')} · ${esc(series.name)} · ${tokens()} tokens</p><pre>${esc(series.brief.text)}</pre>`:''}
             ${series?.vocabularyVersion?`<p>${tr('已启用术语纠错。发送的转写可能包含纠正后的术语。','Glossary enabled. Shared transcripts may include corrected terms.')}</p>`:''}
             ${rule.id==='custom'?`<p>${esc(rule.instruction)}</p>`:''}

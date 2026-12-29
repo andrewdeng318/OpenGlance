@@ -509,7 +509,18 @@ pub fn build_mounted_meta(
     })
 }
 
-fn load_packs_from_path(path: &Path) -> Result<Vec<ContextPack>, String> {
+// The library owns the redacted revisions. Series references never copy text into an archive.
+#[derive(Debug, Serialize, serde::Deserialize)]
+struct StoredPack {
+    #[serde(flatten)]
+    pack: ContextPack,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pins: std::collections::BTreeMap<Uuid, String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    retained: Vec<ContextPack>,
+}
+
+fn load_packs_from_path(path: &Path) -> Result<Vec<StoredPack>, String> {
     if !path.exists() {
         return Ok(Vec::new());
     }
@@ -519,7 +530,7 @@ fn load_packs_from_path(path: &Path) -> Result<Vec<ContextPack>, String> {
             path.display()
         )
     })?;
-    serde_json::from_str::<Vec<ContextPack>>(&raw).map_err(|err| {
+    serde_json::from_str::<Vec<StoredPack>>(&raw).map_err(|err| {
         format!(
             "Context pack library is corrupted ({}): {err}. Existing file was left untouched.",
             path.display()
@@ -527,14 +538,108 @@ fn load_packs_from_path(path: &Path) -> Result<Vec<ContextPack>, String> {
     })
 }
 
-fn save_packs_to_path(path: &Path, packs: &[ContextPack]) -> Result<(), String> {
+fn save_packs_to_path(path: &Path, packs: &[StoredPack]) -> Result<(), String> {
     let json = serde_json::to_string_pretty(packs).map_err(|e| e.to_string())?;
     atomic_write_private(path, json.as_bytes())
 }
 
 pub fn load_packs(app: &AppHandle) -> Result<Vec<ContextPack>, String> {
-    let path = context_packs_path(app)?;
-    load_packs_from_path(&path)
+    meeting_packs(&context_packs_path(app)?, None, &[])
+}
+
+pub fn meeting_packs(path: &Path, series: Option<Uuid>, recurring: &[String]) -> Result<Vec<ContextPack>, String> {
+    let library = load_packs_from_path(path)?;
+    for id in recurring {
+        let series = series.ok_or("stale")?;
+        let p = library.iter().find(|p| &p.pack.id == id).ok_or("stale")?;
+        if p.pins.get(&series) != Some(&p.pack.updated_at) {
+            return Err("stale".into());
+        }
+    }
+    Ok(library.into_iter().map(|p| p.pack).collect())
+}
+
+#[derive(Serialize)]
+pub struct Reference {
+    current: ContextPack,
+    approved: Option<ContextPack>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Pin {
+    id: String,
+    updated_at: String,
+    expected: Option<String>,
+    remove: bool,
+}
+
+impl StoredPack {
+    fn unlink(&mut self, series: Uuid) -> bool {
+        if self.pins.remove(&series).is_none() { return false; }
+        self.retained.retain(|v| self.pins.values().any(|version| version == &v.updated_at));
+        true
+    }
+}
+
+// Order the directory entries for the marker, index and pack library on macOS.
+pub(crate) fn sync_directory(dir: &Path) -> Result<(), String> {
+    #[cfg(unix)]
+    fs::File::open(dir).and_then(|f| f.sync_all()).map_err(|_| "storage")?;
+    Ok(())
+}
+
+// The private marker contains only an ID. The series index is the commit point.
+// Never drop a retained revision until its series has been durably removed.
+pub fn recover_unlink(path: &Path, exists: impl FnOnce(Uuid) -> Result<bool, String>) -> Result<(), String> {
+    let pending = path.with_extension("pending-unlink");
+    let bytes = match fs::read(&pending) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        other => other.map_err(|_| "storage")?,
+    };
+    let series = Uuid::from_slice(&bytes).map_err(|_| "corrupt")?;
+    if !exists(series)? {
+        let mut library = load_packs_from_path(path)?;
+        let mut changed = false;
+        for p in &mut library { changed |= p.unlink(series); }
+        if changed { save_packs_to_path(path, &library)?; }
+    }
+    sync_directory(path.parent().ok_or("storage")?)?;
+    fs::remove_file(pending).map_err(|_| "storage".into())
+}
+
+pub fn unlink_series(path: &Path, series: Uuid, commit: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+    let library = load_packs_from_path(path)?;
+    if !library.iter().any(|p| p.pins.contains_key(&series)) { return commit(); }
+    let pending = path.with_extension("pending-unlink");
+    if pending.try_exists().map_err(|_| "storage")? { return Err("storage".into()); }
+    atomic_write_private(&pending, series.as_bytes())?;
+    sync_directory(path.parent().ok_or("storage")?)?;
+    // Keep the marker if an index write or sync fails. Recovery checks the actual index.
+    commit()?;
+    recover_unlink(path, |_| Ok(false))
+}
+
+pub fn references(path: &Path, series: Uuid, edit: Option<Pin>) -> Result<Vec<Reference>, String> {
+    let mut library = load_packs_from_path(path)?;
+    if let Some(edit) = edit {
+        let p = library.iter_mut().find(|p| p.pack.id == edit.id).ok_or("stale")?;
+        if p.pins.get(&series) != edit.expected.as_ref() || p.pack.updated_at != edit.updated_at {
+            return Err("stale".into());
+        }
+        if !edit.remove && p.pack.over_budget { return Err("large".into()); }
+        p.unlink(series);
+        if !edit.remove { p.pins.insert(series, edit.updated_at); }
+        save_packs_to_path(path, &library)?;
+    }
+    library.into_iter().map(|p| {
+        let approved = match p.pins.get(&series) {
+            None => None,
+            Some(v) if v == &p.pack.updated_at => Some(p.pack.clone()),
+            Some(v) => Some(p.retained.into_iter().find(|r| &r.updated_at == v && r.id == p.pack.id).ok_or("stale")?),
+        };
+        Ok(Reference { current: p.pack, approved })
+    }).collect()
 }
 
 fn build_pack(input: SaveContextPackInput) -> Result<ContextPack, String> {
@@ -595,13 +700,16 @@ pub fn save_pack_to_path(
 ) -> Result<SaveContextPackResult, String> {
     let pack = build_pack(input)?;
     let mut packs = load_packs_from_path(path)?;
-    if let Some(slot) = packs.iter_mut().find(|p| p.id == pack.id) {
-        *slot = pack.clone();
+    if let Some(slot) = packs.iter_mut().find(|p| p.pack.id == pack.id) {
+        if slot.pins.values().any(|v| v == &slot.pack.updated_at) {
+            slot.retained.push(slot.pack.clone());
+        }
+        slot.pack = pack.clone();
     } else {
-        packs.insert(0, pack.clone());
+        packs.insert(0, StoredPack { pack: pack.clone(), pins: Default::default(), retained: Vec::new() });
     }
     save_packs_to_path(path, &packs)?;
-    Ok(SaveContextPackResult { packs, pack })
+    Ok(SaveContextPackResult { packs: packs.into_iter().map(|p| p.pack).collect(), pack })
 }
 
 pub fn save_pack(app: &AppHandle, input: SaveContextPackInput) -> Result<SaveContextPackResult, String> {
@@ -612,12 +720,12 @@ pub fn save_pack(app: &AppHandle, input: SaveContextPackInput) -> Result<SaveCon
 pub fn delete_pack_from_path(path: &Path, id: &str) -> Result<Vec<ContextPack>, String> {
     let mut packs = load_packs_from_path(path)?;
     let before = packs.len();
-    packs.retain(|p| p.id != id);
+    packs.retain(|p| p.pack.id != id);
     if packs.len() == before {
         return Err("Context pack not found.".into());
     }
     save_packs_to_path(path, &packs)?;
-    Ok(packs)
+    Ok(packs.into_iter().map(|p| p.pack).collect())
 }
 
 pub fn delete_pack(app: &AppHandle, id: &str) -> Result<Vec<ContextPack>, String> {
@@ -628,6 +736,54 @@ pub fn delete_pack(app: &AppHandle, id: &str) -> Result<Vec<ContextPack>, String
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_linked_revisions_survive_and_never_cross_series() {
+        let dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("packs.json");
+        let a = Uuid::new_v4();
+        let b = Uuid::new_v4();
+        let store = |id, text: &str| save_pack_to_path(&path, SaveContextPackInput {
+            id, title: "Scope".into(), source_label: None, content: text.into(),
+        }).unwrap().pack;
+        let v1 = store(None, "Original scope");
+        let pin = |series, p: &ContextPack, expected| references(&path, series, Some(Pin {
+            id: p.id.clone(), updated_at: p.updated_at.clone(), expected, remove: false,
+        }));
+        pin(a, &v1, None).unwrap();
+        pin(b, &v1, None).unwrap();
+        let v2 = store(Some(v1.id.clone()), "Revised scope");
+        assert!(pin(a, &v1, Some(v1.updated_at.clone())).is_err());
+        let old = references(&path, a, None).unwrap();
+        assert_eq!(old[0].approved.as_ref().unwrap().content, v1.content);
+        assert_eq!(old[0].current.content, v2.content);
+        pin(a, &v2, Some(v1.updated_at.clone())).unwrap();
+        assert_eq!(references(&path,b,None).unwrap()[0].approved.as_ref().unwrap().content, v1.content);
+        let selected = [v1.id.clone()];
+        assert!(meeting_packs(&path,Some(b),&selected).is_err());
+        assert!(meeting_packs(&path,Some(a),&selected).is_ok());
+        assert!(unlink_series(&path,b,|| Err("storage".into())).is_err());
+        assert_eq!(references(&path,b,None).unwrap()[0].approved.as_ref().unwrap().content, v1.content);
+        let marker = path.with_extension("pending-unlink");
+        assert!(marker.exists());
+        recover_unlink(&path, |id| Ok(id == b)).unwrap();
+        assert_eq!(references(&path,b,None).unwrap()[0].approved.as_ref().unwrap().content, v1.content);
+        fs::write(&marker, b.as_bytes()).unwrap();
+        recover_unlink(&path, |id| Ok(id != b)).unwrap();
+        assert!(!marker.exists());
+        assert!(!fs::read_to_string(&path).unwrap().contains(&v1.content));
+        assert_eq!(references(&path,a,None).unwrap()[0].approved.as_ref().unwrap().content, v2.content);
+        unlink_series(&path,a,|| Ok(())).unwrap();
+        assert!(meeting_packs(&path,Some(a),&selected).is_err());
+        assert!(meeting_packs(&path,Some(a),&[]).is_ok());
+        pin(a, &v2, None).unwrap();
+        store(Some(v1.id.clone()), "Newest scope");
+        delete_pack_from_path(&path, &v1.id).unwrap();
+        assert!(references(&path,a,None).unwrap().is_empty());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "[]");
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn redacts_multi_field_quoted_spaced_and_is_idempotent() {

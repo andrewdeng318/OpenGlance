@@ -26,6 +26,7 @@ export interface MeetingStart {
   template: MeetingTemplate;
   instruction: string;
   packs: Pick<ContextPack, 'id' | 'updatedAt'>[];
+  recurringIds?: string[];
   destinationKey: string;
   expectedSystemMode: SystemAudioMode;
   enableSystem: boolean;

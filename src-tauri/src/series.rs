@@ -120,8 +120,17 @@ fn visit(
     .map_err(|_| "storage".into())
 }
 
+#[cfg(test)]
 fn update(dir: &Path, expected: Option<Uuid>, change: Option<Change>) -> Result<Library, String> {
+    update_with_packs(dir, expected, change, &dir.join("context_packs.json"))
+}
+
+fn update_with_packs(dir: &Path, expected: Option<Uuid>, change: Option<Change>, packs: &Path) -> Result<Library, String> {
     let mut lib = load(dir)?;
+    context::recover_unlink(packs, |id| {
+        context::sync_directory(dir)?;
+        Ok(lib.series.contains_key(&id))
+    })?;
     let Some(change) = change else { return Ok(lib) };
     if lib.revision != expected {
         return Err("stale".into());
@@ -156,6 +165,11 @@ fn update(dir: &Path, expected: Option<Uuid>, change: Option<Change>) -> Result<
             lib.vocabulary.remove(&id);
             lib.briefs.remove(&id);
             lib.titles.retain(|id, _| lib.members.contains_key(id));
+            context::unlink_series(packs, id, || {
+                save(dir, &mut lib)?;
+                context::sync_directory(dir)
+            })?;
+            return Ok(lib);
         }
         Change::Assign { from, to, sessions } => {
             if sessions.is_empty()
@@ -386,6 +400,20 @@ pub(crate) fn link_saved(
 }
 
 #[tauri::command]
+pub async fn series_materials(
+    app: AppHandle, window: WebviewWindow, state: State<'_, Arc<AppState>>,
+    series_id: Uuid, edit: Option<context::Pin>,
+) -> Result<Vec<context::Reference>, String> {
+    crate::require_main_window(&window)?;
+    let _io = state.context_lock.lock().await;
+    let _archive = state.archive_lock.lock().await;
+    if !load(&archive::sessions_dir(&app)?)?.series.contains_key(&series_id) {
+        return Err("stale".into());
+    }
+    context::references(&context::context_packs_path(&app)?, series_id, edit)
+}
+
+#[tauri::command]
 pub async fn meeting_series(
     app: AppHandle,
     window: WebviewWindow,
@@ -394,6 +422,7 @@ pub async fn meeting_series(
     change: Option<Change>,
 ) -> Result<Library, String> {
     crate::require_main_window(&window)?;
+    let _io = state.context_lock.lock().await;
     let _lock = state.archive_lock.lock().await;
     if let Some(Change::Delete { id }) = &change {
         ensure_inactive(&state, *id).await?;
@@ -404,7 +433,8 @@ pub async fn meeting_series(
         _ => None,
     };
     let dir = archive::sessions_dir(&app)?;
-    let mut result = tauri::async_runtime::spawn_blocking(move || update(&dir, revision, change))
+    let packs = context::context_packs_path(&app)?;
+    let mut result = tauri::async_runtime::spawn_blocking(move || update_with_packs(&dir, revision, change, &packs))
         .await
         .map_err(|_| "storage")??;
     // Only the scoped vocabulary command returns the terms for one series.
@@ -415,6 +445,14 @@ pub async fn meeting_series(
         edition::invalidate(&app, &state, &format!("series:{id}")).await;
     }
     Ok(result)
+}
+
+pub(crate) fn recover_materials(app: &AppHandle) -> Result<(), String> {
+    context::recover_unlink(&context::context_packs_path(app)?, |id| {
+        let dir = archive::sessions_dir(app)?;
+        context::sync_directory(&dir)?;
+        Ok(load(&dir)?.series.contains_key(&id))
+    })
 }
 
 // The archive lock serializes this check with session start and end.

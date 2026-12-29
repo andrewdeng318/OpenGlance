@@ -248,3 +248,6 @@ dialog [role=alert]:not(:empty) { color: var(--warn-text); padding: 8px 16px; }
 .task-detail footer { background: var(--bg-subtle); border-top: 1px solid var(--border); position: sticky; bottom: 0; padding: 7px 0; justify-content: space-between; }
 .task-detail [role=status] { color: var(--text-secondary); font-size: 11px; }
 .modal-body textarea[readonly] { display: block; font: inherit; line-height: 1.6; margin: 10px 0; resize: vertical; height: min(38vh, 300px); }
+.reference-diff { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(180px,100%),1fr)); gap: 10px; overflow-wrap:anywhere }
+.reference-diff section { background: var(--bg-hover); border: 1px solid var(--border); border-radius: 8px; padding: 10px; min-width: 0 }
+.reference-diff section + section { background: var(--bg-active); border-color: var(--accent-border) }
