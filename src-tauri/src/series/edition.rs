@@ -363,6 +363,7 @@ pub struct Selection {
     pub focus_id: Option<Uuid>,
     pub agenda_keys: Option<BTreeSet<String>>,
     pub vocabulary_version: Option<String>,
+    pub format_version: Option<String>,
     #[serde(default)]
     pub cloud_confirmed: bool,
 }
@@ -380,7 +381,7 @@ impl Selection {
         }
         let title = lib.series.get(&self.id).ok_or("stale")?.clone();
         // Corrected words may be included in questions even without a mounted brief.
-        if cloud && !self.cloud_confirmed && (self.vocabulary_version.is_some() || self.version.is_some()) {
+        if cloud && !self.cloud_confirmed && (self.vocabulary_version.is_some() || self.version.is_some() || self.format_version.is_some()) {
             return Err("consent".into());
         }
         let Some(version) = &self.version else {
@@ -660,6 +661,7 @@ mod tests {
             focus_id: Some(earlier),
             agenda_keys: None,
             vocabulary_version: None,
+            format_version: None,
             title: String::new(),
             version: Some(preview.version),
             cloud_confirmed: false,
@@ -683,6 +685,7 @@ mod tests {
             focus_id: None,
             agenda_keys: Some(selected),
             vocabulary_version: None,
+            format_version: None,
             title: String::new(),
             version: Some(agenda.version),
             cloud_confirmed: false,
@@ -742,7 +745,7 @@ mod tests {
         let target = approve(b);
         let selection = Selection {
             id: a, version: Some(version), title: "Meeting 11".into(),
-            focus_id: None, agenda_keys: None, vocabulary_version: None, cloud_confirmed: false,
+            focus_id: None, agenda_keys: None, vocabulary_version: None, format_version: None, cloud_confirmed: false,
         };
         let (pack, ids) = selection.resolve(&root, false, true).unwrap().unwrap();
         assert_eq!(ids.len(), 10);

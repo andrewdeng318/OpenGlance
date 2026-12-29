@@ -787,8 +787,11 @@ async fn maybe_transcribe_chunk(
     };
     // Only the original utterance may trigger or extend an automatic question.
     let start_answer = crate::ai::queue_auto_answer(&mut guard, &seg, &expected_session_id, stop_flag);
-    seg.text = guard.vocabulary.correct(seg.text);
+    let corrected = guard.vocabulary.correct(seg.text.clone());
     if let Some(session) = guard.current_session.as_mut() {
+        if corrected != seg.text {
+            session.original_speech.insert(seg.segment_id.clone(), std::mem::replace(&mut seg.text, corrected));
+        }
         // A slow speech request must not move an earlier utterance past the final sentence.
         let index = session.segments.partition_point(|s| s.timestamp <= timestamp);
         session.segments.insert(index, seg.clone());

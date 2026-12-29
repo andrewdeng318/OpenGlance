@@ -24,6 +24,8 @@ pub struct Library {
     series: BTreeMap<Uuid, String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     vocabulary: BTreeMap<Uuid, Vec<vocabulary::Term>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    recap_headings: BTreeMap<Uuid, Vec<String>>,
     members: BTreeMap<Uuid, Uuid>,
     #[serde(default)]
     titles: BTreeMap<Uuid, String>,
@@ -163,6 +165,7 @@ fn update_with_packs(dir: &Path, expected: Option<Uuid>, change: Option<Change>,
             lib.actions.remove(&id);
             lib.members.retain(|_, parent| *parent != id);
             lib.vocabulary.remove(&id);
+            lib.recap_headings.remove(&id);
             lib.briefs.remove(&id);
             lib.titles.retain(|id, _| lib.members.contains_key(id));
             context::unlink_series(packs, id, || {
@@ -455,6 +458,7 @@ pub async fn meeting_series(
         .map_err(|_| "storage")??;
     // Only the scoped vocabulary command returns the terms for one series.
     result.vocabulary.clear();
+    result.recap_headings.clear();
     // Only the scoped actions command may disclose action titles and ownership.
     result.actions.clear();
     if let Some(id) = changed {
