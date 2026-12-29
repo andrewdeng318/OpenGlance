@@ -56,7 +56,7 @@ pub(super) struct View {
     pub(super) labels: BTreeMap<String, Label>,
     open_sources: BTreeMap<String, Vec<Uuid>>,
     comparisons: Comparisons,
-    text: String,
+    pub(super) text: String,
     estimated_tokens: usize,
     source_ids: Vec<Uuid>,
 }
@@ -325,6 +325,7 @@ fn confirm(dir: &Path, request: Approval, language: Language) -> Result<String, 
 }
 
 pub async fn invalidate(app: &AppHandle, state: &Arc<AppState>, key: &str) {
+    super::access::revalidate(app);
     if state.inner.lock().await.context_source_changed(key, None) {
         crate::broadcast_snapshot(app, state);
     }
@@ -349,6 +350,8 @@ pub async fn approve_series_brief(
         tauri::async_runtime::spawn_blocking(move || confirm(&dir, request, settings.language))
             .await
             .map_err(|_| "storage")??;
+    use tauri::Manager;
+    app.state::<super::access::Grants>().completed(id, &version).await;
     invalidate(&app, &state, &format!("series:{id}")).await;
     Ok(version)
 }

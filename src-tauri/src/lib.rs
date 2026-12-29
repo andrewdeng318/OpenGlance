@@ -777,6 +777,7 @@ async fn save_settings(
             guard.settings.manual_approval.clone()
         } else { None };
         archive::save_settings(&app, &settings)?;
+        if !settings.save_answers { app.state::<series::access::Grants>().clear(); }
         if destination_changed || (guard.settings.cloud_disclosure_accepted && !settings.cloud_disclosure_accepted) ||
             (guard.settings.remember_manual_mount && !settings.remember_manual_mount) {
             if let Some(mounted) = guard.mounted_context.as_mut() {
@@ -1456,6 +1457,13 @@ fn handle_app_event(app: &AppHandle, event: tauri::RunEvent) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    if let Some(arg) = std::env::args_os().nth(1) {
+        match arg.to_str() {
+            Some("--mcp") => return series::access::stdio(),
+            Some(mode @ ("--brief" | "--brief-api")) => return series::access::tools::run(mode),
+            _ => {}
+        }
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
@@ -1487,6 +1495,7 @@ pub fn run() {
 
             app.manage(state.clone());
             app.manage(context::linked::Pending::default());
+            app.manage(series::access::Grants::default());
             #[cfg(target_os = "macos")]
             calls::watch(handle.clone(), state.clone());
             #[cfg(target_os = "macos")]
@@ -1624,6 +1633,7 @@ pub fn run() {
             review::update_review,
             review::cancel_review,
             series::meeting_series,
+            series::access::agent_access,
             series::actions::series_actions,
             series::series_evidence,
             series::vocabulary::series_vocabulary,

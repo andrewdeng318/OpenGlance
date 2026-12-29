@@ -6,6 +6,17 @@ use tauri::WebviewWindow;
 #[cfg(target_os = "macos")]
 mod macos;
 
+#[cfg(unix)]
+pub(crate) mod agent;
+#[cfg(not(unix))]
+pub(crate) mod agent {
+    pub(crate) struct Endpoint;
+    pub(crate) fn serve(_: impl Fn(bool) -> Option<String> + Send + 'static) -> std::io::Result<(Endpoint, String)> {
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
+    pub(crate) fn read(_: &str, _: bool) -> Option<String> { None }
+}
+
 mod import;
 pub(crate) use import::decode_audio;
 
