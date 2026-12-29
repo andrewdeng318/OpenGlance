@@ -1,7 +1,8 @@
 /// <reference types="vite/client" />
 import styles from '../styles/series.css?inline';
 import { api } from './api';
-import { seriesApi, followUpIds, type Evidence, type Label } from './series-api';
+import { briefChanges, seriesApi, followUpIds, type Evidence, type Label } from './series-api';
+import { reviewDraft } from './series-comparison';
 import { esc } from './dom';
 import { ICON, logoSvg } from './icons';
 
@@ -39,6 +40,7 @@ export async function openSeries(options: Options) {
   const heading = (sid:string) => esc(book.titles[sid] || date(complete.find(s=>s.sessionId===sid)?.startedAt));
   let data: Evidence | undefined;
   let labels: Record<string,Label> = {};
+  let draftItems: Evidence['items'] = [];
   let records = false, busy = false, message = '', requestId = '';
   const dialog = document.createElement('dialog');
   dialog.className='meeting-picker series-picker';
@@ -65,12 +67,7 @@ export async function openSeries(options: Options) {
     const loaded = key && snap.settings.saveAnswers ? await seriesApi.evidence(key) : undefined;
     id=key;
     data=loaded;
-    labels={};
-    for(const item of data?.items??[]) {
-      const guess = /决策|决定|结论|decisions?/i.test(item.heading)?'current':
-        /下一步|待办|行动|actions?|next steps?/i.test(item.heading)?'open':'check';
-      labels[item.key]=data?.approved?.labels[item.key]??guess;
-    }
+    ({ labels, items: draftItems } = data ? reviewDraft(data) : { labels: {}, items: [] });
     records=false;
   }
   function navigation() {
@@ -94,7 +91,7 @@ export async function openSeries(options: Options) {
   function brief(e:Evidence) {
     const nums = new Map(e.sources.map((s,i)=>[s.sessionId,i+1]));
     const groups=categories.map(label=>{
-      const items=e.items.filter(item=>labels[item.key]===label);
+      const items=draftItems.filter(item=>labels[item.key]===label);
       if(!items.length)return '';
       const icon=label==='current'?ICON.check:label==='conflicting'?ICON.alert:ICON.info;
       return `<section class="brief-section"><div class="section-head">
@@ -179,12 +176,14 @@ export async function openSeries(options: Options) {
   }
   function preview() {
     if(!data)return;
-    const changed=data.items.filter(i=>labels[i.key]!==data!.approved?.labels[i.key]).length;
+    const sourceIds=data.sources.filter(s=>s.status==='ready').map(s=>s.sessionId);
+    const changes=briefChanges(data.items,{sourceIds,labels},data.approved,tr);
+    const changed=changes.size;
     const rows=categories.map(k=>{
-      const items=data!.items.filter(i=>labels[i.key]===k);
+      const items=draftItems.filter(i=>labels[i.key]===k);
       if(!items.length)return '';
       return `<h3>${names[k]} ${k==='check'||k==='retired'?`<span class="badge">${tr('不带入','Excluded')}</span>`:''}</h3>
-      ${items.map(i=>`<p>${esc(i.text)} ${labels[i.key]!==data!.approved?.labels[i.key]?`<span class="badge badge-accent">${tr('更新','Changed')}</span>`:''}</p>`).join('')}`;
+      ${items.map(i=>`<p>${esc(i.text)} ${changes.has(i.key)?`<span class="badge badge-accent">${changes.get(i.key)}</span>`:''}</p>`).join('')}`;
     }).join('');
     sheet(tr('预览系列简报','Review series brief'),`<p>${esc(book.series[id])} · ${tr(`${changed} 项新增或调整`,`${changed} new or changed`)}</p>
       ${data.approved?`<details><summary>${tr('当前已确认版本','Current approved version')}</summary><div class="note">${esc(data.approved.text)}</div></details>`:''}
@@ -250,7 +249,7 @@ export async function openSeries(options: Options) {
         stop.textContent=tr('停止','Stop');stop.dataset.do='stop';
         const result=await seriesApi.suggest(id,data.revision,requestId,local.key);
         if(result.labels.length!==data.items.length)throw new Error('stale');
-        data.items.forEach((item,i)=>{labels[item.key]=result.labels[i];});
+        ({ labels, items: draftItems } = reviewDraft(data, result.labels));
         message=tr('已生成分类建议。请核对后预览更新。','Suggestions ready. Review them before approval.');
         pop.close();break;
       }

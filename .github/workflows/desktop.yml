@@ -58,6 +58,13 @@ jobs:
           "$out/overlay"
       - name: Run Rust tests
         run: cargo test --locked --manifest-path src-tauri/Cargo.toml --lib
+      - name: Check local reviews with an unreachable HTTP proxy
+        run: |
+          set -eo pipefail
+          export HTTP_PROXY=http://127.0.0.1:1 http_proxy=http://127.0.0.1:1 NO_PROXY='' no_proxy=''
+          cargo test --offline --locked --manifest-path src-tauri/Cargo.toml --lib -- \
+            --exact review::tests::local_sections_merge_once_and_failures_leave_notes_unchanged \
+            | grep '1 passed; 0 failed'
       - name: Verify a development bundle without release credentials
         run: |
           pnpm exec tauri build --ci --debug --no-sign --bundles app -- --locked
