@@ -27,6 +27,8 @@ fn action(text: &str) -> bool {
         "action item",
         "will ",
         "need to ",
+        "not done",
+        "not completed",
         "follow up",
         "next step",
         "待办",
@@ -45,18 +47,29 @@ fn action(text: &str) -> bool {
 
 fn closed(text: &str) -> bool {
     let text = text.to_lowercase();
-    [
-        "[x]",
-        "done",
-        "completed",
-        "cancelled",
-        "canceled",
-        "已完成",
-        "已取消",
-        "不再需要",
-    ]
-    .iter()
-    .any(|term| text.contains(term))
+    if ["[x]", "已完成", "已取消", "不再需要"]
+        .iter()
+        .any(|term| text.contains(term))
+    {
+        return true;
+    }
+    // Treat explicit status phrases as closed, not future goals like "get it done".
+    let mut previous = "";
+    for word in text
+        .split(|ch: char| !ch.is_alphabetic())
+        .filter(|w| !w.is_empty())
+    {
+        if matches!(word, "done" | "completed" | "cancelled" | "canceled")
+            && matches!(
+                previous,
+                "" | "is" | "was" | "are" | "were" | "already" | "status"
+            )
+        {
+            return true;
+        }
+        previous = word;
+    }
+    false
 }
 
 fn project_rows(out: &mut Vec<Cue>, title: &str, body: &str, series: bool, tasks: bool) {
@@ -66,7 +79,7 @@ fn project_rows(out: &mut Vec<Cue>, title: &str, body: &str, series: bool, tasks
             open = matches!(line, "## Open work and questions" | "## 待办与待确认问题");
             continue;
         }
-        if line.is_empty() || closed(line) || (series && !line.starts_with("- ")) {
+        if line.is_empty() || (!series && closed(line)) || (series && !line.starts_with("- ")) {
             continue;
         }
         if tasks && !(if series { open } else { action(line) }) {
@@ -162,7 +175,8 @@ mod tests {
         let now = session.started_at + Duration::minutes(10);
         for (age, text) in [
             (301, "Need to exclude"),
-            (12, "We need to confirm"),
+            (12, "We need to get the demo done by Friday"),
+            (6, "The action item is done"),
             (3, "待办已完成"),
         ] {
             session.segments.push(TranscriptSegment {
@@ -210,11 +224,11 @@ mod tests {
         project_rows(
             &mut out,
             "Pilot",
-            "## Current decisions\n- Need to exclude [M1]\n## Open work and questions\n- Demo [M2]",
+            "## Current decisions\n- Need to exclude [M1]\n## Open work and questions\n- Demo not done [M2]",
             true,
             true,
         );
         assert_eq!(out.len(), 1);
-        assert_eq!(out[0].quote, "- Demo [M2]");
+        assert_eq!(out[0].quote, "- Demo not done [M2]");
     }
 }
