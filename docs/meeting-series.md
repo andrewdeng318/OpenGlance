@@ -28,6 +28,14 @@ Under **Similar decisions**, open the numbered sources to compare the original c
 
 Suggestions use shared wording or matching quantity patterns. If you choose **Organize locally**, the same request can also suggest paraphrases within each batch. The model cannot merge notes. Unrelated statements can look similar, and some paraphrases may go undetected.
 
+## Prepare from Calendar
+
+Use the source calendar to distinguish similar invitations. If the time, title, source calendar and service are identical but the links differ, direct joining is disabled. Check the organizer and join from the original invitation in Calendar.
+
+Open **New meeting → Calendar → Read events now**. To read invitations macOS requires calendar access. OpenGlance looks locally for ongoing and upcoming timed events within two hours. It checks the event URL, location and notes for a supported HTTPS link to Google Meet, Zoom or Teams. It does not edit events, monitor the calendar, or upload invitations.
+
+Select one event, even when calls overlap. **Open meeting link** rechecks that invitation and sends the checked URL to macOS. **Prepare meeting** copies the editable title into the local project picker. Review the title before saving it with a meeting. Choosing a project, attaching materials and starting recording are separate actions. If access is unavailable, enter the title manually instead.
+
 ## Choose what the next meeting needs
 
 In **New meeting → Choose series**, enter an optional meeting title. A unique project name in the title produces a local suggestion. For example, “North weekly review” can suggest “North”. Ambiguous matches leave the choice to you. **Dismiss** keeps your current selection. No model receives the title for matching.

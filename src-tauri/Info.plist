@@ -2,6 +2,10 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+  <key>NSCalendarsUsageDescription</key>
+  <string>On request, OpenGlance reads upcoming events to suggest a project and let you open a meeting link. It never edits your calendar or starts recording from an event.</string>
+  <key>NSCalendarsFullAccessUsageDescription</key>
+  <string>OpenGlance needs read access to show current and upcoming meetings when you open Calendar. It never edits your calendar or starts recording from an event.</string>
   <key>NSMicrophoneUsageDescription</key>
   <string>OpenGlance captures microphone audio only when you explicitly start a session, to transcribe your speech locally or via your configured speech service.</string>
   <key>NSScreenCaptureUsageDescription</key>

@@ -142,6 +142,7 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
       ${button('legacy',legacy,'create',!!series)}
     </aside><section class="pane">
       <div class="bar"><strong>${title}</strong><div class="actions">${rule.id==='custom'?button('remove',tr('删除','Delete'),'link'):''}
+        ${button('calendar',calendarTitle,'outline')}
         ${button('copy',ICON.copy(14)+tr('另存为模板','Save as template'),'link') + button('exit',tr('返回','Back'),'outline')}</div></div>
       <div class="content">
         <div class="top"><h1>${esc(name(rule))}</h1>${interview?group(tr('面试角色','Role'),[['interview',tr('我应聘','Candidate')],['interviewer',tr('我面试别人','Interviewer')]],rule.id):''}</div>
@@ -179,6 +180,66 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
       <div class="actions">${button('close',action?tr('取消','Cancel'):tr('关闭','Close'),'outline')}${action?button(action,ok,'solid'):''}</div>`;
     if (!pop.open) pop.showModal();
   }
+  type Invitation = Awaited<ReturnType<typeof api.calendarEvents>>[number];
+  let invitations: Invitation[] = [];
+  let selected: Invitation | undefined;
+  const calendarTitle = tr('日历会议','Calendar');
+  function renderInvitations(projects: Record<string,string>) {
+    const time = (seconds:number) => new Date(seconds*1000).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'});
+    const matches = selected && projectMatch(selected.title,projects);
+    const source = (item:Invitation) => esc((item.calendar || calendarTitle) + ' · #' + item.id.slice(0,6));
+    const label = (item:Invitation) => item.title || tr('无标题','Untitled');
+    const visible = (item:Invitation) => [item.calendar || calendarTitle, label(item), item.host,
+      time(item.start), time(item.end)].join('\n').normalize('NFKC').replace(/\s+/g,' ').trim();
+    const ambiguous = selected && invitations.some(item => item.id !== selected!.id && visible(item) === visible(selected!));
+    const overlap = selected && invitations.some(item=>item!==selected && item.start<selected!.end && item.end>selected!.start);
+    sheet(calendarTitle, `<p>${tr('进行中及未来两小时 · 仅本次读取，不自动录音','In progress and next two hours · One read, no auto-recording')}</p>
+      <div class="invites">${invitations.map((item,i)=>`<button data-do="event-${i}" aria-pressed="${item===selected}">
+        <strong>${esc(label(item))}<small>${source(item)}</small></strong>
+        <span>${time(item.start)} – ${time(item.end)}</span></button>`).join('') || tr('暂无日程。','No upcoming events.')}</div>
+      ${selected?`${overlap?`<p class="flag">${tr('日程重叠，仅处理所选的一场。','Events overlap. Only the selected meeting will be used.')}</p>`:''}
+        <div class="row">${tr('来源日历','Calendar source')}<strong>${source(selected)}</strong></div>
+        ${ambiguous?`<p class="flag">${tr('同一日历内有无法区分的邀请。请在日历中核对组织者后从原邀请加入。','These invitations look identical. Check the organizer and join from the original invitation in Calendar.')}</p>`:''}
+        <div class="row">${tr('会议链接','Meeting link')}<strong>${selected.host?esc(selected.host):tr('无支持的链接','No supported link')}</strong></div>
+        <div class="row">${tr('建议项目','Suggested project')}<strong>${matches?esc(matches.name):tr('请手动选择','Choose manually')}</strong></div>
+        <p>${ephemeral?tr('仅会中模式不挂载项目。','Live-only mode cannot attach a project.'):
+        tr('准备会议会带入标题，选定项目前可修改。录音需另行开始。','Prepare copies the title for review. Select a project and start recording separately.')}</p>
+        <div class="actions">${button('join-event',tr('打开会议链接','Open meeting link'),'outline',!selected.host || !!ambiguous)}
+          ${button('prepare-event',tr('准备会议','Prepare meeting'),'solid',ephemeral)}</div>`:
+        invitations.length?`<p>${tr('请选择一场会议。','Select one meeting.')}</p>`:''}
+      ${button('load-events',tr('刷新日程','Refresh events'),'link')}`);
+    pop.querySelectorAll<HTMLButtonElement>('[data-do^="event-"]').forEach((el,i)=>{
+      el.onclick=e=>{
+        e.stopPropagation();
+        selected=invitations[i];
+        renderInvitations(projects);
+        pop.querySelector<HTMLButtonElement>('[aria-pressed=true]')?.focus();
+      };
+    });
+  }
+  async function calendarAction(openId?: string) {
+    busy=true;
+    pop.inert=true;
+    try {
+      const events = await api.calendarEvents(openId ?? null);
+      if (openId) {
+        pop.querySelector('#error')!.textContent=tr('已请求打开链接，未开始录音。','Link sent to the system. Recording is off.');
+        return;
+      }
+      invitations=events;
+      selected=events.length===1 ? events[0] : undefined;
+      const book=await seriesApi.book().catch(()=>null);
+      renderInvitations(book?.series ?? {});
+    } catch (error) {
+      selected=undefined; invitations=[];
+      sheet(calendarTitle,`<p role="alert">${String(error)==='access'?
+        tr('日历不可用。请在系统设置的“隐私与安全性 → 日历”中检查权限，或手动输入标题。','Check Privacy & Security → Calendars in System Settings or enter a title manually.'):
+        tr('日程可能已变更，或链接无法打开。请刷新后重选。','The event changed or the link could not open. Refresh and select again.')}</p>
+        ${button('load-events', tr('重试','Try again'),'outline')}
+        ${button('series',tr('手动输入标题','Enter title manually'),'link',ephemeral)}`);
+    } finally { busy=false; pop.inert=false; }
+  }
+  pop.addEventListener('close',()=>{invitations=[];selected=undefined;});
   async function pickSeries(id?: string, focusId?: string | Agenda, matchName?: string) {
     if(busy)return;
     busy=true;
@@ -299,6 +360,20 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
     if (busy) return;
     if (key.startsWith('pick-')) { choose(all()[Number(key.slice(5))]);return; }
     switch(key) {
+      case 'calendar':
+        sheet(calendarTitle,`<p>${tr('macOS 会请求完全访问日历。仅按需在本机查找进行中及未来两小时的会议和链接，不修改日历，不自动参会或录音。','macOS requests full calendar access. OpenGlance only looks up current and upcoming events and links on this Mac for the next two hours. It never edits, joins or records automatically.')}</p>`,
+          'load-events',tr('读取本次日程','Read events now'));return;
+      case 'load-events': await calendarAction();return;
+      case 'join-event': if(selected?.host) await calendarAction(selected.id);return;
+      case 'prepare-event': {
+        if(!selected || ephemeral)return;
+        const title=selected.title;
+        selected=undefined; invitations=[];
+        await pickSeries();
+        const input=pop.querySelector<HTMLInputElement>('#match-title');
+        if(input){input.value=title;input.dispatchEvent(new Event('input'));input.focus();}
+        return;
+      }
       case 'exit': dialog.close();return;
       case 'close': pop.close();return;
       case 'models': case 'context': case 'archive': dialog.close();settingsTab(key);return;

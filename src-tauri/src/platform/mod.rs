@@ -17,6 +17,7 @@ pub(crate) mod agent {
     pub(crate) fn read(_: &str, _: bool) -> Option<String> { None }
 }
 
+pub(crate) mod calendar;
 mod import;
 pub(crate) use import::decode_audio;
 

@@ -43,6 +43,8 @@ export const api = {
   onLiveCaption: (cb: (caption: LiveCaption) => void) =>
     listen<LiveCaption>('live-caption', event => cb(event.payload)),
   getSnapshot: () => invoke<AppSnapshot>('get_snapshot'),
+  calendarEvents: (openId: string | null) =>
+    invoke<{ id:string; title:string; calendar:string; start:number; end:number; host:string|null }[]>('calendar_events',{openId}),
   saveSettings: (settings: Settings) => invoke<AppSnapshot>('save_settings', { settings }),
   revokeManualApproval: () => invoke<AppSnapshot>('revoke_manual_approval'),
   checkPermissions: () => invoke<PermissionReport>('check_permissions'),
