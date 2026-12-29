@@ -1,0 +1,116 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import { runInNewContext } from 'node:vm';
+import ts from 'typescript';
+
+// Exercise the actual panel and text rendering without a webview, disk archive or provider.
+function load(name, imports = {}) {
+  const source = readFileSync(new URL('../src/lib/' + name + '.ts', import.meta.url), 'utf8');
+  const { outputText } = ts.transpileModule(source, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+  });
+  const exports = {};
+  runInNewContext(outputText, {
+    exports, require: id => imports[id], crypto: { randomUUID }, document: { getElementById: () => null },
+  });
+  return exports;
+}
+
+const dom = load('dom');
+const i18n = load('i18n');
+
+function fixture() {
+  const sent = [];
+  const api = { async updateReview(request) {
+    sent.push(request);
+    return { ...detail.review, revision: 'saved' };
+  }};
+  const { ReviewPanel } = load('review', { './api': { api }, './dom': dom, './i18n': i18n });
+  const settings = { saveTranscripts: true, saveAnswers: true, autoLocalSummary: true };
+  const dest = { key: 'first', isCloud: true, configured: true, model: 'test', endpoint: 'example.invalid' };
+  const detail = {
+    fingerprint: 'current', format: 'json',
+    data: { endedAt: '2026-01-01T08:01:24Z', segments: [
+      { timestamp: '2026-01-01T08:01:23Z', text: 'Example' },
+      { timestamp: '2026-01-01T08:01:24Z', text: ' ' },
+    ], answers: [], snapshots: [] },
+    review: { sessionId: 'a', revision: '', summary: '', followups: [], sourceFingerprint: 'current' },
+  };
+  const open = (id = 'a') => ReviewPanel.open(id, detail, () => ({ settings, llmDestination: dest }), () => {});
+  return { open, sent, dest, settings, detail };
+}
+
+test('leaving a review preserves the draft only for that revision and drops cloud confirmation', async () => {
+  const { open, sent, dest, detail } = fixture();
+  const a = open();
+  a.auto();
+  a.question = 'What changed?';
+  a.scope = 'transcript';
+  await a.click('review-ask');
+  assert.match(a.html('zh'), /id="review-confirm"/);
+  a.leave();
+  assert.equal(open('b').question, '');
+  const again = open();
+  assert.equal(again.question, 'What changed?');
+  await again.click('review-confirm');
+  await again.click('review-ask');
+  dest.key = 'second';
+  await again.click('review-confirm');
+  assert.equal(sent.length, 0);
+  await again.click('review-ask');
+  await again.click('review-confirm');
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].destinationKey, 'second');
+  assert.equal(sent[0].sessionId, 'a');
+  assert.equal(sent[0].action.scope, 'transcript');
+  assert.equal(sent[0].cloudConfirmed, true);
+  again.question = 'Second draft';
+  again.leave();
+  detail.review.revision = 'changed';
+  assert.equal(open().question, '');
+});
+
+test('only nonempty rows from the matching transcript can become evidence links', () => {
+  const { open, detail, settings } = fixture();
+  detail.review.summary = '<img src=x> [T1] [T2] [T0] [T999]';
+  detail.review.followups.push({ question: 'Why?', answer: '[T1]', scope: 'all', sourceFingerprint: 'old' });
+  const panel = open();
+  for (const language of ['zh', 'en']) {
+    const html = panel.html(language);
+    assert.equal(html.match(/data-action="jump-speech"/g)?.length, 1);
+    assert.match(html, /data-line="1"/);
+    assert.doesNotMatch(html, /<img/);
+    assert.match(html, /\[T999\]/);
+  }
+  settings.saveTranscripts = false;
+  assert.doesNotMatch(panel.html('en'), /jump-speech/);
+  settings.saveTranscripts = true;
+  detail.fingerprint = 'different';
+  assert.doesNotMatch(panel.html('en'), /jump-speech/);
+  detail.fingerprint = 'current';
+  detail.format = 'markdown';
+  assert.doesNotMatch(panel.html('en'), /jump-speech/);
+});
+
+test('automatic summaries require an opted-in local model and a completed meeting', () => {
+  const { open, detail, sent, settings, dest } = fixture();
+  open().auto();
+  dest.isCloud = false;
+  settings.saveAnswers = false;
+  open().auto();
+  settings.saveAnswers = true;
+  settings.autoLocalSummary = false;
+  open().auto();
+  settings.autoLocalSummary = true;
+  detail.data.endedAt = null;
+  open().auto();
+  assert.equal(sent.length, 0);
+  detail.data.endedAt = '2026-01-01T08:01:24Z';
+  open().auto();
+  open().auto();
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].action.automatic, true);
+  assert.equal(sent[0].cloudConfirmed, false);
+});

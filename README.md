@@ -30,7 +30,7 @@ Choose New meeting in the main window, Start in the overlay, or the session shor
 
 Internal meetings and technical reviews use both channels and wait for a manual question. Interview and client presets use system playback only, which may include other applications. Candidate mode reacts to likely questions, interviewer mode suggests follow-ups after substantive responses, and client mode also flags potential commitments. Detection uses speech segments and local language cues. It can miss a short question or split a long turn. Only use assistance where permitted.
 
-Select local processing or explicitly confirm a cloud answer destination for this meeting. Presets use local transcription. Choose the exact reference packs to include, up to 4,000 estimated tokens total. Check those materials before enabling automatic cloud replies. Custom templates store rules locally and never remember selected packs or cloud consent.
+Select local processing or explicitly confirm a cloud answer destination for this meeting. Presets use local transcription. Choose the exact reference packs to include, up to 4,000 estimated tokens total. Check those materials before enabling automatic cloud replies. Editing or deleting a selected pack detaches the whole reviewed set and cancels any answer that is still using it. Content already transmitted cannot be recalled. Custom templates store rules locally and never remember selected packs or cloud consent.
 
 Live only disables meeting archives and snapshot persistence. It cannot revoke any text already sent to a confirmed service. Otherwise, meeting records follow the saved content and format preferences and stay out of the mirror folder. Local automatic notes require saved answers and automatic local summaries. Cloud recaps require separate confirmation. Reusing a template from a JSON record starts a fresh selection.
 
@@ -88,8 +88,21 @@ The macOS app is in active development. See [docs/architecture.md](docs/architec
 ## Local Prerequisites
 
 - macOS 13.0+ with Xcode Command Line Tools (or full Xcode)
-- Rust 1.92+ and Cargo
-- Node.js and pnpm
+- Rust 1.94+ and Cargo
+- Node.js and pnpm (CI uses Node.js 24 and pnpm 11.0.3)
+
+### Build and test locally
+
+Run these checks from the repository root on macOS. The default tests use synthetic meetings and do not need a model key.
+
+```sh
+pnpm install --frozen-lockfile
+pnpm build
+node --test tests/*.test.mjs
+cargo test --locked --manifest-path src-tauri/Cargo.toml --lib
+```
+
+Use `pnpm tauri dev` to run a development build. The [desktop workflow](.github/workflows/desktop.yml) also tests native boundaries and packages a development app without distribution credentials.
 
 ## Contributing
 
