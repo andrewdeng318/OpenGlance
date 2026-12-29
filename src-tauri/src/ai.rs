@@ -802,10 +802,10 @@ fn try_reserve_request_locked(
     } else {
         None
     };
-    let context_text = if let Some(ref recap) = recap {
-        recap.evidence.clone()
+    let (recap_prompt, context_text) = if let Some(recap) = recap {
+        (Some(recap.prompt), recap.evidence)
     } else if send_transcript {
-        guard
+        let recent = guard
             .current_session
             .as_ref()
             .map(|s| {
@@ -818,9 +818,10 @@ fn try_reserve_request_locked(
                     .collect::<Vec<_>>()
                     .join("\n")
             })
-            .unwrap_or_default()
+            .unwrap_or_default();
+        (None, recent)
     } else {
-        String::new()
+        (None, String::new())
     };
 
     // Mounted context packs are scoped to an active/paused/starting meeting session.
@@ -830,7 +831,8 @@ fn try_reserve_request_locked(
             guard.session_phase,
             SessionPhase::Starting | SessionPhase::Active | SessionPhase::Paused
         );
-    let (context_pack_title, context_pack_body) = match guard.mounted_context.as_ref().filter(|_| recap.is_none()) {
+    let pack = guard.mounted_context.as_ref().filter(|_| recap_prompt.is_none());
+    let (context_pack_title, context_pack_body) = match pack {
         Some(mounted) => {
             let send_pack = in_session && (auto_ctx.is_none() || mounted.allow_auto_answer);
             if send_pack {
@@ -927,9 +929,7 @@ fn try_reserve_request_locked(
         (None, None, None)
     };
 
-    let settings_prompt = if let Some(recap) = recap {
-        recap.prompt
-    } else if snapshot_png_bytes.is_some() {
+    let settings_prompt = if snapshot_png_bytes.is_some() {
         build_vision_system_prompt(&guard.settings.system_prompt)
     } else {
         guard.settings.system_prompt.clone()
@@ -937,7 +937,7 @@ fn try_reserve_request_locked(
 
     ReserveResult::Reserved(ReservedRequest {
         target,
-        settings_prompt,
+        settings_prompt: recap_prompt.unwrap_or(settings_prompt),
         context_text,
         context_pack_title,
         context_pack_body,
