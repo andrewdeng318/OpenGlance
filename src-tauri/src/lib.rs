@@ -1,3 +1,4 @@
+mod agenda;
 mod ai;
 mod archive;
 mod audio;

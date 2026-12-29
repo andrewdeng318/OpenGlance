@@ -308,9 +308,13 @@ enum FollowupTask {
     Question,
     Actions,
     Email,
+    Agenda,
 }
 
 fn followup_task(question: &str) -> FollowupTask {
+    if crate::agenda::requested(question) {
+        return FollowupTask::Agenda;
+    }
     let text = question.trim().trim_end_matches(['.', '。', '!', '！']).to_ascii_lowercase();
     match text.split_whitespace().next() {
         Some("/actions") => FollowupTask::Actions,
@@ -373,6 +377,7 @@ fn prepare(
             followup = followup_task(question);
             let task = match followup {
                 FollowupTask::Question => "Answer the question concisely from only the provided evidence. Say when it is insufficient.",
+                FollowupTask::Agenda => crate::agenda::INSTRUCTIONS,
                 FollowupTask::Actions => "Make a deduplicated action checklist. Separate open, blocked, completed and proposed items. Use only explicit task owners and deadlines, marking missing fields unknown. Never infer owners from channels. Apply confirmed corrections. Flag conflicts and say if no actions were agreed.",
                 FollowupTask::Email => "Draft an unsent follow-up email with a subject and a concise body. Separate confirmed decisions, agreed tasks with explicit owners and deadlines, and questions to resolve. Avoid guessed recipients or signatures. Never claim it was sent. If there is insufficient evidence, say so instead of inventing a draft.",
             };
@@ -555,6 +560,7 @@ async fn run(
         let instruction = if let Some(query) = &question {
             let focus = match followup_task(query) {
                 FollowupTask::Question => "the supplied question",
+                FollowupTask::Agenda => "an agenda, including open questions, blockers, competing claims, and any later resolutions or completed work that would remove a topic",
                 FollowupTask::Actions => "an action checklist including task status, blockers, owners and deadlines",
                 FollowupTask::Email => "a follow-up email covering decisions, agreed tasks and unresolved questions",
             };
@@ -938,6 +944,15 @@ mod tests {
         assert!(data[0].contains("Casey") && !data[0].contains("pending"));
         assert!(followup_task("整理行动项。") == FollowupTask::Actions);
         assert!(followup_task("Where is /followup?") == FollowupTask::Question);
+        req.action = Action::Ask { scope: Scope::Summary, question: "/agenda demo".into() };
+        let (prompt, data) = prepare(&req, &detail, &review, &s).unwrap();
+        assert!(prompt.contains(crate::agenda::INSTRUCTIONS));
+        assert!(data[0].contains("Demo pending.") && !data[0].contains("Casey"));
+        req.action = Action::Ask { scope: Scope::Transcript, question: "准备下次会议议程。".into() };
+        let (prompt, data) = prepare(&req, &detail, &review, &s).unwrap();
+        assert!(prompt.contains("numbered meeting agenda") && prompt.contains("[T1]"));
+        assert!(data[0].contains("Casey") && !data[0].contains("pending"));
+        assert!(followup_task("Explain /agenda") == FollowupTask::Question);
     }
 
     #[test]
