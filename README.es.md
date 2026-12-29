@@ -8,15 +8,55 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · **Español**
 
-OpenGlance da prioridad al procesamiento local. La ventana flotante muestra la transcripción arriba y las respuestas de la IA abajo. Después de la llamada, puedes reunir las decisiones de varias reuniones en un resumen para la próxima sesión. No necesitas una cuenta de OpenGlance.
+OpenGlance es un asistente de reuniones para macOS. Sigue la transcripción en directo, pregunta sin salir de la llamada y vuelve a las palabras originales desde las notas. Para la siguiente reunión, selecciona una serie y recupera el resumen que ya revisaste. Puedes ejecutar tanto el reconocimiento de voz como el modelo de chat en tu Mac sin crear una cuenta de OpenGlance.
 
-[Guía de uso](docs/guide.md) · [Series de reuniones](docs/meeting-series.md) · [Versiones](https://github.com/andrewdeng318/OpenGlance/releases) · [Contribuir](CONTRIBUTING.md)
+[Ver los pasos de instalación](#setup) · [Guía de uso](docs/guide.md) · [Series de reuniones](docs/meeting-series.md) · [Versiones](https://github.com/andrewdeng318/OpenGlance/releases) · [Contribuir](CONTRIBUTING.md)
 
-### Pruébalo en una reunión semanal
+**¿Eran 20 o 30 participantes en la prueba? ¿Quién recoge los comentarios antes del viernes?** Así puedes seguir el rastro de una decisión a lo largo de seis reuniones semanales.
 
-- **Durante la reunión**, pregunta «¿Qué cambió en el alcance del lanzamiento?». Puedes seguir leyendo la transcripción mientras llega la respuesta.
-- **Después**, comprueba las citas de las notas y escribe `/actions` para revisar los compromisos.
-- **Antes de la próxima reunión**, elige la serie del proyecto, revisa el resumen y escribe `/agenda riesgos del lanzamiento` para preparar el orden del día. Tú eliges qué información reutilizar.
+<p align="center">
+  <img src="docs/screenshots/live-en.png" width="565" alt="Ventana flotante con subtítulos en inglés y chino y una respuesta sobre la prueba">
+</p>
+
+> Las capturas muestran la aplicación de la rama `main` con reuniones ficticias y respuestas simuladas. La [versión preliminar](https://github.com/andrewdeng318/OpenGlance/releases/tag/v0.2.0-rc.1) solo incluye código fuente. Para probar también las funciones añadidas después, compila desde `main`.
+
+## De una reunión semanal a la siguiente
+
+### Elige el tipo de ayuda
+
+Usa **Internal meeting** para preguntar cuando quieras, **Client meeting** para detectar preguntas y posibles compromisos o **Interview** para practicar una entrevista. Comprueba las fuentes de audio y decide qué guardar. Para una reunión periódica, selecciona la serie y revisa el resumen aprobado.
+
+![Configuración de una reunión interna con procesamiento local y un resumen de la serie](docs/screenshots/start-en.png)
+
+### Sigue la conversación en la ventana flotante
+
+La transcripción aparece arriba y la respuesta abajo. Arrastra el separador para ajustar el espacio. **Local captions** muestra inglés y chino en paralelo. Para preguntar por una diapositiva, abre **Snap Ask** y revisa la ventana capturada y el destino antes de enviarla.
+
+### Contrasta las decisiones con las palabras originales
+
+**Save & End** abre la reunión guardada. Si activaste las notas automáticas locales, pulsa una marca de tiempo del resumen para comprobar la transcripción. Elige las notas o la transcripción para hacer otra pregunta. Puedes editar el resumen y reutilizarlo como contexto.
+
+![Notas con decisiones, próximos pasos y enlaces a la transcripción](docs/screenshots/recap-en.png)
+
+### Busca en las seis reuniones
+
+Busca «desktop» en **Search & ask**. Selecciona dos fragmentos y pregunta cómo cambió el tamaño de la prueba. El modelo local recibe la pregunta y los fragmentos elegidos. Las referencias permiten comparar el plan inicial de 20 personas con la decisión posterior de ampliarlo a 30.
+
+![Respuesta con referencias al plan original y al cambio posterior](docs/screenshots/search-en.png)
+
+### Retoma las tareas pendientes
+
+En **Actions** puedes comprobar quién se encarga de cada tarea, el plazo y la fuente. Maya recogerá los comentarios antes del viernes. La prueba de instalación está a la espera de un dispositivo. Puedes preparar un borrador de correo y revisarlo antes de enviarlo por tu cuenta.
+
+![Tareas con responsables, plazos, motivos de bloqueo y fuentes](docs/screenshots/tasks-en.png)
+
+### Prueba estos comandos en **Ask about this meeting**
+
+- `/actions` — Identificar compromisos y obstáculos
+- `/followup` — Redactar un correo de seguimiento
+- `/agenda` — Preparar la próxima reunión
+
+<a id="setup"></a>
 
 ## Ejecutar desde el código fuente
 
