@@ -308,7 +308,110 @@ function applyScrollIntent(
   }
 }
 
+let cueEpoch=0;
+let cueMessage='';
+type CueList = Awaited<ReturnType<typeof api.liveCues>>;
+let cueView: { tasks:boolean; rows:CueList; epoch:number } | undefined;
+
+function clearCues() {
+  ++cueEpoch;
+  cueView=undefined;
+  cueMessage='';
+}
+
+function liveTools(pane:HTMLElement, snap:AppSnapshot) {
+  const zh=snap.settings.language==='zh';
+  const bar=document.createElement('div');
+  bar.className='live-tools';
+  bar.setAttribute('role','group');
+  bar.setAttribute('aria-label',zh?'会中助手':'Meeting tools');
+  const cloud=snap.template?.cloud ?? snap.llmDestination.isCloud;
+  const recap=zh?'近 5 分钟':'Last 5 min';
+  const local=zh?'本机':'Local';
+  const model=cloud?(zh?'云端':'Cloud'):local;
+  const next=zh?'建议追问':'Next question';
+  const actions=zh?'未完成事项':'Open actions';
+  const use=(label:string, tip:string, action:()=>void, pressed?:boolean)=>{
+    const button=document.createElement('button');
+    button.type='button';
+    button.className='btn btn-xs';
+    button.title=tip;
+    button.textContent=label;
+    if(pressed!==undefined)button.setAttribute('aria-pressed',String(pressed));
+    button.onclick=action;
+    bar.append(button);
+  };
+  const fail=(message:string)=>{
+    clearCues();
+    cueMessage=message;
+    renderAnswerBody();
+  };
+  use(recap+' · '+model,zh?'只回顾本场转写，不附加项目资料':'Only this call’s transcript, without project material',async()=>{
+    if(!state.includeTranscript) {
+      fail(zh?'请勾选「附带转写」后再回顾本场会议。':'Enable Transcript to recap this meeting.');
+      return;
+    }
+    clearCues();
+    const epoch=cueEpoch;
+    try {
+      await api.askQuestion('/catchup 5',true,snap.questionScope);
+    } catch (error) {
+      if(epoch===cueEpoch)fail(String(error));
+    }
+  });
+  const open=async(tasks:boolean)=>{
+    const close=cueView?.tasks===tasks;
+    clearCues();
+    if(close){renderAnswerBody();return;}
+    const epoch=cueEpoch;
+    try {
+      const rows=await api.liveCues(tasks,state.includeTranscript,snap.questionScope);
+      if(epoch!==cueEpoch)return;
+      cueView={tasks,rows,epoch};
+      renderAnswerBody();
+      document.querySelector<HTMLButtonElement>('.live-tools [aria-pressed=true]')?.focus({preventScroll:true});
+    } catch {
+      if(epoch===cueEpoch)fail(zh?'会议或资料已变化，请重试。':'The meeting or materials changed. Try again.');
+    }
+  };
+  use(next,local,()=>void open(false),cueView?.tasks===false);
+  use(actions,local,()=>void open(true),cueView?.tasks===true);
+  pane.append(bar);
+  if (cueMessage) {
+    const warning=document.createElement('div');
+    warning.className='notice notice-amber';
+    warning.textContent=cueMessage;
+    pane.append(warning);
+  }
+  if(!cueView)return;
+  const {rows,tasks}=cueView;
+  const add=(value:string,css:string)=>{
+    const node=document.createElement('div');
+    node.className=css;
+    node.textContent=value;
+    pane.append(node);
+  };
+  if(!rows.length){
+    add(zh?'没有找到足够的依据。请核对转写或本次资料。':'Insufficient evidence. Check Transcript or attached materials.','muted-small');
+    return;
+  }
+  add(local+' · '+(tasks?(zh?'可能的待办，请核对当前进度':'Possible actions. Verify their status.'):
+    (zh?'建议追问，请核对原文':'Suggested questions. Check the excerpts.')),'muted-small');
+  for(const row of rows) {
+    const label=row.project?(zh?'项目资料':'Project'):(zh?'本次会议':'Current call');
+    add(label+' · '+row.reference,'cue-source');
+    add(row.quote,'cue-quote');
+    if(!tasks) {
+      const date=/日期|时间|截止|周[一二三四五六日]|\b(date|when|deadline|by)\b/i.test(row.quote);
+      add(date?(zh?'这个时间已经确认了吗？由谁确认？':'Is that date confirmed, and by whom?'):
+        row.project?(zh?'这条记录现在还有效吗？有什么变化？':'Does this still apply? What changed?'):
+        (zh?'这点接下来怎么推进，由谁负责？':'What happens next, and who will own it?'),'cue-question');
+    }
+  }
+}
+
 function answerViewKey(): string {
+  if (cueView) return 'cue:'+cueView.epoch;
   if (state.aiStatus === 'streaming') return `stream:${state.activeRequestId ?? ''}`;
   if (state.aiStatus === 'queued') return `queued:${state.activeRequestId ?? ''}`;
   const ans = currentAnswer();
@@ -659,6 +762,11 @@ function renderAnswerContent(pane: HTMLElement): void {
 
   pane.textContent = '';
 
+  if (!isBusy && !state.pendingSnapshot && ['active','paused'].includes(state.snapshot.sessionPhase)) {
+    liveTools(pane,state.snapshot);
+    if(cueView)return;
+  }
+
   if (state.aiStatus === 'queued') {
     const wait = document.createElement('div');
     wait.className = 'answer-waiting';
@@ -697,7 +805,10 @@ function renderAnswerContent(pane: HTMLElement): void {
     }
     const empty = document.createElement('div');
     empty.className = 'muted-small';
-    empty.textContent = d.ovIdle;
+    empty.textContent = pane.querySelector('.live-tools')
+      ? (state.snapshot.settings.language==='zh'?'选择快捷操作，或在下方输入问题。追问和待办只在本机整理。':
+        'Choose a shortcut or type below. Questions and actions from the shortcuts stay local.')
+      : d.ovIdle;
     pane.appendChild(empty);
     return;
   }
@@ -1178,6 +1289,8 @@ function render(): void {
   const snapTx = document.getElementById('snap-inc-tx') as HTMLInputElement | null;
   const syncTranscript = (checked: boolean) => {
     incTx.checked = state.includeTranscript = checked;
+    clearCues();
+    renderAnswerBody();
     if (snapTx) snapTx.checked = checked;
     const scope = document.getElementById('snap-tx-scope');
     if (scope) scope.textContent = checked ? d.ovIncludeTx : d.ovNoTranscript;
@@ -1190,6 +1303,7 @@ function render(): void {
     const input = document.getElementById('ov-ask-input') as HTMLInputElement | null;
     const question = input?.value.trim() ?? '';
     if (!question || isBusy || isSaving || state.pendingSnapshot || state.snapshot?.sessionId !== snap.sessionId) return;
+    clearCues();
     state.questionDraft = '';
     if (input) input.value = '';
     state.streamingError = null;
@@ -1594,6 +1708,7 @@ async function boot(): Promise<void> {
       return;
     }
     if (payload.status === 'queued') {
+      clearCues();
       state.activeRequestId = payload.requestId;
       state.aiStatus = 'queued';
       state.streamingText = '';
@@ -1648,6 +1763,9 @@ function syncFromSnapshot(snap: AppSnapshot): void {
   }
   clockSync = performance.now();
   const sessionChanged = state.snapshot?.sessionId !== snap.sessionId;
+  if (!['active','paused'].includes(snap.sessionPhase) || sessionChanged || snap.pendingSnapshotId ||
+      snap.aiStatus==='queued' || snap.aiStatus==='streaming' ||
+      JSON.stringify(state.snapshot?.questionScope)!==JSON.stringify(snap.questionScope)) clearCues();
   if (sessionChanged || snap.sessionPhase !== 'active' || snap.captionEpoch !== state.snapshot?.captionEpoch) {
     ++captionSequence;
     captionPending = false;
