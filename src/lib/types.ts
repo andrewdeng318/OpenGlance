@@ -65,6 +65,7 @@ export interface Settings {
   systemAudioMode: SystemAudioMode;
   loopbackDevice: string | null;
   excludeCurrentProcessAudio: boolean;
+  callReminders: { enabled: boolean; zoom: boolean; teams: boolean; facetime: boolean };
 
   requestScreenShareExclusion: boolean;
   overlayOpacity: number;
@@ -220,6 +221,8 @@ export interface AppSnapshot {
   clickThrough: boolean;
   overlayVisible: boolean;
   overlayMode: 'expanded' | 'pill';
+  callEndId: number | null;
+  retryEndId: number | null;
   protection: ProtectionStatus;
   shortcuts: ShortcutRegistration[];
   micStatus: ChannelStatus;

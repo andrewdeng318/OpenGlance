@@ -2,6 +2,7 @@ mod agenda;
 mod ai;
 mod archive;
 mod audio;
+mod calls;
 mod captions;
 mod context;
 mod credentials;
@@ -153,6 +154,8 @@ async fn build_snapshot(app: &AppHandle, state: &Arc<AppState>) -> AppSnapshot {
         click_through: guard.click_through,
         overlay_visible: guard.overlay_visible,
         overlay_mode: guard.overlay_mode.clone(),
+        call_end_id: calls::inline_id(&guard),
+        retry_end_id: guard.retry_end_id,
         protection: guard.protection.clone(),
         shortcuts: guard.shortcuts.clone(),
         mic_status: guard.mic_status.clone(),
@@ -435,6 +438,7 @@ async fn start_session_internal(app: &AppHandle, state: &Arc<AppState>, request:
         guard.recording_clock = state::RecordingClock::default();
         guard.recording_clock.resume();
         guard.archive_status = ArchiveStatus::Unsaved;
+        guard.retry_end_id = None;
         guard.archive_message = None;
         guard.archive_outcome = None;
         guard.pending_snapshot = None;
@@ -559,6 +563,7 @@ async fn end_session_internal(
                     record
                 });
                 guard.session_phase = SessionPhase::Paused;
+                guard.retry_end_id = Some(guard.retry_end_id.unwrap_or_default().wrapping_add(1));
             } else {
                 guard.mounted_context = None;
                 guard.pending_snapshot = None;
@@ -1401,6 +1406,8 @@ pub fn run() {
 
             app.manage(state.clone());
             #[cfg(target_os = "macos")]
+            calls::watch(handle.clone(), state.clone());
+            #[cfg(target_os = "macos")]
             platform::install_quit_guard(handle.clone())?;
 
             // Always provide a menu bar tray recovery surface.
@@ -1508,6 +1515,7 @@ pub fn run() {
             open_preferences,
             start_session,
             choose_meeting,
+            calls::answer_call_reminder,
             pause_session,
             resume_session,
             end_session,
