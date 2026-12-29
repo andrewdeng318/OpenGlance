@@ -120,7 +120,12 @@ fn visit(
     .map_err(|_| "storage".into())
 }
 
+#[cfg(test)]
 fn update(dir: &Path, expected: Option<Uuid>, change: Option<Change>) -> Result<Library, String> {
+    update_with_packs(dir, expected, change, &dir.join("context_packs.json"))
+}
+
+fn update_with_packs(dir: &Path, expected: Option<Uuid>, change: Option<Change>, packs: &Path) -> Result<Library, String> {
     let mut lib = load(dir)?;
     let Some(change) = change else { return Ok(lib) };
     if lib.revision != expected {
@@ -156,6 +161,8 @@ fn update(dir: &Path, expected: Option<Uuid>, change: Option<Change>) -> Result<
             lib.vocabulary.remove(&id);
             lib.briefs.remove(&id);
             lib.titles.retain(|id, _| lib.members.contains_key(id));
+            context::unlink_series(packs, id, || save(dir, &mut lib))?;
+            return Ok(lib);
         }
         Change::Assign { from, to, sessions } => {
             if sessions.is_empty()
@@ -413,8 +420,6 @@ pub async fn meeting_series(
     let _lock = state.archive_lock.lock().await;
     if let Some(Change::Delete { id }) = &change {
         ensure_inactive(&state, *id).await?;
-        // Avoid deleting the series if its linked revisions cannot be read.
-        context::load_packs(&app)?;
     }
     let changed = match &change {
         Some(Change::Delete { id } | Change::Rename { id, .. }) => Some(*id),
@@ -422,7 +427,8 @@ pub async fn meeting_series(
         _ => None,
     };
     let dir = archive::sessions_dir(&app)?;
-    let mut result = tauri::async_runtime::spawn_blocking(move || update(&dir, revision, change))
+    let packs = context::context_packs_path(&app)?;
+    let mut result = tauri::async_runtime::spawn_blocking(move || update_with_packs(&dir, revision, change, &packs))
         .await
         .map_err(|_| "storage")??;
     // Only the scoped vocabulary command returns the terms for one series.
@@ -431,7 +437,6 @@ pub async fn meeting_series(
     result.actions.clear();
     if let Some(id) = changed {
         edition::invalidate(&app, &state, &format!("series:{id}")).await;
-        if deleting { context::unlink_series(&context::context_packs_path(&app)?, id)?; }
     }
     Ok(result)
 }

@@ -241,6 +241,7 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
         focusId:series.focusId,agendaKeys:series.agenda?.keys,vocabularyVersion:series.vocabularyVersion,
         cloudConfirmed:cloud&&confirmed} : undefined,
       packs:docs.map(({id,updatedAt})=>({id,updatedAt})),destinationKey:destination().key,
+      recurringIds:docs.filter(p=>series?.recurringIds.includes(p.id)).map(p=>p.id),
       enableSystem,expectedSystemMode:enableSystem?'screen_capture_kit':s.systemAudioMode};
   }
   async function begin(input:MeetingStart|null){

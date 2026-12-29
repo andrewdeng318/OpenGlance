@@ -11,6 +11,7 @@ export interface SeriesChoice {
   brief: Edition | null;
   linkOnly: boolean;
   materials: ContextPack[];
+  recurringIds: string[];
   focusId?: string;
   agenda?: Agenda;
   vocabularyVersion?: string;
@@ -35,7 +36,7 @@ export async function prepareBrief(
   const pins = library.filter(ref => ref.approved);
   const canInclude = !!full || pins.some(upToDate) || glossary.terms.length > 0;
   const saved = same && !current.linkOnly ? current.materials : undefined;
-  const temporary = saved?.filter(p=>!pins.some(r=>r.current.id===p.id)) ?? [];
+  const temporary = saved?.filter(p=>!current?.recurringIds.includes(p.id) && !pins.some(r=>r.current.id===p.id)) ?? [];
   const chosenIds = new Set(pins.filter(r=>upToDate(r) && (!saved || saved.some(p=>
     p.id===r.current.id && p.updatedAt===r.current.updatedAt))).map(r=>r.current.id));
   const dates = new Map(data?.sources.map(s=>[s.sessionId,s.startedAt]));
@@ -79,9 +80,9 @@ export async function prepareBrief(
   const total = root.querySelector<HTMLElement>('.prep-total')!;
   function refresh() {
     if (!selected) return;
-    selected.materials = selected.linkOnly ? [] : [
-      ...pins.filter(r=>upToDate(r) && chosenIds.has(r.current.id)).map(r=>r.current), ...temporary,
-    ];
+    const recurring = selected.linkOnly ? [] : pins.filter(r=>upToDate(r) && chosenIds.has(r.current.id)).map(r=>r.current);
+    selected.recurringIds = recurring.map(p=>p.id);
+    selected.materials = selected.linkOnly ? [] : [...recurring, ...temporary];
     const size = materialSize(selected.materials, selected.brief?.text);
     total.classList.toggle('over', size.over);
     total.textContent = `${size.count} / 12 · ${size.tokens} / 4,000 tokens` +
@@ -196,7 +197,7 @@ export async function prepareBrief(
         ${esc(ref.current.title)} · ${ref.current.estimatedTokens} tokens</label>
         ${upToDate(ref)?`<details><summary>${tr('查看原文','Review text')}</summary><pre>${esc(ref.current.content)}</pre></details>`:
           `<span class="sub">${tr('新版未带入，请在「系列资料」中核对。','New version excluded. Compare it in Materials.')}</span>`}</div>`).join('')}</section>`;
-    selected={id,name:book.series[id],title:'',brief,focusId,agenda:subset,linkOnly:linked,materials:[]};
+    selected={id,name:book.series[id],title:'',brief,focusId,agenda:subset,linkOnly:linked,materials:[],recurringIds:[]};
     refresh();
   }
   whole.onclick=()=>void update(false);

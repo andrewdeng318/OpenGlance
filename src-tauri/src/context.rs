@@ -544,8 +544,19 @@ fn save_packs_to_path(path: &Path, packs: &[StoredPack]) -> Result<(), String> {
 }
 
 pub fn load_packs(app: &AppHandle) -> Result<Vec<ContextPack>, String> {
-    let path = context_packs_path(app)?;
-    Ok(load_packs_from_path(&path)?.into_iter().map(|p| p.pack).collect())
+    meeting_packs(&context_packs_path(app)?, None, &[])
+}
+
+pub fn meeting_packs(path: &Path, series: Option<Uuid>, recurring: &[String]) -> Result<Vec<ContextPack>, String> {
+    let library = load_packs_from_path(path)?;
+    for id in recurring {
+        let series = series.ok_or("stale")?;
+        let p = library.iter().find(|p| &p.pack.id == id).ok_or("stale")?;
+        if p.pins.get(&series) != Some(&p.pack.updated_at) {
+            return Err("stale".into());
+        }
+    }
+    Ok(library.into_iter().map(|p| p.pack).collect())
 }
 
 #[derive(Serialize)]
@@ -571,11 +582,16 @@ impl StoredPack {
     }
 }
 
-pub fn unlink_series(path: &Path, series: Uuid) -> Result<(), String> {
+pub fn unlink_series(path: &Path, series: Uuid, commit: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
     let mut library = load_packs_from_path(path)?;
-    let mut changed = false;
-    for p in &mut library { changed |= p.unlink(series); }
-    if changed { save_packs_to_path(path, &library)?; }
+    if !library.iter().any(|p| p.pins.contains_key(&series)) { return commit(); }
+    let original = fs::read(path).map_err(|_| "storage")?;
+    for p in &mut library { p.unlink(series); }
+    save_packs_to_path(path, &library)?;
+    if let Err(err) = commit() {
+        atomic_write_private(path, &original)?;
+        return Err(err);
+    }
     Ok(())
 }
 
@@ -719,9 +735,18 @@ mod tests {
         assert_eq!(old[0].current.content, v2.content);
         pin(a, &v2, Some(v1.updated_at.clone())).unwrap();
         assert_eq!(references(&path,b,None).unwrap()[0].approved.as_ref().unwrap().content, v1.content);
-        unlink_series(&path,b).unwrap();
+        let selected = [v1.id.clone()];
+        assert!(meeting_packs(&path,Some(b),&selected).is_err());
+        assert!(meeting_packs(&path,Some(a),&selected).is_ok());
+        assert!(unlink_series(&path,b,|| Err("storage".into())).is_err());
+        assert_eq!(references(&path,b,None).unwrap()[0].approved.as_ref().unwrap().content, v1.content);
+        unlink_series(&path,b,|| Ok(())).unwrap();
         assert!(!fs::read_to_string(&path).unwrap().contains(&v1.content));
         assert_eq!(references(&path,a,None).unwrap()[0].approved.as_ref().unwrap().content, v2.content);
+        unlink_series(&path,a,|| Ok(())).unwrap();
+        assert!(meeting_packs(&path,Some(a),&selected).is_err());
+        assert!(meeting_packs(&path,Some(a),&[]).is_ok());
+        pin(a, &v2, None).unwrap();
         store(Some(v1.id.clone()), "Newest scope");
         delete_pack_from_path(&path, &v1.id).unwrap();
         assert!(references(&path,a,None).unwrap().is_empty());

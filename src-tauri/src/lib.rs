@@ -393,7 +393,9 @@ async fn start_session_internal(app: &AppHandle, state: &Arc<AppState>, request:
         let series_link = request.as_ref().and_then(|r| r.series.as_ref()).map(|s| (s.id,s.title.clone()));
         let plan = match request {
             Some(input) => {
-                let packs = if input.packs.is_empty() { Vec::new() } else { context::load_packs(app)? };
+                let packs = if input.packs.is_empty() { Vec::new() } else {
+                    context::meeting_packs(&context::context_packs_path(app)?, input.series.as_ref().map(|s| s.id), &input.recurring_ids)?
+                };
                 let plan = if series_link.is_some() {
                     input.with_series(&archive::sessions_dir(app)?, &guard.settings, packs)?
                 } else { input.prepare(&guard.settings, &packs)? };
