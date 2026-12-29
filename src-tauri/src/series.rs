@@ -127,6 +127,7 @@ fn update(dir: &Path, expected: Option<Uuid>, change: Option<Change>) -> Result<
 
 fn update_with_packs(dir: &Path, expected: Option<Uuid>, change: Option<Change>, packs: &Path) -> Result<Library, String> {
     let mut lib = load(dir)?;
+    context::recover_unlink(packs, |id| Ok(lib.series.contains_key(&id)))?;
     let Some(change) = change else { return Ok(lib) };
     if lib.revision != expected {
         return Err("stale".into());
@@ -415,8 +416,7 @@ pub async fn meeting_series(
     change: Option<Change>,
 ) -> Result<Library, String> {
     crate::require_main_window(&window)?;
-    let deleting = matches!(&change, Some(Change::Delete { .. }));
-    let _io = if deleting { Some(state.context_lock.lock().await) } else { None };
+    let _io = state.context_lock.lock().await;
     let _lock = state.archive_lock.lock().await;
     if let Some(Change::Delete { id }) = &change {
         ensure_inactive(&state, *id).await?;
@@ -439,6 +439,12 @@ pub async fn meeting_series(
         edition::invalidate(&app, &state, &format!("series:{id}")).await;
     }
     Ok(result)
+}
+
+pub(crate) fn recover_materials(app: &AppHandle) -> Result<(), String> {
+    context::recover_unlink(&context::context_packs_path(app)?, |id| {
+        Ok(load(&archive::sessions_dir(app)?)?.series.contains_key(&id))
+    })
 }
 
 // The archive lock serializes this check with session start and end.

@@ -582,17 +582,37 @@ impl StoredPack {
     }
 }
 
+// The private marker contains only an ID. The series index is the commit point.
+// Never drop a retained revision until its series has been durably removed.
+pub fn recover_unlink(path: &Path, exists: impl FnOnce(Uuid) -> Result<bool, String>) -> Result<(), String> {
+    let pending = path.with_extension("pending-unlink");
+    let bytes = match fs::read(&pending) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        other => other.map_err(|_| "storage")?,
+    };
+    let series = Uuid::from_slice(&bytes).map_err(|_| "corrupt")?;
+    if !exists(series)? {
+        let mut library = load_packs_from_path(path)?;
+        let mut changed = false;
+        for p in &mut library { changed |= p.unlink(series); }
+        if changed { save_packs_to_path(path, &library)?; }
+    }
+    fs::remove_file(pending).map_err(|_| "storage".into())
+}
+
 pub fn unlink_series(path: &Path, series: Uuid, commit: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
     let mut library = load_packs_from_path(path)?;
     if !library.iter().any(|p| p.pins.contains_key(&series)) { return commit(); }
-    let original = fs::read(path).map_err(|_| "storage")?;
-    for p in &mut library { p.unlink(series); }
-    save_packs_to_path(path, &library)?;
+    let pending = path.with_extension("pending-unlink");
+    if pending.try_exists().map_err(|_| "storage")? { return Err("storage".into()); }
+    atomic_write_private(&pending, series.as_bytes())?;
     if let Err(err) = commit() {
-        atomic_write_private(path, &original)?;
+        fs::remove_file(pending).map_err(|_| "storage")?;
         return Err(err);
     }
-    Ok(())
+    for p in &mut library { p.unlink(series); }
+    save_packs_to_path(path, &library)?;
+    fs::remove_file(pending).map_err(|_| "storage".into())
 }
 
 pub fn references(path: &Path, series: Uuid, edit: Option<Pin>) -> Result<Vec<Reference>, String> {
@@ -740,7 +760,13 @@ mod tests {
         assert!(meeting_packs(&path,Some(a),&selected).is_ok());
         assert!(unlink_series(&path,b,|| Err("storage".into())).is_err());
         assert_eq!(references(&path,b,None).unwrap()[0].approved.as_ref().unwrap().content, v1.content);
-        unlink_series(&path,b,|| Ok(())).unwrap();
+        let marker = path.with_extension("pending-unlink");
+        fs::write(&marker, b.as_bytes()).unwrap();
+        recover_unlink(&path, |id| Ok(id == b)).unwrap();
+        assert_eq!(references(&path,b,None).unwrap()[0].approved.as_ref().unwrap().content, v1.content);
+        fs::write(&marker, b.as_bytes()).unwrap();
+        recover_unlink(&path, |id| Ok(id != b)).unwrap();
+        assert!(!marker.exists());
         assert!(!fs::read_to_string(&path).unwrap().contains(&v1.content));
         assert_eq!(references(&path,a,None).unwrap()[0].approved.as_ref().unwrap().content, v2.content);
         unlink_series(&path,a,|| Ok(())).unwrap();

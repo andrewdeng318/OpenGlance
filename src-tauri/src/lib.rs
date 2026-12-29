@@ -1374,6 +1374,10 @@ pub fn run() {
         .setup(|app| {
             let handle = app.handle().clone();
             let settings = archive::load_settings(&handle);
+            // Retry a failed cleanup on next series access without blocking startup.
+            if series::recover_materials(&handle).is_err() {
+                eprintln!("Series material cleanup pending");
+            }
             let state = Arc::new(AppState::new(settings.clone()));
             let shortcuts = register_shortcuts(&handle, &settings.shortcuts);
             let prot = app.get_webview_window("overlay").map(|overlay| {
