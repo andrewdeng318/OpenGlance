@@ -44,6 +44,10 @@ Try a call with synthetic audio on a Mac. Can you record both sides without shar
 
 [#39](https://github.com/andrewdeng318/OpenGlance/issues/39) · [Link a Markdown note](docs/project-sources.md#obsidian-and-markdown), review new versions and remove the project copy without editing the original.
 
+## Reviewed exports
+
+[#47](https://github.com/andrewdeng318/OpenGlance/issues/47) · [Export reviewed notes to Notion](docs/guide.md#export-reviewed-notes-to-notion) with a separate single-use write confirmation and one dedicated destination paragraph.
+
 ## Planned outcomes
 
 Each link opens a public issue with a user scenario, acceptance criteria and data boundaries. GitHub Issues holds the current status. Milestones group proposed work and may change. Check Releases for what has shipped.

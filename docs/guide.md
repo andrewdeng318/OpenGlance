@@ -100,6 +100,12 @@ Choose **Draft context from notes** to inspect and edit the draft. Save it, then
 
 In new JSON reviews, a transcript reference such as [T3] links to the corresponding saved utterance when the model includes it. Check the quote before relying on a claim. The link is a navigation aid, not a verification of the model's reasoning. Links are disabled if the archive has changed. Legacy notes, Markdown and notes-only follow-ups do not acquire new links.
 
+## Export reviewed notes to Notion
+
+Add a top-level plain paragraph with only the word `OpenGlance` to a Notion page. Copy the paragraph link from its block menu. Use a separate integration with read and update access to that page. In saved meeting notes, select **Export to Notion**, paste the block link and a one-time token, and review the exact outgoing text. Close and edit the notes first if anything should stay private. Automatic masking is incomplete.
+
+Confirm one write. The first line identifies the meeting. Keep it intact and reserve the whole paragraph for OpenGlance. Updates overwrite that paragraph, including manual edits. The app never creates pages or appends blocks. If the response is lost, check the page, reenter the token and confirm a retry. Matching content skips the write. Closing the dialog discards the token. Local deletion does not delete exported notes.
+
 ## Select a model
 
 Use **Test & load models** to refresh the configured service's catalog. Discovery sends no meeting text. OpenGlance reads up to 50 pages within ten seconds, removes duplicates and keeps your current selection. If a page fails or a cursor repeats, reload the list or enter the ID manually. A listed model may still lack a required capability, such as image input.

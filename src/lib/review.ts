@@ -1,4 +1,5 @@
 import { api } from './api';
+import { exportRecap } from './notion-export';
 import { esc } from './dom';
 import { getDict } from './i18n';
 import type { AppSnapshot, Language, ReviewAction, ReviewScope, SavedDetail } from './types';
@@ -140,6 +141,9 @@ export class ReviewPanel {
       return;
     }
     this.error = '';
+    if (action === 'review-notion' && this.detail.review?.summary && !this.pending && this.edit === null) {
+      return exportRecap(this.id,this.detail.fingerprint,this.detail.review.revision,this.snapshot().settings.language==='zh');
+    }
     if (action === 'review-confirm' && this.pending) {
       const pending = this.pending;
       this.pending = null;
@@ -208,7 +212,7 @@ export class ReviewPanel {
       `${summary ? `<div class="meeting-text review-body">${body}</div>`
         : dest.isCloud ? `<div class="muted-small">${esc(m.noAuto)}</div>` : ''}
         <div class="card-header">${button('make',summary ? m.redo : m.make,!summary,blocked)}
-        ${summary ? `<div class="review-tools">${button('edit',m.edit,false,blocked)}${button('draft',m.draft,true,locked)}</div>` : ''}</div>`}
+        ${summary ? `<div class="review-tools">${button('edit',m.edit,false,blocked)}${button('notion',lang==='zh'?'导出到 Notion':'Export to Notion',false,blocked)}${button('draft',m.draft,true,locked)}</div>` : ''}</div>`}
       ${!asking ? notice : ''}<div class="muted-small">${esc(m.info)}</div>
     </section>
     <section class="card review-card">
