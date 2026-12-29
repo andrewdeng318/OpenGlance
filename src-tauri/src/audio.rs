@@ -126,6 +126,9 @@ pub fn start_session_capture(app: AppHandle, state: Arc<AppState>, expected_sess
         let mic_stop = Arc::new(AtomicBool::new(false));
         let sys_stop = Arc::new(AtomicBool::new(false));
         let (mic_enabled, mic_device, sys_mode, loopback_device, exclude_process, reader) = {
+            // Registration and session transitions share one lock order. A delayed
+            // startup cannot slip between cancellation and the paused snapshot.
+            let _transition = state_clone.archive_lock.lock().await;
             let mut guard = state_clone.inner.lock().await;
             let matches_session = guard.session_phase == SessionPhase::Active
                 && guard

@@ -469,16 +469,12 @@ async fn pause_readers(state: &AppState) {
         guard.captions = None;
         // A rapid resume can coalesce the paused and active snapshots.
         guard.caption_epoch = guard.caption_epoch.wrapping_add(1);
-        guard.device_readers.clone()
+        guard.device_readers.take()
     };
     // Never wait under the state lock. A reader may still be in native startup
     // or need that lock to leave process_pcm. Do not wait for model responses.
     if let Some(readers) = readers { readers.closed().await; }
-    {
-        let mut guard = state.inner.lock().await;
-        guard.device_readers = None;
-        guard.session_phase = SessionPhase::Paused;
-    }
+    state.inner.lock().await.session_phase = SessionPhase::Paused;
 }
 
 async fn resume_session_internal(app: &AppHandle, state: &Arc<AppState>) -> Result<(), String> {
@@ -507,7 +503,7 @@ async fn end_session_internal(
     expected_id: Option<&str>,
 ) -> Result<Option<ArchiveOutcome>, String> {
     let _archive_guard = state.archive_lock.lock().await;
-    let (tasks, ended_at, settings_clone, save) = {
+    let (tasks, readers, ended_at, settings_clone, save) = {
         let mut guard = state.inner.lock().await;
         if !matches!(guard.session_phase, SessionPhase::Active | SessionPhase::Paused) {
             return Err("There is no open session to end.".into());
@@ -518,7 +514,6 @@ async fn end_session_internal(
         }
         guard.recording_clock.pause();
         guard.session_phase = SessionPhase::Stopping;
-        guard.device_readers = None;
         guard.captions = None;
         let save = save && !guard.ephemeral();
         let tasks = audio::finish_capture(&mut guard, save);
@@ -531,13 +526,15 @@ async fn end_session_internal(
         guard.latest_auto_at = None;
         guard.clear_automatic();
         guard.pending_snapshot = None;
-        (tasks, Utc::now(), guard.live().clone(), save)
+        (tasks, guard.device_readers.take(), Utc::now(), guard.live().clone(), save)
     };
 
     // The archive lock serializes saves. STT callbacks still need the state lock.
-    if !tasks.is_empty() {
+    if !tasks.is_empty() || readers.is_some() {
         broadcast_snapshot(app, state);
     }
+    // Discard skips transcription but must still release every native reader.
+    if let Some(readers) = readers { readers.closed().await; }
     let timed_out = !audio::finish_pending(tasks, audio::FINISH_LIMIT).await;
     let (session_opt, blobs_clone, series_link) = {
         let mut guard = state.inner.lock().await;
