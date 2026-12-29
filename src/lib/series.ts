@@ -462,10 +462,13 @@ export async function openSeries(options: Options) {
     input.oninput=preview;
     preview();
   }
-  async function agentAccess(action: 'inspect'|'grant'|'revoke') {
+  async function agentAccess(action: 'inspect'|'grant'|'revoke'|'notify'|'disable') {
     const label=pop.querySelector<HTMLInputElement>('#agent-label');
-    const access=await seriesApi.access(id,action,label?.value,label?.dataset.version);
-    const {version,text,token}=access;
+    const input=pop.querySelector<HTMLInputElement>('#review-port');
+    if(action==='notify' && !input?.reportValidity())return;
+    const access=await seriesApi.access(id,action,label?.value,label?.dataset.version,action==='notify'?input!.valueAsNumber:undefined);
+    const {version,text,token,port,signingKey}=access;
+    const secret=signingKey||token;
     const status=access.label?tr('已授权','Authorized'):action==='revoke'?tr('已撤销','Revoked'):tr('未授权','Off');
     sheet(tr('本地代理只读授权','Local agent access'),`
       <div class="entry"><div><strong>${esc(book.series[id])}</strong>
@@ -478,17 +481,26 @@ export async function openSeries(options: Options) {
         <div class="note">${esc(text)}</div>
         <p class="quiet">${tr('不含录音、逐字稿、草稿或已保存的凭据。任何持有密钥的进程均可读取此版本。重新签发会撤销原密钥，退出应用后失效。','No recordings, transcripts, drafts or saved credentials. Anyone with the key can read this revision. Reissuing invalidates the old key. Quitting ends access.')}</p>
       `:`<p>${tr('请先确认有内容的项目简报并开启保存回答。','Approve a nonempty brief and enable saving answers first.')}</p>`}
-      ${token?`<div class="entry"><div><strong>OPENGLANCE_GRANT</strong>
-          <div class="quiet">••••••••${esc(token.slice(-4))} · ${tr('仅本次可复制','Copy before closing')}</div></div>
+      ${secret?`<div class="entry"><div><strong>${signingKey?tr('回调签名密钥','Webhook signing key'):'OPENGLANCE_GRANT'}</strong>
+          <div class="quiet">••••••••${esc(secret.slice(-4))} · ${tr('仅本次可复制','Copy before closing')}</div></div>
           ${button('copy-agent',tr('复制密钥','Copy key'))}</div>
-        <p>${tr('为受信任的本地客户端设置此环境变量，使用应用可执行文件和参数 --mcp。','Set this environment variable for a trusted client. Run the app executable with --mcp.')}</p>`:''}
+        <p>${signingKey?tr('交给本地接收端校验签名。此密钥不能读取简报。','Give this to your local receiver to verify signatures. It cannot read the brief.'):tr('为受信任的本地客户端设置此环境变量，使用应用可执行文件和参数 --mcp。','Set this environment variable for a trusted client. Run the app executable with --mcp.')}</p>`:''}
+      ${access.label&&!token?`<div class="entry"><div><strong>${tr('本地工具与通知','Local tools and notifications')}</strong>
+        <p class="quiet">--brief · --brief-api · ${tr('默认仅返回项目编号和版本，不监听网络端口。','Project ID and revision by default. No network listener.')}</p>
+        <p class="quiet">${tr('仅下一次确认不同版本时，向本机端口发送一次签名通知。无会议正文，撤销或换密钥后取消。','Send one signed event for the next changed approval. No meeting text. Revoking or rotating cancels it.')}</p>
+        ${port?`<div role="status">127.0.0.1:${port}/openglance/review</div>
+          ${button('disable-hook',tr('停用回调','Disable webhook'),'compact')}`:`
+          <label class="field-label" for="review-port">${tr('本机回调端口 · 默认关闭','Loopback port · off by default')}</label>
+          <div class="entry"><input class="text-input" id="review-port" type="number" min="1024" max="65535" required placeholder="1024 – 65535">
+          ${button('enable-hook',tr('启用一次通知','Enable one notification'),'compact')}</div>`}
+        </div></div>`:''}
       ${access.label?button('revoke-agent',tr('撤销连接','Revoke access'),'warn'):''}`,
-      version&&!token?'grant-agent':'',access.label?tr('重新签发','Reissue key'):tr('授权','Authorize'));
-    if(token){
+      version&&!secret?'grant-agent':'',access.label?tr('重新签发','Reissue key'):tr('授权','Authorize'));
+    if(secret){
       const copy=pop.querySelector<HTMLButtonElement>('[data-do="copy-agent"]')!;
       copy.onclick=async e=>{
         e.stopPropagation();
-        try {await navigator.clipboard.writeText(token);copy.textContent=tr('已复制','Copied');}
+        try {await navigator.clipboard.writeText(secret);copy.textContent=tr('已复制','Copied');}
         catch {pop.querySelector('[role=alert]')!.textContent=tr('无法复制，请检查剪贴板权限。','Clipboard unavailable. Check permissions.');}
       };
       pop.addEventListener('close',()=>{copy.onclick=null;},{once:true});
@@ -648,6 +660,8 @@ export async function openSeries(options: Options) {
         data.approved = tasks.approved;
         page=action;
         break;
+      case 'enable-hook':return agentAccess('notify');
+      case 'disable-hook':return agentAccess('disable');
       case 'agent':return agentAccess('inspect');
       case 'grant-agent':return agentAccess('grant');
       case 'revoke-agent':return agentAccess('revoke');

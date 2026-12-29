@@ -93,6 +93,8 @@ Follow the [board](https://github.com/users/andrewdeng318/projects/5/views/1) fr
 
 ## Local agent access
 
+[Local tools #49](docs/guide.md#local-automation) share the grant for CLI and JSON reads. Metadata is the default. A signed, one-time review notification to a loopback receiver is optional.
+
 The [read-only MCP resource](docs/guide.md#local-agent-access) (#48) exposes one reviewed project brief with source numbers. Replacing or revoking a key affects the next request on an open client.
 
 ## Contribute

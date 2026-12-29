@@ -11,10 +11,22 @@ use std::{
 use tauri::{AppHandle, State, WebviewWindow};
 use uuid::Uuid;
 
+pub(crate) mod tools;
+
 struct Grant {
+    hook: Option<tools::Hook>,
+    pending: Option<Arc<crate::state::CancelHandle>>,
     label: String,
     version: String,
     _endpoint: agent::Endpoint,
+}
+
+impl Drop for Grant {
+    fn drop(&mut self) {
+        if let Some(request) = &self.pending {
+            request.cancel();
+        }
+    }
 }
 
 #[derive(Default)]
@@ -48,6 +60,8 @@ pub(crate) struct Access {
     version: Option<String>,
     text: Option<String>,
     token: Option<String>,
+    port: Option<u16>,
+    signing_key: Option<String>,
 }
 
 fn approved(dir: &Path, id: Uuid) -> Option<(String, String)> {
@@ -66,6 +80,7 @@ pub(crate) async fn agent_access(
     action: String,
     label: Option<String>,
     expected: Option<String>,
+    port: Option<u16>,
 ) -> Result<Access, String> {
     crate::require_main_window(&window)?;
     if action == "revoke" {
@@ -75,6 +90,8 @@ pub(crate) async fn agent_access(
             version: None,
             text: None,
             token: None,
+            port: None,
+            signing_key: None,
         });
     }
     let _archive = state.archive_lock.lock().await;
@@ -90,6 +107,20 @@ pub(crate) async fn agent_access(
         active.remove(&series_id);
     }
     let mut token = None;
+    let mut signing_key = None;
+    if action == "notify" || action == "disable" {
+        let grant = active
+            .get_mut(&series_id)
+            .filter(|g| Some(&g.version) == expected.as_ref())
+            .ok_or("stale")?;
+        grant.hook = if action == "notify" {
+            let hook = tools::Hook::new(port.ok_or("port")?)?;
+            signing_key = Some(hook.key.clone());
+            Some(hook)
+        } else {
+            None
+        };
+    }
     if action == "grant" {
         let revision = version
             .clone()
@@ -100,19 +131,21 @@ pub(crate) async fn agent_access(
             return Err("agent".into());
         }
         let state = Arc::clone(state.inner());
-        let (endpoint, key) = agent::serve(move || {
+        let (endpoint, key) = agent::serve(move |include| {
             let _guard = state.archive_lock.blocking_lock();
             if !state.inner.blocking_lock().settings.save_answers {
                 return None;
             }
             let (v, text) = approved(&dir, series_id)?;
-            (v == revision).then(|| json!({"version":v,"text":text}).to_string())
+            (v == revision).then(|| tools::response(series_id, &v, &text, include))
         })
         .map_err(|_| "storage")?;
         active.insert(
             series_id,
             Grant {
                 label,
+                pending: None,
+                hook: None,
                 version: version.clone().ok_or("stale")?,
                 _endpoint: endpoint,
             },
@@ -121,6 +154,11 @@ pub(crate) async fn agent_access(
     }
     Ok(Access {
         label: active.get(&series_id).map(|g| g.label.clone()),
+        port: active
+            .get(&series_id)
+            .and_then(|g| g.hook.as_ref())
+            .map(|h| h.port),
+        signing_key,
         version,
         text,
         token,
@@ -142,9 +180,11 @@ fn answer(request: &Value, token: &str) -> Option<Value> {
         "ping" => json!({}),
         "resources/templates/list" => json!({"resourceTemplates":[]}),
         method @ ("resources/list" | "resources/read") => {
-            let Some(brief) =
-                agent::read(token).and_then(|s| serde_json::from_str::<Value>(&s).ok())
-            else {
+            let Some(brief) = agent::read(
+                token,
+                method == "resources/read" && request["params"]["uri"] == URI,
+            )
+            .and_then(|s| serde_json::from_str::<Value>(&s).ok()) else {
                 return Some(error(-32002, "Grant expired or revoked"));
             };
             if method == "resources/list" {
@@ -190,26 +230,28 @@ mod tests {
     #[test]
     fn restoring_a_replaced_revision_never_revives_the_key() {
         let grants = Grants::default();
-        let (endpoint, key) = agent::serve(|| Some("allowed".into())).unwrap();
+        let (endpoint, key) = agent::serve(|_| Some("allowed".into())).unwrap();
         let id = Uuid::new_v4();
         grants.0.lock().unwrap().insert(
             id,
             Grant {
                 label: "Test".into(),
+                pending: None,
+                hook: None,
                 version: "A".into(),
                 _endpoint: endpoint,
             },
         );
         grants.retain_current(|_| Some("A".into()));
-        assert!(agent::read(&key).is_some());
+        assert!(agent::read(&key, false).is_some());
         grants.retain_current(|_| Some("B".into()));
         grants.retain_current(|_| Some("A".into()));
-        assert!(agent::read(&key).is_none());
+        assert!(agent::read(&key, false).is_none());
     }
 
     #[test]
     fn open_stdio_rechecks_each_read_and_never_lists_an_archive() {
-        let (endpoint, token) = agent::serve(|| {
+        let (endpoint, token) = agent::serve(|_| {
             Some(json!({"text":"Plan [M1]","version":"r1","extra":"private"}).to_string())
         })
         .unwrap();
