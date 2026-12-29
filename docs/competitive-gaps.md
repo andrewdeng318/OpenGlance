@@ -2,11 +2,11 @@
 
 Start with one series of related conversations. A person preparing for the next meeting should be able to find a decision, see what changed and pick up an unfinished commitment without selecting each past meeting again.
 
-The [meeting series guide](meeting-series.md) covers existing workflows. The open items below describe user outcomes and acceptance examples for contributors. A linked pull request may cover only part of the work. Check its status before starting a related change. Product references illustrate a workflow. The acceptance criteria are specific to OpenGlance.
+The [meeting series guide](meeting-series.md) covers existing workflows. Use the [public roadmap](../ROADMAP.md) and its linked issues for priorities, scope and current status. The scenarios below describe user outcomes and acceptance examples for contributors, including workflows already present in the source tree. A linked pull request may cover only part of the work. Check its status before starting a related change. Product references illustrate a workflow. The acceptance criteria are specific to OpenGlance.
 
-## P0 — Find decisions and follow through
+## Find decisions and follow through
 
-| Open item | How to check it | Related work and references |
+| Workflow | How to check it | Related work and references |
 | --- | --- | --- |
 | Search and ask across a series | Ask which meeting changed a date. Open its source note and exclude a same-titled meeting from a different series. Show the selected evidence and destination before making a request. | [Search foundation](https://github.com/andrewdeng318/OpenGlance/pull/11) · [Granola folder chat](https://www.granola.ai/updates/say-hello-to-team-folders) |
 | Track commitments | Show one action with all its references, an explicit owner and due date when known, and a reason when blocked. Carry only unfinished work forward. Let the user review a follow-up draft without sending it. | [Action tracking foundation](https://github.com/andrewdeng318/OpenGlance/pull/12) · [Fellow action items](https://help.fellow.ai/en/articles/4144380-action-item-page) |
@@ -14,9 +14,9 @@ The [meeting series guide](meeting-series.md) covers existing workflows. The ope
 | Show live bilingual captions | Keep the original turn and an optional translation together when speakers switch languages. Transcription must continue if translation stalls. | [Notta bilingual transcription](https://www.notta.ai/en/features/bilingual-transcription) · [Real-time translation](https://support.notta.ai/hc/en-us/articles/58936409945243-Use-Real-Time-Translation-with-Bot-Free-Recording) |
 | Distinguish speakers | Label two people sharing the same audio channel separately. Allow corrections. Never assign an action based solely on an inferred speaker. | [Otter speaker identification](https://help.otter.ai/hc/en-us/articles/21665587209367-Speaker-Identification-Overview) |
 
-## P1 — Make context easier to reuse
+## Make context easier to reuse
 
-| Open item | How to check it | Reference |
+| Workflow | How to check it | Reference |
 | --- | --- | --- |
 | Reconcile similar claims | Suggest a merge for equivalent wording. Show incompatible dates or amounts side by side with their sources. Preserve the previous decision until the user resolves the conflict. | [Granola folder chat](https://www.granola.ai/updates/say-hello-to-team-folders) |
 | Suggest a series from the calendar | With opt-in access, explain a suggested match. Wait for confirmation before loading any context. Never start recording from a calendar match. | [Granola calendar](https://www.granola.ai/integrations/google-calendar) |

@@ -10,7 +10,7 @@
 
 OpenGlance 是一款 macOS 會議助理。開會時可以一邊看即時逐字稿，一邊提問。會後點選紀要的時間戳記，就能回到當時的發言。下次只要選取同一個會議系列，就能帶入確認過的摘要。語音辨識和對話模型都能在本機執行，無須註冊 OpenGlance 帳號。
 
-[查看安裝步驟](#setup) · [使用指南](docs/guide.md) · [會議系列](docs/meeting-series.md) · [發行版本](https://github.com/andrewdeng318/OpenGlance/releases) · [參與貢獻](CONTRIBUTING.md)
+[查看安裝步驟](#setup) · [使用指南](docs/guide.md) · [會議系列](docs/meeting-series.md) · [路線圖](ROADMAP.md) · [發行版本](https://github.com/andrewdeng318/OpenGlance/releases) · [參與貢獻](CONTRIBUTING.md)
 
 **試用名額是 20 人還是 30 人？週五前誰負責彙整意見？** 以下用六次專案週會，示範如何追溯決議與分工。
 

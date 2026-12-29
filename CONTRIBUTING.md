@@ -4,7 +4,16 @@ Thanks for helping improve OpenGlance! Issues, design feedback, documentation up
 
 ## Development workflow
 
-Start with the [product backlog](docs/competitive-gaps.md) or an open issue. A small fix can go straight to a pull request. For a larger change, propose the user outcome in an issue first so we can agree on scope and avoid duplicate work.
+Start with the [roadmap](ROADMAP.md) and [open issues](https://github.com/andrewdeng318/OpenGlance/issues). Every change, including small fixes, design work and documentation, starts with a matching issue. Search existing issues and PRs first. If nothing matches, [open an issue](https://github.com/andrewdeng318/OpenGlance/issues/new/choose) with a fictional example, the desired outcome, acceptance criteria and any data or permission impact. Keep unrelated ideas separate.
+
+### From issue to delivery
+
+- **Before work**, confirm scope and priority on the issue. Maintainers assign a milestone when the work is scheduled. Comment before taking on a task to avoid duplicate work. Maintainers move scoped issues to Ready on the [project board](https://github.com/users/andrewdeng318/projects/5/views/1).
+- **During work**, share the branch or draft PR and record blockers on the issue. Move the card to In progress when work starts and In review when the PR is ready. For interface changes, get the mockup approved first. Keep examples public and synthetic.
+- **In the PR**, update the matching [roadmap entry](ROADMAP.md) and any affected guide. Record the outcome, remaining limits and evidence link. Link the issue and the updated document. Use `Refs #N` for partial progress. Use `Closes #N` only if a merge into `main` will meet every acceptance criterion.
+- **At completion**, update the issue checklist and add a short result with links to the merged PR and current document, checks performed, unverified items and follow-up issues. If a required check is outstanding, leave the issue open. Move the card to Done only when all required checks pass and the issue is resolved. Record local installation and publication only when separately verified.
+
+### Branch and pull request
 
 1. [Fork OpenGlance](https://github.com/andrewdeng318/OpenGlance/fork) on GitHub. Replace `YOUR-USER` below with your GitHub username.
 2. Clone your fork and create a branch from the project's latest `main`.
