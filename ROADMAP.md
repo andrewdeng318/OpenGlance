@@ -28,6 +28,10 @@ Try a call with synthetic audio on a Mac. Can you record both sides without shar
 
 [#46](https://github.com/andrewdeng318/OpenGlance/issues/46) · [Track commitments](docs/meeting-series.md#track-commitments) with linked evidence and a local follow-up draft. Closing an action excludes its linked mentions from the next meeting without hiding a later request.
 
+## Context sharing
+
+[Manual cloud approval #41](docs/guide.md#manual-cloud-approval) can remember one reviewed pack revision for one endpoint and model. Reuse is optional and never enables automatic answers.
+
 ## Planned outcomes
 
 Each link opens a public issue with a user scenario, acceptance criteria and data boundaries. GitHub Issues holds the current status. Milestones group proposed work and may change. Check Releases for what has shipped.

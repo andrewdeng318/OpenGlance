@@ -104,6 +104,7 @@ export const api = {
     expectedUpdatedAt: string;
     allowAutoAnswer: boolean;
     confirmCloudDestinationKey: string | null;
+    reuseManualDestinationKey: string | null;
   }) => invoke<MountedContextMeta>('mount_context_pack', params),
   detachContextPack: () => invoke<void>('detach_context_pack'),
   pickFolder: async (): Promise<string | null> => {

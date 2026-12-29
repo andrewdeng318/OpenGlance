@@ -299,8 +299,14 @@ export const I18N = {
     ctxMountModelLabel: 'Model',
     ctxMountAutoLabel: 'Allow auto-answer to include this context pack',
     ctxMountAutoDesc: 'Off by default. When enabled, auto-answer sends this pack without historical transcript segments to stay focused and within budget.',
-    ctxMountCloudLabel: (dest: string) => `I confirm sending this reviewed, redacted context pack to ${dest} for this session.`,
+    ctxMountCloudLabel: (dest: string, remember: boolean) => remember
+      ? `I approve sending this revision to ${dest} for manual questions whenever I mount it.`
+      : `I confirm sending this reviewed, redacted context pack to ${dest} for this session.`,
     ctxMountCloudHint: 'Changing the endpoint, model, or editing this pack clears consent and requires confirming again.',
+    ctxRemember: 'Remember the last manual pack approval for this cloud model',
+    ctxRememberHint: 'Save settings, then approve one pack. Only that revision and destination qualify. You still choose Mount Pack each time. Automatic answers, meetings, screenshots and recaps require separate approval. Turn off and save to revoke.',
+    ctxRemembered: 'Approved for this revision and destination. Mount Pack attaches it for manual questions only.',
+    ctxWillRemember: 'Mount Pack saves this approval for manual reuse until the pack or destination changes.',
     ctxMountReplaceHint: (title: string) => `Mounting this pack will replace the currently mounted pack "${title}".`,
     ctxMountSubmit: 'Mount Pack',
     ctxMountedMsg: (title: string) => `Mounted "${title}" for this session.`,
@@ -610,8 +616,14 @@ export const I18N = {
     ctxMountModelLabel: '模型',
     ctxMountAutoLabel: '允许自动回答引用此上下文包',
     ctxMountAutoDesc: '默认关闭。开启后，自动回答会附带此包，但不附带历史转写以控制延迟与预算。',
-    ctxMountCloudLabel: (dest: string) => `我确认在本次会话中将上述已脱敏上下文包发送到 ${dest}。`,
+    ctxMountCloudLabel: (dest: string, remember: boolean) => remember
+      ? `我同意每次主动挂载此版本后，手动提问时将它发送到 ${dest}。`
+      : `我确认在本次会话中将上述已脱敏上下文包发送到 ${dest}。`,
     ctxMountCloudHint: '变更端点/模型或编辑此包后，授权会自动失效并需重新确认。',
+    ctxRemember: '记住此云端模型最近一次手动挂载授权',
+    ctxRememberHint: '保存设置后，首次挂载仍需确认。以后仅对同一版本和目标免去重复勾选，仍需点击“确认挂载”。自动回答、会议、截图和纪要单独授权。取消勾选并保存可撤销。',
+    ctxRemembered: '此版本与目标已授权。点击“确认挂载”后仅用于手动提问。',
+    ctxWillRemember: '确认挂载后会记住本次手动授权，资料或目标变化后失效。',
     ctxMountReplaceHint: (title: string) => `挂载此包将替换当前已挂载的「${title}」。`,
     ctxMountSubmit: '确认挂载',
     ctxMountedMsg: (title: string) => `已挂载「${title}」到本次会话。`,

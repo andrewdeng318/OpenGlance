@@ -46,6 +46,12 @@ Live only disables meeting archives and snapshot persistence. It cannot revoke a
 
 While a meeting is active or paused, select **+ Materials** in the overlay to review, add or remove packs. The approved series brief stays attached. The combined limit is 12 items and 4,000 estimated tokens, including the brief. Confirm changes for future answers in this meeting only. For a cloud destination, review the endpoint and model and confirm again when changing the selection. Removing everything requires no cloud access. Cancel to keep the previous selection.
 
+## Manual cloud approval
+
+In **Models & Audio**, choose a cloud model, review its destination and save. To avoid approving the same material on each manual mount, enable the option to remember approval and save again. This option starts off. In **Context Packs**, review the pack text, endpoint and model, confirm and mount. Mounting alone sends no data.
+
+OpenGlance remembers one pack revision and destination on this device. You must still choose the pack and mount it each time. Edits, another pack or a different destination require new approval. Automatic answers and materials for a template meeting have separate controls. To revoke reuse, turn the option off and save. You can also choose local processing.
+
 ## Automatic answers
 
 With automatic answers enabled, the selected input can trigger a question. If another question arrives during an automatic reply or its 2.5-second cooldown, only the newest distinct follow-up waits. It expires after ten seconds. Repeated questions across inputs are suppressed for ten seconds, including changes in case, spacing and trailing punctuation. A manual request, pause, cancellation, failure, settings change or meeting end clears the waiting question.
