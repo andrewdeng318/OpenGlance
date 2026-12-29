@@ -42,6 +42,7 @@ export const api = {
     listen<LiveCaption>('live-caption', event => cb(event.payload)),
   getSnapshot: () => invoke<AppSnapshot>('get_snapshot'),
   saveSettings: (settings: Settings) => invoke<AppSnapshot>('save_settings', { settings }),
+  revokeManualApproval: () => invoke<AppSnapshot>('revoke_manual_approval'),
   checkPermissions: () => invoke<PermissionReport>('check_permissions'),
   requestScreenPermission: () => invoke<PermissionReport>('request_screen_permission'),
   requestMicPermission: () => invoke<PermissionReport>('request_mic_permission'),
@@ -106,6 +107,7 @@ export const api = {
     expectedUpdatedAt: string;
     allowAutoAnswer: boolean;
     confirmCloudDestinationKey: string | null;
+    reuseManualDestinationKey: string | null;
   }) => invoke<MountedContextMeta>('mount_context_pack', params),
   detachContextPack: () => invoke<void>('detach_context_pack'),
   pickFolder: async (): Promise<string | null> => {
