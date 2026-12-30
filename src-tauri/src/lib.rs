@@ -8,6 +8,7 @@ mod captions;
 mod context;
 mod credentials;
 mod dictation;
+mod drafts;
 mod imports;
 mod live_materials;
 mod platform;
@@ -124,6 +125,7 @@ fn broadcast_snapshot(app: &AppHandle, state: &Arc<AppState>) {
     tauri::async_runtime::spawn(async move {
         let snap = build_snapshot(&app_clone, &state_clone).await;
         let _ = app_clone.emit("app-snapshot", snap);
+        drafts::maybe_checkpoint(&app_clone, &state_clone).await;
     });
 }
 
@@ -578,6 +580,7 @@ async fn end_session_internal(
     let mut navigate_after_save = false;
     let outcome = if save {
         if let Some(ref session) = session_opt {
+            let draft_session_id = session.session_id.clone();
             let (mut res, updates) =
                 archive::persist_session(app, session, &settings_clone, &blobs_clone);
             if res.status != ArchiveStatus::Failed && let Some(capture) = recording.as_ref() {
@@ -619,6 +622,10 @@ async fn end_session_internal(
                 navigate_after_save = true;
                 let _ = updates;
             }
+            if res.status != ArchiveStatus::Failed {
+                drop(guard);
+                drafts::clear_for_session(app, state, &draft_session_id).await;
+            }
             Some(res)
         } else {
             let mut guard = state.inner.lock().await;
@@ -642,6 +649,10 @@ async fn end_session_internal(
         guard.meeting_settings = None;
         guard.vocabulary = Default::default();
         guard.session_phase = SessionPhase::Idle;
+        drop(guard);
+        if let Some(ref session) = session_opt {
+            drafts::clear_for_session(app, state, &session.session_id).await;
+        }
         None
     };
 
@@ -1214,6 +1225,9 @@ async fn save_current_session(
         guard.archive_message = Some(outcome.message.clone());
         guard.archive_outcome = Some(outcome.clone());
     }
+    if outcome.status != ArchiveStatus::Failed {
+        drafts::clear_for_session(&app, state.inner(), &saved_session_id).await;
+    }
     broadcast_snapshot(&app, state.inner());
     Ok(outcome)
 }
@@ -1665,6 +1679,10 @@ pub fn run() {
             save_current_session,
             list_saved_sessions,
             read_saved_session,
+            drafts::list_drafts,
+            drafts::preview_draft,
+            drafts::recover_draft,
+            drafts::discard_draft,
             imports::choose_audio,
             imports::transcribe_audio,
             imports::discard_audio,

@@ -22,6 +22,8 @@ import {
   type ContextPack,
   type ContextPreview,
   type CredentialStatus,
+  type DraftPreview,
+  type DraftSummary,
   type Language,
   type ModelMode,
   type PermissionReport,
@@ -62,6 +64,10 @@ interface MainState {
   permissions: PermissionReport | null;
   devices: AudioDeviceInfo[];
   sessions: SessionSummary[];
+  drafts: DraftSummary[];
+  draftPreview: DraftPreview | null;
+  draftDiscardConfirm: string | null;
+  draftBusy: boolean;
   packs: ContextPack[];
   packsLoading: boolean;
   packsError: string | null;
@@ -111,6 +117,10 @@ const state: MainState = {
   permissions: null,
   devices: [],
   sessions: [],
+  drafts: [],
+  draftPreview: null,
+  draftDiscardConfirm: null,
+  draftBusy: false,
   meeting: null,
   deleteConfirm: null,
   sessionsFailed: false,
@@ -297,6 +307,94 @@ async function refreshSessions(): Promise<void> {
   if (seq !== sessionsRequest) return;
   state.sessionsFailed = sessions === null;
   state.sessions = sessions ?? [];
+}
+
+async function refreshDrafts(): Promise<void> {
+  const drafts = await api.listDrafts().catch(() => null);
+  if (drafts !== null) {
+    state.drafts = drafts;
+    if (state.draftPreview && !drafts.some((x) => x.sessionId === state.draftPreview!.summary.sessionId)) {
+      state.draftPreview = null;
+    }
+  }
+}
+
+function renderDraftGapBadges(d: ReturnType<typeof getDict>, gaps: DraftSummary['gaps']): string {
+  return gaps
+    .map((gap) => `<span class="badge badge-amber">${esc(d.draftGapLabels[gap] ?? gap)}</span>`)
+    .join('');
+}
+
+function renderDraftItems(d: ReturnType<typeof getDict>): string {
+  return state.drafts
+    .map((draft) => {
+      const meta = [
+        draft.templateName || d.localMeeting,
+        draft.seriesTitle ? draft.seriesTitle : null,
+        draft.mountedContextTitle ? draft.mountedContextTitle : null,
+      ].filter(Boolean).join(' · ');
+      const confirming = state.draftDiscardConfirm === draft.sessionId;
+      return `<div class="session-item" data-draft-id="${esc(draft.sessionId)}">
+        <div class="field-meta">
+          <div class="row-wrap">
+            <span class="field-title">${esc(meta)} · ${esc(meetingTime(draft.startedAt))}</span>
+          </div>
+          <div class="muted-small">${esc(d.draftLastSaved(meetingTime(draft.checkpointedAt)))} · ${esc(d.sessionCounts(draft.segmentCount, draft.answerCount, draft.snapshotCount))}</div>
+          <div class="row-wrap">${renderDraftGapBadges(d, draft.gaps)}</div>
+        </div>
+        <div class="row-wrap">
+          ${confirming
+            ? `<span class="muted-small">${esc(d.draftDiscardConfirm)}</span>
+               <button class="btn btn-xs" data-action="cancel-discard-draft" ${state.draftBusy ? 'disabled' : ''}>${esc(d.ovCancel)}</button>
+               <button class="btn btn-xs btn-danger" data-action="confirm-discard-draft" data-id="${esc(draft.sessionId)}" ${state.draftBusy ? 'disabled' : ''}>${esc(d.draftDiscardBtn)}</button>`
+            : `<button class="btn btn-xs" data-action="preview-draft" data-id="${esc(draft.sessionId)}" ${state.draftBusy ? 'disabled' : ''}>${esc(d.draftPreviewBtn)}</button>
+               <button class="btn btn-xs btn-primary" data-action="recover-draft" data-id="${esc(draft.sessionId)}" ${state.draftBusy ? 'disabled' : ''}>${esc(d.draftRecoverBtn)}</button>
+               <button class="btn btn-xs btn-ghost" data-action="discard-draft" data-id="${esc(draft.sessionId)}" ${state.draftBusy ? 'disabled' : ''}>${esc(d.draftDiscardBtn)}</button>`}
+        </div>
+      </div>`;
+    })
+    .join('');
+}
+
+function renderDraftBanner(d: ReturnType<typeof getDict>): string {
+  if (state.drafts.length === 0 || isSessionOpen() || state.draftPreview) return '';
+  const first = state.drafts[0];
+  const confirming = state.draftDiscardConfirm === first.sessionId;
+  return `<div class="notice notice-amber" role="status">
+    <span style="flex:1;">${esc(confirming ? d.draftDiscardConfirm : d.draftsBanner(state.drafts.length))}</span>
+    ${confirming
+      ? `<button class="btn btn-xs" data-action="cancel-discard-draft" ${state.draftBusy ? 'disabled' : ''}>${esc(d.ovCancel)}</button>
+         <button class="btn btn-xs btn-danger" data-action="confirm-discard-draft" data-id="${esc(first.sessionId)}" ${state.draftBusy ? 'disabled' : ''}>${esc(d.draftDiscardBtn)}</button>`
+      : `<button class="btn btn-xs" data-action="preview-draft" data-id="${esc(first.sessionId)}" ${state.draftBusy ? 'disabled' : ''}>${esc(d.draftPreviewBtn)}</button>
+         <button class="btn btn-xs btn-primary" data-action="recover-draft" data-id="${esc(first.sessionId)}" ${state.draftBusy ? 'disabled' : ''}>${esc(d.draftRecoverBtn)}</button>
+         <button class="btn btn-xs btn-ghost" data-action="discard-draft" data-id="${esc(first.sessionId)}" ${state.draftBusy ? 'disabled' : ''}>${esc(d.draftDiscardBtn)}</button>`}
+  </div>`;
+}
+
+function renderDraftPreviewCard(d: ReturnType<typeof getDict>): string {
+  const p = state.draftPreview;
+  if (!p) return '';
+  const s = p.summary;
+  const confirming = state.draftDiscardConfirm === s.sessionId;
+  return `<section class="card review-card" role="region" aria-label="${esc(d.draftsTitle)}">
+    <div class="card-header">
+      <h3 class="card-title">${esc(d.draftsTitle)} · ${esc(s.templateName || d.localMeeting)} · ${esc(meetingTime(s.startedAt))}</h3>
+      <button class="btn btn-xs btn-ghost" data-action="close-draft-preview">×</button>
+    </div>
+    <div class="muted-small">${esc(d.draftLastSaved(meetingTime(s.checkpointedAt)))} · ${esc(d.sessionCounts(s.segmentCount, s.answerCount, s.snapshotCount))}${s.seriesTitle ? ` · ${esc(s.seriesTitle)}` : ''}${s.mountedContextTitle ? ` · ${esc(s.mountedContextTitle)}` : ''}</div>
+    <div class="row-wrap">${renderDraftGapBadges(d, s.gaps)}</div>
+    ${p.segments.length ? `<div class="meeting-lines">${p.segments.slice(0, 12).map((seg) => `<div><span class="meeting-source">${esc(seg.channel === 'system_audio' ? d.chSys : d.chMic)}<time>${esc(new Date(seg.timestamp).toLocaleTimeString('en-GB'))}</time></span><span class="meeting-text">${esc(seg.text)}</span></div>`).join('')}</div>` : ''}
+    ${p.answers.length ? `<div>${p.answers.slice(0, 6).map((a) => `<article class="meeting-entry"><strong>${esc(a.question)}</strong><div class="meeting-text">${esc(a.content)}</div></article>`).join('')}</div>` : ''}
+    <div class="row-wrap">
+      ${confirming
+        ? `<span class="muted-small">${esc(d.draftDiscardConfirm)}</span>
+           <button class="btn btn-xs" data-action="cancel-discard-draft" ${state.draftBusy ? 'disabled' : ''}>${esc(d.ovCancel)}</button>
+           <button class="btn btn-xs btn-danger" data-action="confirm-discard-draft" data-id="${esc(s.sessionId)}" ${state.draftBusy ? 'disabled' : ''}>${esc(d.draftDiscardBtn)}</button>`
+        : `<button class="btn btn-sm btn-primary" data-action="recover-draft" data-id="${esc(s.sessionId)}" ${state.draftBusy ? 'disabled' : ''}>${esc(d.draftRecoverBtn)}</button>
+           <button class="btn btn-sm" data-action="discard-draft" data-id="${esc(s.sessionId)}" ${state.draftBusy ? 'disabled' : ''}>${esc(d.draftDiscardBtn)}</button>
+           <button class="btn btn-sm btn-ghost" data-action="close-draft-preview">${esc(d.ovCancel)}</button>`}
+    </div>
+  </section>`;
 }
 
 async function refreshContextPacks(): Promise<void> {
@@ -1552,7 +1650,12 @@ function renderArchiveCard(d: ReturnType<typeof getDict>, includeSessions: boole
   return `
     ${
       includeSessions
-        ? `<div class="card">
+        ? `${state.drafts.length ? `<div class="card">
+            <div class="card-header">
+              <div class="card-title">${esc(d.draftsTitle)} · ${state.drafts.length}</div>
+            </div>
+            ${renderDraftItems(d)}
+          </div>` : ''}<div class="card">
             <div class="card-header">
               <div class="card-title">${esc(d.savedSessions)}</div>
               <button class="btn btn-sm" data-action="import-audio" ${isSessionOpen()?'disabled':''}>${s.language==='zh'?'导入录音':'Import audio'}</button>
@@ -1785,6 +1888,8 @@ function renderPreferences(): string {
             <button class="btn btn-sm" data-action="save-settings" ${state.snapshot?.template || state.saving ? 'disabled' : ''}>${esc(d.saveSettings)}</button>
           </div>
         </div>
+        ${renderDraftBanner(d)}
+        ${renderDraftPreviewCard(d)}
         ${content}
       </main>
     </div>
@@ -2253,9 +2358,84 @@ root.addEventListener('click', async (event) => {
     }
     case 'refresh-sessions':
       state.deleteConfirm = null;
-      await refreshSessions();
+      await Promise.all([refreshSessions(), refreshDrafts()]);
       render();
       break;
+    case 'preview-draft': {
+      const id = target.dataset.id;
+      if (!id) return;
+      state.draftDiscardConfirm = null;
+      const preview = await api.previewDraft(id).catch((err) => {
+        showToast(getDict(state.draft!.language).draftActionFailed + ' ' + String(err));
+        return null;
+      });
+      if (preview) {
+        state.draftPreview = preview;
+        render();
+      }
+      break;
+    }
+    case 'close-draft-preview':
+      state.draftPreview = null;
+      state.draftDiscardConfirm = null;
+      render();
+      break;
+    case 'discard-draft':
+      state.draftDiscardConfirm = target.dataset.id ?? null;
+      render();
+      break;
+    case 'cancel-discard-draft':
+      state.draftDiscardConfirm = null;
+      render();
+      break;
+    case 'confirm-discard-draft': {
+      const id = target.dataset.id;
+      if (!id || state.draftDiscardConfirm !== id || state.draftBusy) return;
+      state.draftBusy = true;
+      state.draftDiscardConfirm = null;
+      render();
+      try {
+        await api.discardDraft(id);
+        if (state.draftPreview?.summary.sessionId === id) state.draftPreview = null;
+        await refreshDrafts();
+        showToast(getDict(state.draft!.language).draftDiscarded);
+      } catch {
+        showToast(getDict(state.draft!.language).draftActionFailed);
+      } finally {
+        state.draftBusy = false;
+        render();
+      }
+      break;
+    }
+    case 'recover-draft': {
+      const id = target.dataset.id;
+      if (!id || state.draftBusy) return;
+      state.draftBusy = true;
+      state.draftDiscardConfirm = null;
+      render();
+      try {
+        const outcome = await api.recoverDraft(id);
+        if (outcome.status === 'failed') {
+          state.lastArchiveBanner = outcome;
+          state.tab = 'archive';
+          showToast(formatArchiveOutcome(outcome, state.draft!.language));
+        } else {
+          state.draftPreview = null;
+          state.tab = 'archive';
+          state.highlightedSessionId = outcome.sessionId;
+          state.lastArchiveBanner = outcome;
+          await Promise.all([refreshDrafts(), refreshSessions()]);
+          void openSavedSession(outcome.sessionId, false);
+          showToast(getDict(state.draft!.language).draftRecovered);
+        }
+      } catch {
+        showToast(getDict(state.draft!.language).draftActionFailed);
+      } finally {
+        state.draftBusy = false;
+        render();
+      }
+      break;
+    }
     case 'delete-session':
       state.deleteConfirm = target.dataset.id ?? null;
       render();
@@ -2561,6 +2741,7 @@ async function boot(): Promise<void> {
     refreshPermissionsAndDevices(),
     refreshCredentialStatuses(),
     refreshSessions(),
+    refreshDrafts(),
     refreshContextPacks(),
   ]);
   render();
