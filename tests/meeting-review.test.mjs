@@ -340,3 +340,25 @@ test('joint search numbers approved excerpts after notes and preserves exact fil
   assert.equal(req.files[0].quote, 'Ship on Friday.');
   assert.doesNotMatch(JSON.stringify(req), /😀|other|r2/);
 });
+
+test('hosted text presets do not inherit model IDs, speech settings or consent', () => {
+  const { PROVIDER_CATALOG: catalog } = load('types');
+  const { switchProvider } = load('model-selection');
+  const settings = { cloudProvider: 'openai', cloudModel: 'first', cloudSttProvider: 'custom' };
+  const drafts = new Map();
+  for (const [id, model, url] of [
+    ['deepseek', 'deepseek-flash', 'https://api.deepseek.com'],
+    ['qwen', 'qwen-plus', 'https://dashscope.aliyuncs.com/compatible-mode/v1'],
+  ]) {
+    settings.cloudDisclosureAccepted = true;
+    switchProvider(settings, id, drafts);
+    assert.equal(settings.cloudDisclosureAccepted, false);
+    assert.equal(settings.cloudSttProvider, 'custom');
+    assert.equal(settings.cloudModel, '');
+    assert.equal(catalog[id].defaultUrl, url);
+    assert.ok(catalog[id].models.includes(model));
+    settings.cloudModel = model;
+  }
+  switchProvider(settings, 'deepseek', drafts);
+  assert.equal(settings.cloudModel, 'deepseek-flash');
+});

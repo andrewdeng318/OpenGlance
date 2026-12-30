@@ -1260,10 +1260,10 @@ function renderModelsSection(d: ReturnType<typeof getDict>): string {
               <label class="field">
                 <span class="field-label">${esc(d.provider)}</span>
                 <select class="select" data-bind="cloudProvider" ${dis}>
-                  ${(['openai', 'anthropic', 'gemini', 'custom'] as CloudProvider[])
+                  ${(Object.keys(PROVIDER_CATALOG) as CloudProvider[])
                     .map(
                       (p) =>
-                        `<option value="${p}" ${s.cloudProvider === p ? 'selected' : ''}>${esc(PROVIDER_CATALOG[p].label)}</option>`
+                        `<option value="${p}" ${s.cloudProvider === p ? 'selected' : ''}>${esc(zh && p === 'qwen' ? '通义千问（北京）' : PROVIDER_CATALOG[p].label)}</option>`
                     )
                     .join('')}
                 </select>

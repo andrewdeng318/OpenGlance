@@ -72,15 +72,30 @@ pub enum CloudProvider {
     Openai,
     Anthropic,
     Gemini,
+    Deepseek,
+    Qwen,
     Custom,
 }
 
 impl CloudProvider {
+    pub fn display_name(&self) -> &'static str {
+        match self {
+            Self::Openai => "OpenAI",
+            Self::Anthropic => "Anthropic",
+            Self::Gemini => "Gemini",
+            Self::Deepseek => "DeepSeek",
+            Self::Qwen => "Qwen (Beijing)",
+            Self::Custom => "Custom",
+        }
+    }
+
     pub fn as_str(&self) -> &'static str {
         match self {
             CloudProvider::Openai => "openai",
             CloudProvider::Anthropic => "anthropic",
             CloudProvider::Gemini => "gemini",
+            CloudProvider::Deepseek => "deepseek",
+            CloudProvider::Qwen => "qwen",
             CloudProvider::Custom => "custom",
         }
     }
@@ -90,6 +105,8 @@ impl CloudProvider {
             CloudProvider::Openai => "https://api.openai.com/v1",
             CloudProvider::Anthropic => "https://api.anthropic.com/v1",
             CloudProvider::Gemini => "https://generativelanguage.googleapis.com/v1beta",
+            CloudProvider::Deepseek => "https://api.deepseek.com",
+            CloudProvider::Qwen => "https://dashscope.aliyuncs.com/compatible-mode/v1",
             CloudProvider::Custom => "",
         }
     }

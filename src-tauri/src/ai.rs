@@ -125,12 +125,7 @@ fn resolve_cloud_target(
     if model.trim().is_empty() {
         return Err("Enter a cloud model ID first.".into());
     }
-    let label = match provider {
-        CloudProvider::Openai => "OpenAI",
-        CloudProvider::Anthropic => "Anthropic",
-        CloudProvider::Gemini => "Gemini",
-        CloudProvider::Custom => "Custom",
-    };
+    let label = provider.display_name();
     Ok((base, model.trim().into(), provider, true, label.into()))
 }
 
@@ -561,6 +556,7 @@ pub fn assess_vision_support(settings: &Settings) -> (bool, Option<String>) {
             ]
             .iter()
             .any(|p| lower.contains(p)),
+            CloudProvider::Deepseek | CloudProvider::Qwen => false,
             CloudProvider::Custom => is_known_multimodal_name(&lower),
         }
     } else {
@@ -2008,6 +2004,32 @@ mod tests {
         });
         let state = Arc::new(AppState::new(crate::state::Settings::default()));
         test_service_connection(&state, "llm", &base, Some(provider), false).await
+    }
+
+    #[tokio::test]
+    async fn hosted_text_presets_keep_consent_models_and_visible_answers_separate() {
+        for (provider, id, url) in [
+            (CloudProvider::Deepseek, "deepseek-flash", "https://api.deepseek.com"),
+            (CloudProvider::Qwen, "qwen-plus", "https://dashscope.aliyuncs.com/compatible-mode/v1"),
+        ] {
+            let mut settings = crate::state::Settings {
+                model_mode: ModelMode::Hybrid, cloud_provider: provider.clone(),
+                cloud_model: id.into(), cloud_disclosure_accepted: false, ..Default::default()
+            };
+            assert!(active_llm_target(&settings).is_err());
+            settings.cloud_disclosure_accepted = true;
+            let (base, name, kind, cloud, _) = active_llm_target(&settings).unwrap();
+            assert!(cloud && base == url && name == id && kind == provider);
+            assert_eq!(serde_json::to_value(&kind).unwrap(), kind.as_str());
+            let catalog = catalog_fixture(provider.clone(), vec![("", r#"{"data":[{"id":"chat"}]}"#)]).await;
+            assert!(catalog.ok && catalog.models == ["chat"]);
+            let (text, done, err) = parse_events(provider, &[
+                r#"{"choices":[{"delta":{"reasoning_content":"hidden"}}]}"#,
+                r#"{"choices":[{"delta":{"content":"Hello"},"finish_reason":"stop"}]}"#,
+                "[DONE]",
+            ]);
+            assert!(done && err.is_none() && text == "Hello");
+        }
     }
 
     #[tokio::test]
