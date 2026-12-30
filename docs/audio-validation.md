@@ -44,5 +44,14 @@ Set the microphone to **System Default** for the switch test. Change both macOS 
 | Cue gaps, duplicates and timestamp order | Pending |
 | Original speech with translator unavailable | Pending |
 | Input indicators after update | Pending |
+| Speaker echo suppression: remote-only single line, barge-in kept, mic-only unchanged (#112) | Pending |
+
+## Speaker echo check (#112)
+
+On a Mac without headphones (built-in speakers and microphone), use synthetic speech only and confirm all three outcomes in one dual-source session:
+
+1. **Remote speech only**: play a synthetic phrase through system output while the microphone is open; verify the overlay and saved transcript show one line rather than two.
+2. **Double-talk barge-in**: play remote synthetic speech while speaking a short interjection near the microphone (including brief words); verify the local interjection is preserved in the transcript.
+3. **Microphone only and pause/resume**: mute system playback, speak into the microphone, then pause and resume; verify normal local transcription continues without stale echo suppression.
 
 Attach only anonymous observations. Generated files, automated tests, offline recognition, virtual devices and a successful build cannot independently qualify as a hardware pass.

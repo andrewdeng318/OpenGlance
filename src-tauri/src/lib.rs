@@ -9,6 +9,7 @@ mod context;
 mod credentials;
 mod dictation;
 mod drafts;
+mod echo;
 mod imports;
 mod live_materials;
 mod platform;
