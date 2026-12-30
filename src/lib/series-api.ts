@@ -33,7 +33,7 @@ interface FileExcerpt { id: string; updatedAt: string; number: number; quote: st
 export interface Evidence {
   revision: string;
   closedSources: Record<string, string[]>;
-  sources: {sessionId: string; startedAt: string | null; status: 'ready' | 'pending' | 'stale' | 'unavailable'}[];
+  sources: {sessionId: string; startedAt: string | null; digest?: string | null; status: 'ready' | 'pending' | 'stale' | 'unavailable'}[];
   items: {key: string; heading: string; text: string; sources: string[]; file?: FileExcerpt}[];
   approved: Edition | null; previous: Edition | null;
 }

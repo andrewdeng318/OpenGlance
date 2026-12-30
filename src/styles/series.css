@@ -283,3 +283,9 @@ dialog [role=alert]:not(:empty) { color: var(--warn-text); padding: 8px 16px; }
 .source-name { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
 .source-question { padding: 10px 20px 16px; border-top: 1px solid var(--border); }
 .source-question .text-input { flex: 1; min-width: 0; }
+.es-ask .voice-mic { background: var(--bg-main); color: var(--text-primary); }
+.es-ask .es-warning { color: var(--warn-text); }
+.es-warning:empty { display: none; }
+.es-source [data-pin], .es-source [data-exclude] { color: var(--accent-text); padding-inline: 4px; min-height: 24px; }
+.es-results .es-excluded label { color: var(--text-muted); text-decoration: line-through; }
+.es-tools { flex-wrap: wrap; }

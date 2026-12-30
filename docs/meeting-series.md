@@ -71,9 +71,11 @@ Editing a linked pack excludes it from automatic selection until you compare the
 
 ### Compare meeting notes and files
 
-In **Search & ask**, filter by meeting notes or approved files. Both filters start on. Select up to eight excerpts, check the local model and endpoint, then ask what changed. Only checked excerpts are sent. Hiding a source clears its selection. A file must belong to this project and its current revision must be approved.
+In **Search & ask**, filter by meeting notes or approved files. Both filters start on. Type a question to suggest up to four matching passages on this device. Ranking uses keywords, common English and Chinese meeting terms and this project's glossary. Pin an excerpt to keep it selected as the question changes, or exclude a suggestion until you restore it. Turn off **Auto-suggest** to use just your manual selections. **Clear** resets pins and exclusions and switches to manual mode. Filters hide pins from the selection until you restore the scope.
 
-Select an E number to inspect the exact text. Meeting links show the date even for renamed meetings. File rows show the revision date with the exact timestamp on hover. A changed source invalidates the request. If no local model is configured, search still shows original excerpts. This lookup never uses a cloud fallback.
+Review up to eight checked excerpts, the local model and its endpoint before choosing **Ask locally**. Typing sends nothing. Multiple numeric dates trigger a reminder to check the timeline. The reminder does not determine which date is correct. Verify any disputed or superseded items against the original passages. A file must belong to this project and its current revision must be approved.
+
+Select an E number to inspect the exact text. Meeting links show the date and a short revision identifier even for renamed meetings. File rows show the revision date with the exact timestamp on hover. A changed source invalidates the request. If no local model is configured, search still shows original excerpts. This lookup never uses a cloud fallback.
 
 ### Ask your materials
 

@@ -1,13 +1,15 @@
+import { multipleDates, rankPassages } from './evidence-ranking';
 import { questionVoice } from './dictation';
 import { api } from './api';
 import { searchReason } from './model-selection';
 import { esc } from './dom';
-import { searchNotes, seriesApi, type Evidence, type Label, type SeriesAnswer } from './series-api';
+import { searchNotes, seriesApi, type Evidence, type Label, type SeriesAnswer, type SeriesTerm } from './series-api';
 import type { LlmDestination } from './types';
 
 interface Options {
   id: string;
   data: Evidence;
+  glossary: SeriesTerm[];
   local: LlmDestination;
   tr: (zh: string, en: string) => string;
   names: Record<Label, string>;
@@ -15,8 +17,11 @@ interface Options {
   date: (value: string) => string;
 }
 
-export function mountSearch(root: HTMLElement, { id, data, local, tr, names, heading, date }: Options) {
+export function mountSearch(root: HTMLElement, { id, data, local, tr, names, heading, date, glossary }: Options) {
   const chosen = new Set<number>();
+  const pins = new Set<number>();
+  const excluded = new Set<number>();
+  let stale = false;
   const ready = data.sources.filter(s => s.status === 'ready').length;
   const reason = searchReason(local, tr);
   let pending = '';
@@ -25,8 +30,9 @@ export function mountSearch(root: HTMLElement, { id, data, local, tr, names, hea
   const tags = [...new Set(data.items.map(i => i.heading).filter(Boolean))].slice(0, 4);
   root.classList.add('evidence-search');
   root.innerHTML = `<div class="es-filters">
-    <input class="text-input" type="search" maxlength="120" aria-label="${tr('搜索本系列','Search this series')}"
+    <div class="es-row"><input class="text-input" type="search" maxlength="120" aria-label="${tr('搜索本系列','Search this series')}"
       placeholder="${tr('搜索决策、日期、待办…','Search decisions, dates, actions…')}">
+    <label><input type="checkbox" data-auto checked> ${tr('自动推荐','Auto-suggest')}</label></div>
     <div class="es-row es-scope"><label><input type="checkbox" data-notes checked> ${tr('会议纪要','Meeting notes')} · ${ready}/${data.sources.length}</label>
     <label><input type="checkbox" data-files checked> ${tr('已批准资料','Approved files')} · ${new Set(data.items.flatMap(i=>i.file?[i.file.id]:[])).size}</label>
     <span>${!reason ? tr('本机模型','Local model') : tr('仅显示原文','Excerpts only')}
@@ -40,9 +46,12 @@ export function mountSearch(root: HTMLElement, { id, data, local, tr, names, hea
       placeholder="${tr('这个决定后来有什么变化？','What changed since the original decision?')}">
     <button type="submit" class="btn btn-primary"></button></div>
     <small>${reason || esc(local.model)+' · '+esc(local.endpoint)+' · '+tr('仅发送问题和勾选的摘录','Question and selected excerpts only')}</small>
+    <small class="es-warning"></small>
     <div role="status"></div></form>`;
   const query = root.querySelector<HTMLInputElement>('[type=search]')!;
   const question = root.querySelector<HTMLInputElement>('#es-question')!;
+  const auto = root.querySelector<HTMLInputElement>('[data-auto]')!;
+  const warning = root.querySelector<HTMLElement>('.es-warning')!;
   const results = root.querySelector<HTMLElement>('.es-results')!;
   const tools = root.querySelector<HTMLElement>('.es-tools')!;
   const status = root.querySelector<HTMLElement>('[role=status]')!;
@@ -59,9 +68,10 @@ export function mountSearch(root: HTMLElement, { id, data, local, tr, names, hea
     return sources.map(s => {
       const i = data.sources.findIndex(item => item.sessionId === s);
       const start = data.sources[i]?.startedAt;
+      const version = data.sources[i]?.digest?.slice(0,8);
       const when = start ? date(start) : '';
       const name = heading(s);
-      return `<button type="button" class="es-link" data-do="cite:${esc(s)}">M${i+1} · ${name}${when && name !== esc(when) ? ' · '+esc(when) : ''}</button>`;
+      return `<button type="button" class="es-link" data-do="cite:${esc(s)}">M${i+1} · ${name}${when && name !== esc(when) ? ' · '+esc(when) : ''}${version?' · '+esc(version):''}</button>`;
     }).join(' ');
   };
 
@@ -69,40 +79,65 @@ export function mountSearch(root: HTMLElement, { id, data, local, tr, names, hea
     root.querySelector('.es-count')!.textContent = `${chosen.size} / 8`;
     selection.innerHTML = [...chosen].map(chip).join('');
     submit.textContent = stopping ? tr('正在停止…','Stopping…') : pending ? tr('停止','Stop') : tr('询问本地模型','Ask locally');
-    submit.disabled = stopping || (!pending && (!!reason || !chosen.size || !question.value.trim()));
-    notes.disabled = files.disabled = query.disabled = question.disabled = !!pending;
-    tools.inert = selection.inert = results.inert = !!pending;
+    submit.disabled = stale || stopping || (!pending && (!!reason || !chosen.size || !question.value.trim()));
+    auto.disabled = notes.disabled = files.disabled = query.disabled = question.disabled = !!pending || stale;
+    tools.inert = selection.inert = results.inert = !!pending || stale;
+    warning.textContent = stale ? '' : multipleDates([...chosen].map(n=>data.items[n-1].text))
+      ? tr('摘录中有多个日期，请核对变更或冲突。','Multiple dates in the excerpts. Check for changes or conflicts.')
+      : !chosen.size && question.value.trim() ? tr('缺少依据，请手动选择摘录或换个问题。','No evidence selected. Choose excerpts or rephrase.') : '';
     root.querySelector<HTMLElement>('.es-tags')!.inert = !!pending;
   }
 
   function list() {
     answer = undefined;
+    if (stale) return;
     const matches = searchNotes(data, query.value).filter(item => item.file ? files.checked : notes.checked);
+    const ranked = rankPassages(matches, auto.checked ? question.value : '', glossary);
     const visible = new Set(matches.map(m => m.number));
-    for (const n of chosen) if (!visible.has(n)) chosen.delete(n);
+    chosen.clear();
+    for (const n of pins) if (visible.has(n)) chosen.add(n);
+    if (auto.checked) {
+      for (const {row,score} of ranked) {
+        if (!score || chosen.size >= 4) break;
+        if (!excluded.has(row.number)) chosen.add(row.number);
+      }
+    }
+    ranked.sort((a,b) => Number(pins.has(b.row.number))-Number(pins.has(a.row.number))
+      || Number(chosen.has(b.row.number))-Number(chosen.has(a.row.number)));
     const terms = query.value.trim().split(/\s+/).filter(Boolean).map(s => s.replace(/[.*+?^\x24{}()|[\]\\]/g, '\\$&'));
     const mark = (text: string) => terms.length
       ? text.split(new RegExp('('+terms.join('|')+')','ig')).map((s,i) => i%2 ? `<mark>${esc(s)}</mark>` : esc(s)).join('') : esc(text);
     tools.innerHTML = `<span>${tr('匹配','Matches')} ${matches.length}</span><div>
       <button class="es-link" data-clear>${tr('清空已选','Clear')}</button>
       <button class="es-link" data-all>${tr('选取匹配项（最多 8 条）','Select matches (up to 8)')}</button></div>`;
-    results.innerHTML = matches.map(item => `<article data-number="${item.number}">
+    results.innerHTML = ranked.map(({row:item}) => `<article data-number="${item.number}">
       <label><input type="checkbox" value="${item.number}"><strong>E${item.number}</strong><span>${mark(item.text)}</span></label>
-      <div class="es-source">${sources(item.number)} ${item.label ? `<span>${names[item.label]}</span>` : ''}</div>
+      <div class="es-source">${sources(item.number)} ${item.label ? `<span>${names[item.label]}</span>` : ''}
+      <button type="button" data-pin="${item.number}" class="es-link"></button>
+      <button type="button" data-exclude="${item.number}" class="es-link"></button></div>
       </article>`).join('') || `<p class="quiet">${tr('没有匹配的内容，请核对范围或换个关键词。','Check the selected sources or try other keywords.')}</p>`;
-    tools.querySelector('[data-clear]')!.addEventListener('click', () => { chosen.clear(); update(); });
+    tools.querySelector('[data-clear]')!.addEventListener('click', () => { pins.clear(); excluded.clear(); auto.checked = false; list(); });
     tools.querySelector('[data-all]')!.addEventListener('click', () => {
-      chosen.clear();
-      for (const m of matches) { if (chosen.size === 8) break; chosen.add(m.number); }
-      update();
+      for (const {row} of ranked) {
+        if (pins.size >= 8) break;
+        if (!excluded.has(row.number)) pins.add(row.number);
+      }
+      list();
     });
     update();
   }
 
   function update() {
     for (const box of results.querySelectorAll<HTMLInputElement>('input')) {
-      box.checked = chosen.has(Number(box.value));
-      box.disabled = !box.checked && chosen.size >= 8;
+      const n = Number(box.value);
+      const row = box.closest('article')!;
+      box.checked = chosen.has(n);
+      const pin = row.querySelector<HTMLButtonElement>('[data-pin]')!;
+      const exclude = row.querySelector<HTMLButtonElement>('[data-exclude]')!;
+      pin.disabled = box.disabled = !box.checked && (chosen.size >= 8 || pins.size >= 8);
+      pin.textContent = pins.has(n) ? tr('取消置顶','Unpin') : tr('置顶','Pin');
+      exclude.textContent = excluded.has(n) ? tr('恢复','Restore') : tr('排除','Exclude');
+      row.classList.toggle('es-excluded',excluded.has(n));
     }
     status.textContent = '';
     controls();
@@ -121,6 +156,17 @@ export function mountSearch(root: HTMLElement, { id, data, local, tr, names, hea
   root.addEventListener('click', event => {
     const button = (event.target as HTMLElement).closest('button');
     if (!button || pending) return;
+    const n = Number(button.dataset.pin || button.dataset.exclude);
+    if (n && !stale) {
+      if (button.dataset.pin) {
+        if (pins.has(n)) pins.delete(n);
+        else if (pins.size < 8) { pins.add(n); excluded.delete(n); }
+      } else if (excluded.has(n)) excluded.delete(n);
+      else { excluded.add(n); pins.delete(n); }
+      list();
+      results.querySelector<HTMLButtonElement>(`[data-${button.dataset.pin?'pin':'exclude'}="${n}"]`)?.focus({preventScroll:true});
+      return;
+    }
     if (button.dataset.tag) { query.value = button.dataset.tag; list(); }
     if (button.dataset.ref) {
       const ref = Number(button.dataset.ref);
@@ -131,13 +177,16 @@ export function mountSearch(root: HTMLElement, { id, data, local, tr, names, hea
       box?.focus();
     }
   });
-  notes.onchange = files.onchange = query.oninput = list;
-  question.oninput = () => { if (answer) list(); else controls(); };
+  auto.onchange = query.oninput = list;
+  notes.onchange = files.onchange = list;
+  question.oninput = () => { if (answer || auto.checked) { list(); results.scrollTop = 0; } else controls(); };
   results.onchange = e => {
     const box = e.target as HTMLInputElement;
-    if (box.checked && chosen.size < 8) chosen.add(Number(box.value));
-    else chosen.delete(Number(box.value));
-    update();
+    const n = Number(box.value);
+    if (box.checked && pins.size < 8) { pins.add(n); excluded.delete(n); }
+    else { pins.delete(n); excluded.add(n); }
+    list();
+    results.querySelector<HTMLInputElement>(`input[value="${n}"]`)?.focus({preventScroll:true});
   };
   async function cancel() {
     if (!pending || stopping) return;
@@ -173,6 +222,13 @@ export function mountSearch(root: HTMLElement, { id, data, local, tr, names, hea
       status.textContent = tr('回答已生成，点击编号核对原文。','Answer ready. Select a citation to check its source.');
     } catch (err) {
       if (pending !== request || stopping) return;
+      if (String(err) === 'stale' || String(err) === 'destination') {
+        stale = true;
+        answer = undefined;
+        results.replaceChildren();
+        tools.replaceChildren();
+        chosen.clear();
+      }
       const errors: Record<string,string> = {
         citation:tr('回答缺少有效引用，请重试。','No valid citations. Try again.'),
         large:tr('所选内容过长，请减少摘录。','Choose fewer excerpts.'),

@@ -34,6 +34,8 @@ In meeting setup, use the existing segmented control for the entire series or a 
 
 In **Ask materials**, keep the series selector and numbered approved sources in the rail. Show the answer above the selected excerpt, with a timestamp and a text badge for its status. Keep the question field and destination visible while scrolling. Blue citation buttons select an exact passage. Amber flags incomplete evidence or keyword-only matches. Clear the question and answer when switching series.
 
+In **Search & ask**, rank passages as the question changes. Keep pins first, explicit exclusions visible, and the question, checked references and local destination together. Use a text warning for date discrepancies or missing support. Keep a manual mode.
+
 ## Acceptance
 
 Use synthetic sessions with distinct IDs and long labels. Exercise 340, 400 and 520px overlays, light and dark, plus the 760px minimum preferences window. Verify keyboard and pointer resizing, pending requests, archive navigation, empty states and failures. Browser results do not establish macOS capture permissions, microphone behavior or native signing.
