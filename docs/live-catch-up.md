@@ -7,8 +7,15 @@ Use the buttons below the transcript divider in an active or paused meeting. The
 | Last 5 min | Current call only, with **Transcript** selected | Same as `/catchup 5`. The button shows Local or Cloud. |
 | Next question | A recent caption and a selected material excerpt when available | Local question templates. Review each excerpt separately. |
 | Open actions | Recent action phrases and selected task lines, including open work from the attached brief | Local candidates for review. Check the owner, date and completion status. |
+| Hints | Recent call turns (when **Transcript** is enabled) and approved decision or open-work lines from mounted materials | Local rule matching only (off by default per meeting). Verify every quote. |
 
 The last two tools show up to three excerpts per source group. Call times are offsets from the meeting start. Project references use the mounted title and may include the original meeting markers. Turning off **Transcript** clears the local result and leaves only attached material available. Choose the active shortcut again to return to the previous answer. These tools do not search the archive, infer missing commitments or modify the task list.
+
+## Opt-in proactive hints
+
+Choose **Hints** in the shortcut bar to turn on quiet, per-meeting hints for possible contradictions against approved decision lines, objections or risks, and open questions. **Hints** starts turned off for every meeting and stays strictly local: it does not invoke a model, send outbound data, speak into the call, post messages, or modify the project brief.
+
+Because matching uses bounded local rules (last 5 minutes, up to 30 turns, and capped material scans), contradictions are always marked **Verify**, and unlinked objections or questions are marked **Unverified** or **No match**. Dismissing a hint keeps it hidden for the rest of the meeting. Snoozing hides a hint for 5 minutes and re-checks whether it is still valid when the timer expires. Changing mounted materials, unchecking **Transcript**, switching meetings, or ending the call clears stale cards immediately and drops outdated responses.
 
 In the overlay, leave **Transcript** enabled and enter `/catchup 5` in the question field. Use a whole number from 1 to 30. The shorter `/catchup` and “Catch me up” both request five minutes. The Chinese equivalents include “快速回顾” and “回顾最近 5 分钟”.
 

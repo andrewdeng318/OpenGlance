@@ -22,6 +22,8 @@ Try a call with synthetic audio on a Mac. Can you record both sides without shar
 
 [#38](https://github.com/andrewdeng318/OpenGlance/issues/38) · [Use the in-call shortcuts](docs/live-catch-up.md) for a five-minute recap, a suggested question or open actions with separate call and project excerpts.
 
+[#87](https://github.com/andrewdeng318/OpenGlance/issues/87) · [Opt-in live hints](docs/live-catch-up.md#opt-in-proactive-hints) for possible contradictions against approved decision lines, objections and open questions. Off by default per meeting, local rule matching only, with dismiss, 5-minute snooze, disable, and immediate clear on scope or transcript changes. Never calls a model, speaks, posts, or modifies the brief.
+
 [Prepare a meeting #32](https://github.com/andrewdeng318/OpenGlance/issues/32) and [protect a recording #33](https://github.com/andrewdeng318/OpenGlance/issues/33) share one [opt-in setting](docs/guide.md#call-reminders). A local activity check offers a choice at each end of a call. Recording and saving always require a user action. See the issues for verification and supported apps.
 
 ## Meeting preparation and record ownership

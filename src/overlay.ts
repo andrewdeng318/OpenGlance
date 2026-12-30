@@ -1,7 +1,7 @@
 import './styles/tokens.css';
 import './styles/app.css';
 import './styles/dictation.css';
-import { api, type CaptionMode } from './lib/api';
+import { api, type CaptionMode, type Suggestion } from './lib/api';
 import { editMaterials, syncMaterials } from './lib/live-materials';
 import { formatSpeakerLabel, openSpeakerDialog } from './lib/speakers';
 import { applyAppearance, esc, renderSafeMarkdown } from './lib/dom';
@@ -326,6 +326,274 @@ function clearCues() {
   cueMessage='';
 }
 
+const HINT_SNOOZE_MS = 5 * 60 * 1000;
+const HINT_REFRESH_MS = 450;
+let hintEnabled = false;
+let hintViewOpen = false;
+let hintEpoch = 0;
+let hintRows: Suggestion[] = [];
+let hintMessage = '';
+const hintDismissed = new Set<string>();
+const hintSnoozed = new Map<string, number>();
+let hintRefreshTimer: ReturnType<typeof setTimeout> | undefined;
+let hintSnoozeTimer: ReturnType<typeof setTimeout> | undefined;
+
+function clearHintTimers(): void {
+  if (hintRefreshTimer !== undefined) {
+    clearTimeout(hintRefreshTimer);
+    hintRefreshTimer = undefined;
+  }
+  if (hintSnoozeTimer !== undefined) {
+    clearTimeout(hintSnoozeTimer);
+    hintSnoozeTimer = undefined;
+  }
+}
+
+function purgeExpiredSnoozes(now = Date.now()): boolean {
+  let removed = false;
+  for (const [id, until] of hintSnoozed) {
+    if (until <= now) {
+      hintSnoozed.delete(id);
+      removed = true;
+    }
+  }
+  return removed;
+}
+
+function visibleHints(now = Date.now()): Suggestion[] {
+  purgeExpiredSnoozes(now);
+  return hintRows.filter((item) => !hintDismissed.has(item.id) && !hintSnoozed.has(item.id));
+}
+
+function activeSnoozedCount(now = Date.now()): number {
+  purgeExpiredSnoozes(now);
+  return hintRows.filter((item) => !hintDismissed.has(item.id) && hintSnoozed.has(item.id)).length;
+}
+
+function disableHints(): void {
+  ++hintEpoch;
+  clearHintTimers();
+  hintEnabled = false;
+  hintViewOpen = false;
+  hintRows = [];
+  hintMessage = '';
+}
+
+function resetHints(): void {
+  disableHints();
+  hintDismissed.clear();
+  hintSnoozed.clear();
+}
+
+function isHintSessionReady(snap: AppSnapshot | null): snap is AppSnapshot {
+  return Boolean(
+    snap &&
+      ['active', 'paused'].includes(snap.sessionPhase) &&
+      !state.pendingSnapshot &&
+      state.aiStatus !== 'queued' &&
+      state.aiStatus !== 'streaming'
+  );
+}
+
+function scheduleSnoozeWake(): void {
+  if (hintSnoozeTimer !== undefined) {
+    clearTimeout(hintSnoozeTimer);
+    hintSnoozeTimer = undefined;
+  }
+  if (!hintEnabled || hintSnoozed.size === 0) return;
+  const now = Date.now();
+  let earliest = Infinity;
+  for (const until of hintSnoozed.values()) {
+    if (until > now && until < earliest) earliest = until;
+  }
+  if (!Number.isFinite(earliest)) return;
+  hintSnoozeTimer = setTimeout(() => {
+    hintSnoozeTimer = undefined;
+    if (!purgeExpiredSnoozes() || !hintEnabled) return;
+    void refreshHints(false);
+  }, Math.max(250, Math.min(earliest - now, HINT_SNOOZE_MS)));
+}
+
+function scheduleHintRefresh(): void {
+  if (!hintEnabled || !isHintSessionReady(state.snapshot)) return;
+  if (hintRefreshTimer !== undefined) clearTimeout(hintRefreshTimer);
+  hintRefreshTimer = setTimeout(() => {
+    hintRefreshTimer = undefined;
+    void refreshHints(false);
+  }, HINT_REFRESH_MS);
+}
+
+function onHintScopeChanged(): void {
+  ++hintEpoch;
+  if (hintRefreshTimer !== undefined) {
+    clearTimeout(hintRefreshTimer);
+    hintRefreshTimer = undefined;
+  }
+  hintRows = [];
+  hintMessage = '';
+  if (hintEnabled && isHintSessionReady(state.snapshot)) {
+    void refreshHints(false);
+  }
+}
+
+async function refreshHints(focusToggle = false): Promise<void> {
+  const snap = state.snapshot;
+  if (!hintEnabled || !isHintSessionReady(snap)) return;
+  const epoch = ++hintEpoch;
+  const includeTranscript = state.includeTranscript;
+  const scope = snap.questionScope;
+  try {
+    const rows = await api.liveSuggestions(includeTranscript, scope);
+    if (epoch !== hintEpoch || !hintEnabled) return;
+    hintRows = rows;
+    hintMessage = '';
+    purgeExpiredSnoozes();
+    scheduleSnoozeWake();
+    if (hintViewOpen) {
+      renderAnswerBody();
+      if (focusToggle) {
+        document.querySelector<HTMLButtonElement>('[data-hint-toggle]')?.focus({ preventScroll: true });
+      }
+    }
+  } catch {
+    if (epoch !== hintEpoch || !hintEnabled) return;
+    hintRows = [];
+    hintMessage =
+      snap.settings.language === 'zh'
+        ? '会议或资料已变化，请重试。'
+        : 'The meeting or materials changed. Try again.';
+    if (hintViewOpen) renderAnswerBody();
+  }
+}
+
+function renderHintCards(pane: HTMLElement, snap: AppSnapshot): void {
+  const zh = snap.settings.language === 'zh';
+  const head = document.createElement('div');
+  head.className = 'hint-head';
+  const info = document.createElement('span');
+  info.textContent = zh
+    ? '本机线索 · 不自动发送或改简报'
+    : 'Local hints · Never sent or saved to the brief';
+  const off = document.createElement('button');
+  off.type = 'button';
+  off.className = 'btn btn-xs';
+  off.textContent = zh ? '关闭' : 'Turn off';
+  off.onclick = () => {
+    disableHints();
+    renderAnswerBody();
+  };
+  head.append(info, off);
+  pane.append(head);
+
+  if (hintMessage) {
+    const warning = document.createElement('div');
+    warning.className = 'notice notice-amber';
+    warning.textContent = hintMessage;
+    pane.append(warning);
+    return;
+  }
+
+  const shown = visibleHints();
+  const snoozedCount = activeSnoozedCount();
+  if (!shown.length) {
+    const empty = document.createElement('div');
+    empty.className = 'muted-small';
+    empty.textContent = snoozedCount
+      ? zh
+        ? `当前无待处理提示 · 已暂缓 ${snoozedCount} 条`
+        : `No active hints · ${snoozedCount} snoozed`
+      : zh
+        ? '当前无新的冲突、异议或待确认问题。'
+        : 'No possible conflicts, objections, or open questions right now.';
+    pane.append(empty);
+    if (snoozedCount) {
+      const restore = document.createElement('button');
+      restore.type = 'button';
+      restore.className = 'btn btn-xs';
+      restore.textContent = zh ? '恢复暂缓' : 'Show snoozed';
+      restore.onclick = () => {
+        hintSnoozed.clear();
+        void refreshHints(false);
+      };
+      pane.append(restore);
+    }
+    return;
+  }
+
+  const list = document.createElement('div');
+  list.className = 'hint-list';
+  for (const item of shown) {
+    const card = document.createElement('div');
+    card.className = `hint-card is-${item.kind}`;
+    const top = document.createElement('div');
+    top.className = 'hint-top';
+    const badge = document.createElement('span');
+    badge.className = 'hint-badge';
+    if (item.kind === 'contradiction') {
+      badge.textContent = zh ? '可能冲突 · 请核对' : 'Possible conflict · Verify';
+    } else if (item.kind === 'objection') {
+      badge.textContent = item.sourceQuote
+        ? zh
+          ? '异议或风险 · 请核对'
+          : 'Objection or risk · Verify'
+        : zh
+          ? '异议或风险 · 未找到匹配资料'
+          : 'Objection or risk · Unverified';
+    } else {
+      badge.textContent = item.sourceQuote
+        ? zh
+          ? '待确认问题'
+          : 'Open question'
+        : zh
+          ? '待确认问题 · 未匹配资料'
+          : 'Open question · No match';
+    }
+    top.append(badge);
+    if (item.callRef) {
+      const meta = document.createElement('span');
+      meta.className = 'hint-meta';
+      meta.textContent = (zh ? '本次会议 · ' : 'Current call · ') + item.callRef;
+      top.append(meta);
+    }
+    card.append(top);
+    if (item.callQuote) {
+      const q = document.createElement('div');
+      q.className = 'hint-quote';
+      q.textContent = item.callQuote;
+      card.append(q);
+    }
+    if (item.sourceQuote) {
+      const s = document.createElement('div');
+      s.className = 'hint-source';
+      s.textContent = (item.sourceRef ? `${item.sourceRef}: ` : '') + item.sourceQuote;
+      card.append(s);
+    }
+    const acts = document.createElement('div');
+    acts.className = 'hint-actions';
+    const dismiss = document.createElement('button');
+    dismiss.type = 'button';
+    dismiss.className = 'btn btn-xs';
+    dismiss.textContent = zh ? '忽略' : 'Dismiss';
+    dismiss.onclick = () => {
+      hintDismissed.add(item.id);
+      renderAnswerBody();
+    };
+    const snooze = document.createElement('button');
+    snooze.type = 'button';
+    snooze.className = 'btn btn-xs';
+    snooze.textContent = zh ? '暂缓 5 分钟' : 'Snooze 5 min';
+    snooze.onclick = () => {
+      hintSnoozed.set(item.id, Date.now() + HINT_SNOOZE_MS);
+      scheduleSnoozeWake();
+      renderAnswerBody();
+    };
+    acts.append(dismiss, snooze);
+    card.append(acts);
+    list.append(card);
+  }
+  pane.append(list);
+}
+
 function liveTools(pane:HTMLElement, snap:AppSnapshot) {
   const zh=snap.settings.language==='zh';
   const bar=document.createElement('div');
@@ -358,6 +626,7 @@ function liveTools(pane:HTMLElement, snap:AppSnapshot) {
       fail(zh?'请勾选「附带转写」后再回顾本场会议。':'Enable Transcript to recap this meeting.');
       return;
     }
+    hintViewOpen = false;
     clearCues();
     const epoch=cueEpoch;
     try {
@@ -368,6 +637,7 @@ function liveTools(pane:HTMLElement, snap:AppSnapshot) {
   });
   const open=async(tasks:boolean)=>{
     const close=cueView?.tasks===tasks;
+    hintViewOpen = false;
     clearCues();
     if(close){renderAnswerBody();return;}
     const epoch=cueEpoch;
@@ -383,6 +653,30 @@ function liveTools(pane:HTMLElement, snap:AppSnapshot) {
   };
   use(next,local,()=>void open(false),cueView?.tasks===false);
   use(actions,local,()=>void open(true),cueView?.tasks===true);
+  const hintCount = hintEnabled ? visibleHints().length : 0;
+  const hintLabel = (zh ? '主动提示' : 'Hints') + (hintCount ? ` · ${hintCount}` : '');
+  const hintBtn = document.createElement('button');
+  hintBtn.type = 'button';
+  hintBtn.className = 'btn btn-xs';
+  hintBtn.dataset.hintToggle = '1';
+  hintBtn.title = zh
+    ? '默认关闭。仅在本机提示可能的冲突、异议与待确认问题'
+    : 'Off by default. Local-only hints for possible conflicts, objections, and open questions';
+  hintBtn.textContent = hintLabel;
+  hintBtn.setAttribute('aria-pressed', String(hintEnabled && hintViewOpen));
+  hintBtn.onclick = () => {
+    if (hintEnabled && hintViewOpen) {
+      disableHints();
+      renderAnswerBody();
+      return;
+    }
+    clearCues();
+    hintEnabled = true;
+    hintViewOpen = true;
+    renderAnswerBody();
+    void refreshHints(true);
+  };
+  bar.append(hintBtn);
   pane.append(bar);
   if (cueMessage) {
     const warning=document.createElement('div');
@@ -419,6 +713,7 @@ function liveTools(pane:HTMLElement, snap:AppSnapshot) {
 
 function answerViewKey(): string {
   if (cueView) return 'cue:'+cueView.epoch;
+  if (hintViewOpen && hintEnabled) return 'hints:active';
   if (state.aiStatus === 'streaming') return `stream:${state.activeRequestId ?? ''}`;
   if (state.aiStatus === 'queued') return `queued:${state.activeRequestId ?? ''}`;
   const ans = currentAnswer();
@@ -783,6 +1078,10 @@ function renderAnswerContent(pane: HTMLElement): void {
   if (!isBusy && !state.pendingSnapshot && ['active','paused'].includes(state.snapshot.sessionPhase)) {
     liveTools(pane,state.snapshot);
     if(cueView)return;
+    if (hintViewOpen && hintEnabled) {
+      renderHintCards(pane, state.snapshot);
+      return;
+    }
   }
 
   if (state.aiStatus === 'queued') {
@@ -1429,6 +1728,7 @@ function render(): void {
     if (incTx) incTx.checked = checked;
     state.includeTranscript = checked;
     clearCues();
+    onHintScopeChanged();
     renderAnswerBody();
     if (snapTx) snapTx.checked = checked;
     const scope = document.getElementById('snap-tx-scope');
@@ -1443,6 +1743,7 @@ function render(): void {
     const question = input?.value.trim() ?? '';
     if (!question || isBusy || isSaving || state.pendingSnapshot || state.snapshot?.sessionId !== snap.sessionId) return;
     clearCues();
+    hintViewOpen = false;
     state.questionDraft = '';
     if (input) input.value = '';
     state.streamingError = null;
@@ -1863,6 +2164,7 @@ async function boot(): Promise<void> {
       state.txHiddenBelow = true;
     }
     renderTranscriptRows(undefined, append);
+    if (hintEnabled) scheduleHintRefresh();
   });
 
   await api.onAiState((payload) => {
@@ -1872,6 +2174,8 @@ async function boot(): Promise<void> {
     }
     if (payload.status === 'queued') {
       clearCues();
+      hintViewOpen = false;
+      clearHintTimers();
       state.activeRequestId = payload.requestId;
       state.aiStatus = 'queued';
       state.streamingText = '';
@@ -1931,6 +2235,8 @@ function syncFromSnapshot(snap: AppSnapshot): void {
   if (!['active','paused'].includes(snap.sessionPhase) || sessionChanged || snap.pendingSnapshotId ||
       snap.aiStatus==='queued' || snap.aiStatus==='streaming' ||
       JSON.stringify(state.snapshot?.questionScope)!==JSON.stringify(snap.questionScope)) clearCues();
+  const prevScopeJson = JSON.stringify(state.snapshot?.questionScope);
+  const prevIncludeTx = state.includeTranscript;
   if (sessionChanged || snap.sessionPhase !== 'active' || snap.captionEpoch !== state.snapshot?.captionEpoch) {
     ++captionSequence;
     captionPending = false;
@@ -1939,6 +2245,14 @@ function syncFromSnapshot(snap: AppSnapshot): void {
   }
   state.includeTranscript = transcriptChoice(state.snapshot, snap, state.includeTranscript);
   state.snapshot = snap;
+  if (sessionChanged || !['active', 'paused'].includes(snap.sessionPhase)) {
+    resetHints();
+  } else if (snap.pendingSnapshotId || snap.aiStatus === 'queued' || snap.aiStatus === 'streaming') {
+    hintViewOpen = false;
+    clearHintTimers();
+  } else if (prevScopeJson !== JSON.stringify(snap.questionScope) || prevIncludeTx !== state.includeTranscript) {
+    onHintScopeChanged();
+  }
   state.micStatus = snap.micStatus;
   state.sysStatus = snap.sysStatus;
   state.segments = snap.segments;

@@ -1098,6 +1098,18 @@ async fn live_cues(
 }
 
 #[tauri::command]
+async fn live_suggestions(
+    window: WebviewWindow,
+    state: State<'_, Arc<AppState>>,
+    scope: ai::QuestionScope,
+    include_transcript: bool,
+) -> Result<Vec<ai::live_cues::Suggestion>, String> {
+    require_overlay_window(&window)?;
+    let guard = state.inner.lock().await;
+    ai::live_cues::suggestions(&guard, &scope, include_transcript, chrono::Utc::now())
+}
+
+#[tauri::command]
 async fn ask_question(
     app: AppHandle,
     window: WebviewWindow,
@@ -1750,6 +1762,7 @@ pub fn run() {
             speakers::edit_speaker,
             ask_question,
             live_cues,
+            live_suggestions,
             capture_snapshot,
             get_pending_snapshot,
             discard_pending_snapshot,
