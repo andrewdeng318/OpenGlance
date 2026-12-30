@@ -3,6 +3,7 @@ import './styles/app.css';
 import './styles/dictation.css';
 import { api, type CaptionMode } from './lib/api';
 import { editMaterials, syncMaterials } from './lib/live-materials';
+import { formatSpeakerLabel, openSpeakerDialog } from './lib/speakers';
 import { applyAppearance, esc, renderSafeMarkdown } from './lib/dom';
 import { formatAnswerError, formatArchiveOutcome, getDict } from './lib/i18n';
 import { annotate } from './lib/annotations';
@@ -996,41 +997,20 @@ function showCaptionOptions(anchor: HTMLElement, snap: AppSnapshot) {
 function editSpeaker(snap: AppSnapshot, id: string, time: string) {
   const session = snap.sessionId;
   if (!session) return;
-  const zh = snap.settings.language === 'zh';
-  const selected = Number(snap.speakerNames[id]?.split(' ')[1]) || snap.speakerHints[id] || 0;
-  const menu = document.createElement('dialog');
-  menu.className = 'caption-menu speaker-menu';
-  menu.setAttribute('aria-labelledby', 'speaker-title');
-  menu.innerHTML = `<form method="dialog">
-    <strong id="speaker-title">${zh ? '校正本段发言人' : 'Label this turn'} · ${esc(time)}</strong>
-    <small>${zh ? '建议编号仅在同一音频片段内有效，跨片段可能重排。请核对后再保存。' :
-      'Suggestions can restart with each audio clip. Confirm the number for this meeting.'}</small>
-    <div class="speaker-choices">${[1,2,3,0].map(n => `<button type="button" data-speaker="${n}">
-      ${n ? (zh ? '发言人 ' : 'Speaker ') + n : zh ? '不标注' : 'Unlabeled'}</button>`).join('')}</div>
-    <select aria-label="${zh ? '其他编号' : 'Other number'}"><option value="">${zh ? '其他编号' : 'Other number'}</option>
-      ${Array.from({length:13}, (_,i) => `<option value="${i+4}">${zh ? '发言人' : 'Speaker'} ${i+4}</option>`).join('')}</select>
-    <small>${zh ? '不识别身份，不推断负责人。' : 'No identity or assignment is inferred.'}</small>
-    <div class="speaker-choices"><button value="cancel">${zh ? '取消' : 'Cancel'}</button>
-      <button class="apply" value="apply">${zh ? '应用编号' : 'Apply label'}</button></div></form>`;
-  const more = menu.querySelector('select')!;
-  const buttons = menu.querySelectorAll<HTMLButtonElement>('[data-speaker]');
-  let number = selected;
-  function choose(n: number) {
-    number = n;
-    buttons.forEach(b => b.setAttribute('aria-pressed', String(Number(b.dataset.speaker) === n)));
-    more.value = n > 3 ? String(n) : '';
-  }
-  buttons.forEach(b => b.onclick = () => choose(Number(b.dataset.speaker)));
-  more.onchange = () => choose(Number(more.value));
-  choose(selected);
-  menu.onclose = async () => {
-    menu.remove();
-    if (menu.returnValue !== 'apply' || session !== state.snapshot?.sessionId) return;
-    try { await api.liveSpeaker(session, null, id, number || null); }
-    catch { setNotice(zh ? '未能更新本段编号。' : 'Could not update this label.', 'amber'); render(); }
-  };
-  document.body.appendChild(menu);
-  menu.showModal();
+  openSpeakerDialog({
+    sessionId: session,
+    saved: false,
+    segments: state.segments,
+    segmentId: id,
+    time,
+    speakerNames: snap.speakerNames ?? {},
+    speakerHints: snap.speakerMode ? (snap.speakerHints ?? {}) : {},
+    speakerOverlaps: snap.speakerMode ? (snap.speakerOverlaps ?? []) : [],
+    zh: snap.settings.language === 'zh',
+    isStillCurrent: () => session === state.snapshot?.sessionId,
+    onDone: (msg) => setNotice(msg),
+    onError: (msg) => setNotice(msg, 'amber'),
+  });
 }
 
 function renderTranscriptRows(restoreScrollTop?: number, append = false): void {
@@ -1057,17 +1037,34 @@ function renderTranscriptRows(restoreScrollTop?: number, append = false): void {
     const snap = state.snapshot;
     const zh = snap.settings.language === 'zh';
     const name = snap.speakerNames?.[seg.segmentId];
-    const hint = snap.speakerMode && snap.speakerHints?.[seg.segmentId];
+    const overlap = snap.speakerMode && !name && (snap.speakerOverlaps ?? []).includes(seg.segmentId);
+    const hint = snap.speakerMode && !name && !overlap && snap.speakerHints?.[seg.segmentId];
+    const srcLabel = seg.channel === 'system_audio' ? d.ovSys : d.ovMic;
     const ch = document.createElement('button');
     ch.type = 'button';
     ch.className = 'tx-channel';
-    ch.textContent = name ? (zh ? name.replace(/^Speaker /, '发言人 ') : name) :
-      hint ? (zh ? '发言人 ' : 'Speaker ') + hint + '?' : seg.channel === 'system_audio' ? d.ovSys : d.ovMic;
-    if (name || hint) ch.classList.add(name ? 'confirmed' : 'suggested');
-    ch.title = (seg.channel === 'system_audio' ? d.chSys : d.chMic) + (zh ? ' · 校正发言人' : ' · Edit speaker');
+    ch.textContent = name
+      ? formatSpeakerLabel(name, zh)
+      : overlap
+        ? (zh ? '重叠未知' : 'Overlap?')
+        : hint
+          ? (zh ? '发言人 ' : 'Speaker ') + hint + '?'
+          : srcLabel;
+    if (name) ch.classList.add('confirmed');
+    else if (overlap) ch.classList.add('overlap');
+    else if (hint) ch.classList.add('suggested');
+    ch.title = (seg.channel === 'system_audio' ? d.chSys : d.chMic) + (overlap
+      ? (zh ? ' · 重叠未知，已锁定' : ' · Overlap unknown, locked')
+      : (zh ? ' · 管理发言人' : ' · Manage speaker'));
     ch.disabled = !['active','paused'].includes(snap.sessionPhase);
     ch.setAttribute('aria-haspopup', 'dialog');
     ch.onclick = () => editSpeaker(snap, seg.segmentId, ch.querySelector('time')?.textContent ?? '');
+    if (name || hint || overlap) {
+      const src = document.createElement('span');
+      src.className = 'tx-src';
+      src.textContent = srcLabel;
+      ch.appendChild(src);
+    }
     if (seg.timestamp) {
       const time = document.createElement('time');
       time.textContent = new Date(seg.timestamp).toLocaleTimeString('en-GB', { hour12: false });
@@ -1369,9 +1366,16 @@ function render(): void {
     if (!snap.sessionId) return;
     try {
       await api.liveSpeaker(snap.sessionId, !snap.speakerMode, null, null);
-      if (!snap.speakerMode) setNotice(zh ? '本地服务支持时显示临时编号。点击每段左侧可核对，跨片段编号可能变化。' :
-        'Local speech support required. Click a label to review it. Numbers may restart per clip.');
-    } catch { setNotice(zh ? '未能切换发言人区分。' : 'Could not switch speaker suggestions.', 'amber'); }
+      if (!snap.speakerMode) {
+        setNotice(zh
+          ? '本地流式区分已开启。点击左侧可确认、重命名、拆分或合并；重叠片段保持未知。'
+          : 'Local streaming diarization active. Click a label to confirm, rename, split, or merge. Overlaps stay unknown.');
+      }
+    } catch (err) {
+      setNotice(err === 'unavailable'
+        ? (zh ? '本机流式说话人模型不可用，普通转写不受影响。' : 'Local speaker diarization model unavailable. Ordinary transcription is unaffected.')
+        : (zh ? '未能切换发言人区分。' : 'Could not switch speaker suggestions.'), 'amber');
+    }
     if (snap.sessionId === state.snapshot?.sessionId) render();
   });
   document.getElementById('ov-captions')?.addEventListener('click', e => showCaptionOptions(e.currentTarget as HTMLElement, snap));
@@ -1822,9 +1826,17 @@ async function boot(): Promise<void> {
     const pane = document.getElementById('ov-transcript');
     if (pane && state.autoScrollTx) setScrollTopSafe(pane, pane.scrollHeight, 'tx');
   });
-  await api.onTranscriptSegment((seg, sessionId, hint) => {
+  await api.onTranscriptSegment((seg, sessionId, hint, overlap) => {
     if (!sessionId || state.snapshot?.sessionId !== sessionId || state.segments.some(s => s.segmentId === seg.segmentId)) return;
-    if (hint && state.snapshot.speakerMode) state.snapshot.speakerHints[seg.segmentId] = hint;
+    if (state.snapshot.speakerMode) {
+      if (overlap) {
+        state.snapshot.speakerOverlaps ??= [];
+        if (!state.snapshot.speakerOverlaps.includes(seg.segmentId)) state.snapshot.speakerOverlaps.push(seg.segmentId);
+        delete state.snapshot.speakerHints[seg.segmentId];
+      } else if (hint) {
+        state.snapshot.speakerHints[seg.segmentId] = hint;
+      }
+    }
     const last = state.segments.at(-1);
     const append = !last || Date.parse(seg.timestamp) >= Date.parse(last.timestamp);
     if (append) {

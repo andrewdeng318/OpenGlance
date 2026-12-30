@@ -862,10 +862,26 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
 #ov-speakers, #ov-captions { font-size: 11px; min-height: 20px; padding: 1px 7px; }
 #ov-speakers[aria-pressed=true], .tx-channel.suggested, .tx-channel:hover:not(:disabled) { background: var(--accent-soft); color: var(--accent-text); }
 .tx-channel.confirmed { color: var(--accent-text); }
-.caption-menu.speaker-menu { inset: 0; margin: auto; }
+.tx-channel.overlap { background: var(--rose-soft, #fdecec); color: var(--rose-text, #b42318); }
+.tx-src { display: block; font-size: 9px; font-weight: 400; color: var(--text-3); line-height: 1.2; }
+.caption-menu.speaker-menu { inset: 0; margin: auto; width: min(320px, 94vw); }
+.speaker-meta { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0 6px; }
+.speaker-suggestion { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 5px 7px; border-radius: 6px; background: var(--accent-soft); color: var(--accent-text); margin: 4px 0; }
+.speaker-field { display: grid; gap: 3px; margin: 6px 0; font-size: 11px; color: var(--text-2); }
+.speaker-field input[type=text] { width: 100%; border: 1px solid var(--win-border); border-radius: 6px; padding: 4px 7px; background: var(--win-bg-solid); color: var(--text-1); font: inherit; font-size: 12px; }
+.speaker-scope { display: flex; align-items: flex-start; gap: 5px; margin: 4px 0; font-size: 11px; color: var(--text-1); cursor: pointer; }
+.speaker-merge-hint { display: block; color: var(--accent-text); margin: 3px 0; }
+.speaker-extra { margin: 6px 0; padding: 5px 7px; border: 1px solid var(--win-divider); border-radius: 6px; }
+.speaker-extra summary { cursor: pointer; font-size: 11px; color: var(--text-2); }
+.speaker-split-preview { display: grid; gap: 3px; margin: 4px 0 6px; font-size: 11px; color: var(--text-2); }
+.speaker-actions { display: flex; flex-wrap: wrap; gap: 4px; justify-content: flex-end; margin-top: 8px; }
 .speaker-choices { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin: 6px 0; }
 .speaker-menu .speaker-choices button, .speaker-menu select { width: 100%; border: 1px solid var(--win-border); }
 .speaker-menu button.apply { background: var(--accent); color: white; text-align: center; }
+.speaker-groups { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 8px 0 4px; }
+.meeting-speaker-btn { display: block; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.meeting-speaker-btn.confirmed { color: var(--accent-text); font-weight: 600; }
+.meeting-speaker-btn:hover { text-decoration: underline; text-underline-offset: 2px; }
 #ov-captions[aria-pressed=true], .caption-menu button[aria-pressed=true] { background: var(--accent-soft); color: var(--accent-text); border-color: var(--accent-border); }
 .tx-translation { display: block; padding-left: 7px; margin-top: 3px; color: var(--text-2); border-left: 2px solid var(--accent-border); font-size: .94em; }
 .caption-menu { position: fixed; margin: 0; inset: 4px 10px auto auto; width: min(260px, 94vw); max-height: calc(100vh - 10px); padding: 10px; border-radius: 10px; background: var(--win-bg-solid); color: var(--text-1); border: 1px solid var(--win-border); box-shadow: var(--shadow-overlay); font-size: 12px; overflow-wrap: anywhere; }

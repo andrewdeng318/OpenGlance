@@ -1,8 +1,8 @@
 fn main() {
+    use std::env;
+    use std::path::PathBuf;
     #[cfg(target_os = "macos")]
     {
-        use std::env;
-        use std::path::PathBuf;
         use std::process::Command;
 
         println!("cargo:rerun-if-changed=src/platform/capture.m");
@@ -61,6 +61,21 @@ fn main() {
         ] {
             println!("cargo:rustc-link-lib=framework={fw}");
         }
+    }
+    let staged = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap()).join("resources/speakers");
+    println!("cargo:rerun-if-changed=resources/speakers/OpenGlanceSpeakers");
+    println!("cargo:rerun-if-changed=resources/speakers/Sortformer_v2.1.mlmodelc/coremldata.bin");
+    let helper = staged.join("OpenGlanceSpeakers");
+    let weights = staged.join("Sortformer_v2.1.mlmodelc/coremldata.bin");
+    let mut header = [0u8; 16];
+    let mach_o = std::fs::File::open(&helper).ok().is_some_and(|mut file| {
+        use std::io::Read;
+        file.read_exact(&mut header).is_ok()
+            && header[..4] == [0xcf, 0xfa, 0xed, 0xfe]
+            && u32::from_le_bytes(header[12..16].try_into().unwrap()) == 2
+    });
+    if mach_o && weights.is_file() {
+        println!("cargo:rustc-env=OPENGLANCE_SPEAKERS_DIR={}", staged.display());
     }
     tauri_build::build();
 }

@@ -115,3 +115,5 @@ pub struct CapturedFrame {
 pub fn capture_frontmost_window() -> Result<CapturedFrame, String> {
     Err("Single-window snapshot capture is currently implemented for macOS only.".into())
 }
+
+pub(crate) mod speakers;

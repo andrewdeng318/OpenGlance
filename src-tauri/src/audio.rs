@@ -542,6 +542,23 @@ fn process_pcm(
         }
         let mut pending = tasks.clone();
         let wav = encode_wav_16k_mono(samples, input_rate);
+        // Submit in capture order before async STT tasks can reorder chunks.
+        let local_diarizer = {
+            let guard = state.inner.blocking_lock();
+            guard
+                .current_session
+                .as_ref()
+                .filter(|s| {
+                    s.session_id == expected_session_id
+                        && s.live_speakers.enabled
+                        && guard.live().model_mode != ModelMode::Cloud
+                })
+                .and_then(|s| {
+                    let worker = s.live_speakers.worker.as_ref()?;
+                    let rx = worker.submit(channel, wav.get(44..)?)?;
+                    Some((s.live_speakers.epoch, rx))
+                })
+        };
         let st = state.clone();
         let ap = app.clone();
         let sid = expected_session_id.clone();
@@ -550,7 +567,7 @@ fn process_pcm(
             tokio::select! {
                 biased;
                 _ = pending.changed() => {}
-                _ = maybe_transcribe_chunk(ap, st, channel, sid, tok, wav, timestamp, audio_ms) => {}
+                _ = maybe_transcribe_chunk(ap, st, channel, sid, tok, wav, timestamp, audio_ms, local_diarizer) => {}
             }
         });
     };
@@ -759,8 +776,9 @@ async fn maybe_transcribe_chunk(
     wav_bytes: Vec<u8>,
     timestamp: chrono::DateTime<Utc>,
     audio_ms: Option<u64>,
+    mut local_diarizer: Option<(u32, tokio::sync::oneshot::Receiver<Vec<u8>>)>,
 ) {
-    let (mode, cloud_ok, stt_url, stt_model, stt_lang, cloud_stt_provider, speaker_epoch) = {
+    let (mode, cloud_ok, stt_url, stt_model, stt_lang, cloud_stt_provider) = {
         let guard = state.inner.lock().await;
         if !accepts_transcript(&guard, &expected_session_id, channel, &stop_flag) {
             return;
@@ -779,12 +797,10 @@ async fn maybe_transcribe_chunk(
             model,
             guard.live().stt_language.clone(),
             guard.live().cloud_stt_provider.clone(),
-            guard.current_session.as_ref()
-                .filter(|s| s.live_speakers.enabled && guard.live().model_mode != ModelMode::Cloud)
-                .map(|s| s.live_speakers.epoch),
         )
     };
 
+    let chunk_duration_ms = wav_bytes.len().saturating_sub(44) as i64 * 1000 / (2 * TARGET_SAMPLE_RATE as i64);
     let result = async {
         if stt_url.trim().is_empty() || model_empty(&stt_model) {
             return None;
@@ -807,8 +823,9 @@ async fn maybe_transcribe_chunk(
         let endpoint = format!("{}/audio/transcriptions", base_url.trim_end_matches('/'));
 
         let language = speech_language(&mode, &stt_lang);
-        let duration = wav_bytes.len().saturating_sub(44) as i64 * 1000 / (2 * TARGET_SAMPLE_RATE as i64);
-        let separate = speaker_epoch.is_some();
+        let duration = chunk_duration_ms;
+        // Never fall back to clip-local STT speaker IDs as meeting-scoped suggestions.
+        let separate = false;
         // Retry unsupported options only at the original local endpoint.
         let fallback = ((separate || language == Some("auto")) && mode != ModelMode::Cloud)
             .then(|| wav_bytes.clone());
@@ -844,6 +861,20 @@ async fn maybe_transcribe_chunk(
         let json = response.error_for_status().ok()?.json::<serde_json::Value>().await.ok()?;
         crate::speakers::parse(&json, separate, duration)
     }.await;
+    let mut pending_diarizer = None;
+    let (diarizer_epoch, diarizer_frames) = if let Some((epoch, mut rx)) = local_diarizer.take() {
+        match tokio::time::timeout(Duration::from_millis(800), &mut rx).await {
+            Ok(Ok(frames)) => (Some(epoch), Some(frames)),
+            Ok(Err(_)) => (None, None),
+            // Do not stall transcription during first-chunk CoreML warm-up.
+            Err(_) => {
+                pending_diarizer = Some((epoch, rx));
+                (None, None)
+            }
+        }
+    } else {
+        (None, None)
+    };
     let mut guard = state.inner.lock().await;
     if !accepts_transcript(&guard, &expected_session_id, channel, &stop_flag) {
         return;
@@ -864,9 +895,12 @@ async fn maybe_transcribe_chunk(
     };
     let mut start_answer = false;
     let mut ready = Vec::new();
+    let mut deferred_turns: Vec<(String, i64, i64)> = Vec::new();
     let split = turns.len() > 1;
+    let src_slot = crate::speakers::source_slot(channel);
     for turn in turns {
         if turn.text.is_empty() { continue; }
+        let end_ms = turn.end_offset.unwrap_or(chunk_duration_ms).max(turn.offset + 80);
         let mut seg = TranscriptSegment {
             segment_id: Uuid::new_v4().to_string(),
             channel: channel.into(),
@@ -884,22 +918,61 @@ async fn maybe_transcribe_chunk(
         if corrected != seg.text {
             session.original_speech.insert(seg.segment_id.clone(), std::mem::replace(&mut seg.text, corrected));
         }
-        let hint = turn.hint.filter(|_| session.live_speakers.enabled && speaker_epoch == Some(session.live_speakers.epoch));
-        if let Some(number) = hint {
-            session.live_speakers.hints.insert(seg.segment_id.clone(), number);
+        let (hint, overlap) = if let (Some(frames), Some(slot)) = (&diarizer_frames, src_slot)
+            && session.live_speakers.enabled
+            && diarizer_epoch == Some(session.live_speakers.epoch)
+        {
+            crate::speakers::apply_frame_match(session, &seg.segment_id, slot, turn.offset, end_ms, frames)
+        } else {
+            (None, false)
+        };
+        if pending_diarizer.is_some() {
+            deferred_turns.push((seg.segment_id.clone(), turn.offset, end_ms));
         }
         let index = session.segments.partition_point(|s| s.timestamp <= seg.timestamp);
         session.segments.insert(index, seg.clone());
         guard.stt_warned = false;
         if let Some(stream) = &guard.captions { stream.offer(&seg); }
-        ready.push((seg, hint));
+        ready.push((seg, hint, overlap));
     }
     if split { guard.partial_turn = None; }
     drop(guard);
-    for (seg, hint) in ready {
+    for (seg, hint, overlap) in ready {
         let _ = app.emit("transcript-segment", serde_json::json!({
-            "sessionId": expected_session_id, "segment": seg, "speakerHint": hint,
+            "sessionId": expected_session_id, "segment": seg, "speakerHint": hint, "speakerOverlap": overlap,
         }));
+    }
+    if let (Some((epoch, rx)), Some(slot)) = (pending_diarizer, src_slot)
+        && !deferred_turns.is_empty()
+    {
+        let app_bg = app.clone();
+        let state_bg = state.clone();
+        let sid_bg = expected_session_id.clone();
+        tauri::async_runtime::spawn(async move {
+            let Ok(Ok(frames)) = tokio::time::timeout(Duration::from_secs(20), rx).await else { return };
+            let mut guard = state_bg.inner.lock().await;
+            if !matches!(guard.session_phase, SessionPhase::Active | SessionPhase::Paused | SessionPhase::Stopping) {
+                return;
+            }
+            let Some(session) = guard.current_session.as_mut().filter(|s| s.session_id == sid_bg) else { return };
+            if !session.live_speakers.enabled || session.live_speakers.epoch != epoch {
+                return;
+            }
+            let mut updated = false;
+            for (seg_id, start_ms, end_ms) in deferred_turns {
+                if session.segments.iter().any(|s| s.segment_id == seg_id)
+                    && !session.speaker_names.contains_key(&seg_id)
+                    && !session.live_speakers.manual.contains(&seg_id)
+                {
+                    let (h, o) = crate::speakers::apply_frame_match(session, &seg_id, slot, start_ms, end_ms, &frames);
+                    updated |= h.is_some() || o;
+                }
+            }
+            drop(guard);
+            if updated {
+                crate::broadcast_snapshot(&app_bg, &state_bg);
+            }
+        });
     }
     if start_answer {
         // An answer may take much longer than STT. Never include it in the save barrier.

@@ -612,7 +612,9 @@ pub struct ShortcutRegistration {
 pub struct AppSnapshot {
     pub local_speech: bool,
     pub speaker_mode: bool,
+    pub speaker_helper_available: bool,
     pub speaker_hints: HashMap<String,u8>,
+    pub speaker_overlaps: Vec<String>,
     pub speaker_names: HashMap<String,String>,
     pub caption_epoch: u32,
     pub question_scope: crate::ai::QuestionScope,

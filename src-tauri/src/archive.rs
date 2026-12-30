@@ -764,6 +764,59 @@ fn list_sessions_in_dir(dir: &Path) -> Result<Vec<SessionSummary>, String> {
     Ok(items)
 }
 
+pub(crate) fn update_saved_session_in_dir(
+    dir: &Path,
+    session_id: &str,
+    edit: impl FnOnce(&mut SessionRecord) -> Result<(), String>,
+) -> Result<(SessionRecord, Option<String>), String> {
+    if !valid_id(session_id) {
+        return Err("Invalid session ID.".into());
+    }
+    let mut json_path: Option<PathBuf> = None;
+    let mut md_path: Option<PathBuf> = None;
+    for entry in fs::read_dir(dir).map_err(|e| e.to_string())?.flatten() {
+        if !entry.file_type().is_ok_and(|t| t.is_file()) {
+            continue;
+        }
+        let path = entry.path();
+        let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else { continue };
+        if !stem.contains(&session_id[..8]) {
+            continue;
+        }
+        match path.extension().and_then(|s| s.to_str()) {
+            Some("json") => {
+                if let Ok(bytes) = fs::read(&path)
+                    && let Ok(rec) = serde_json::from_slice::<SessionRecord>(&bytes)
+                    && rec.session_id == session_id
+                {
+                    json_path = Some(path);
+                }
+            }
+            Some("md") => {
+                if let Ok(text) = fs::read_to_string(&path)
+                    && text.lines().next().is_some_and(|l| l.trim() == format!("# OpenGlance Session {session_id}"))
+                {
+                    md_path = Some(path);
+                }
+            }
+            _ => {}
+        }
+    }
+    let target = json_path.ok_or_else(|| "Saved JSON session unavailable.".to_string())?;
+    let raw = fs::read(&target).map_err(|e| e.to_string())?;
+    let mut record: SessionRecord = serde_json::from_slice(&raw).map_err(|e| e.to_string())?;
+    edit(&mut record)?;
+    let bytes = serde_json::to_vec_pretty(&record).map_err(|e| e.to_string())?;
+    atomic_write(&target, &bytes)?;
+    let markdown_error = if let Some(md_file) = md_path {
+        let md = render_markdown(&record, !record.segments.is_empty(), !record.answers.is_empty());
+        atomic_write(&md_file, md.as_bytes()).err()
+    } else {
+        None
+    };
+    Ok((record, markdown_error))
+}
+
 pub fn delete_session(app: &AppHandle, session_id: &str) -> Result<bool, String> {
     let trimmed = session_id.trim();
     if trimmed.is_empty() || trimmed.contains('/') || trimmed.contains('\\') {
@@ -1426,6 +1479,42 @@ mod tests {
                 .unwrap();
         assert_eq!(saved.snapshots.len(), 1);
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn update_saved_session_updates_json_and_sibling_markdown_only() {
+        let dir = std::env::temp_dir().join(format!("og-spk-arch-{}", uuid::Uuid::new_v4()));
+        let mirror = dir.join("mirror");
+        fs::create_dir_all(&mirror).unwrap();
+        let mut session = SessionRecord::new(ModelMode::Local);
+        session.segments.push(TranscriptSegment {
+            segment_id: "seg-1".into(),
+            channel: "microphone".into(),
+            text: "Hello world".into(),
+            timestamp: session.started_at,
+        });
+        let settings = Settings {
+            export_json: true,
+            export_markdown: true,
+            save_transcripts: true,
+            mirror_folder: Some(mirror.to_string_lossy().into()),
+            ..Settings::default()
+        };
+        let _ = persist_session_in_dir(&dir, &session, &settings, &HashMap::new());
+        let stem = format!("session-{}-{}", session.started_at.format("%Y%m%d-%H%M%S"), session.session_id);
+        let mirror_md_before = fs::read_to_string(mirror.join(format!("{stem}.md"))).unwrap();
+        let (updated, md_err) = update_saved_session_in_dir(&dir, &session.session_id, |rec| {
+            rec.speaker_names.insert("seg-1".into(), "Alice".into());
+            Ok(())
+        }).unwrap();
+        assert!(md_err.is_none());
+        assert_eq!(updated.speaker_names["seg-1"], "Alice");
+        let md_after = fs::read_to_string(dir.join(format!("{stem}.md"))).unwrap();
+        assert!(md_after.contains(" · Alice): Hello world\n"));
+        // Mirror stays untouched until explicitly re-exported.
+        let mirror_md_after = fs::read_to_string(mirror.join(format!("{stem}.md"))).unwrap();
+        assert_eq!(mirror_md_before, mirror_md_after);
         let _ = fs::remove_dir_all(&dir);
     }
 }
