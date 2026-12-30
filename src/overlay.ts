@@ -14,8 +14,10 @@ import type {
   AppSnapshot,
   ArchiveOutcome,
   AudioLevels,
+  AutoAnswerSource,
   ChannelStatus,
   PendingSnapshotPreview,
+  SystemAudioMode,
   TranscriptSegment,
 } from './lib/types';
 
@@ -711,6 +713,17 @@ function dotClass(status: ChannelStatus): string {
   return '';
 }
 
+function visibleCaptureSource(
+  manual: boolean | undefined,
+  templateSource: AutoAnswerSource | undefined,
+  systemAudioMode: SystemAudioMode,
+): 'none' | AutoAnswerSource {
+  if (manual) return 'none';
+  // System audio off means there is no second voice to label, even if the template listens to both sides.
+  if (systemAudioMode === 'disabled') return templateSource === 'system_audio' ? 'none' : 'microphone';
+  return templateSource ?? 'all';
+}
+
 function applyVisualPrefs(snap: AppSnapshot): void {
   applyAppearance(snap.settings.appearance);
   const alpha = Math.max(78, Math.min(100, snap.settings.overlayOpacity)) / 100;
@@ -1059,7 +1072,8 @@ function renderTranscriptRows(restoreScrollTop?: number, append = false): void {
     ch.disabled = !['active','paused'].includes(snap.sessionPhase);
     ch.setAttribute('aria-haspopup', 'dialog');
     ch.onclick = () => editSpeaker(snap, seg.segmentId, ch.querySelector('time')?.textContent ?? '');
-    if (name || hint || overlap) {
+    const bothSources = visibleCaptureSource(snap.template?.manual, snap.template?.source, snap.settings.systemAudioMode) === 'all';
+    if ((name || hint || overlap) && bothSources) {
       const src = document.createElement('span');
       src.className = 'tx-src';
       src.textContent = srcLabel;
@@ -1165,7 +1179,7 @@ function render(): void {
           <span class="logo-inline">${logoSvg(13)}</span>
           ${phaseHtml}
           ${tpl ? `<span class="live-mode" title="${esc(tpl.name)}">${compactMode}</span>` : ''}
-          <span class="level-group" data-source="${tpl?.manual ? 'none' : tpl?.source ?? 'all'}">
+          <span class="level-group" data-source="${visibleCaptureSource(tpl?.manual, tpl?.source, snap.settings.systemAudioMode)}">
             <span class="level-item"><span id="ov-mic-dot" class="level-dot ${dotClass(state.micStatus)}"></span><span class="level-meter"><span id="ov-mic-fill" class="level-fill"></span></span></span>
             <span class="level-item"><span id="ov-sys-dot" class="level-dot ${dotClass(state.sysStatus)}"></span><span class="level-meter"><span id="ov-sys-fill" class="level-fill"></span></span></span>
           </span>
@@ -1236,7 +1250,7 @@ function render(): void {
           <span class="logo-inline">${logoSvg(13)}</span>
           ${phaseHtml}
           ${tpl ? `<span class="live-mode" title="${esc(tpl.name)}">${compactMode}</span>` : ''}
-          <span class="level-group" data-source="${tpl?.manual ? 'none' : tpl?.source ?? 'all'}">
+          <span class="level-group" data-source="${visibleCaptureSource(tpl?.manual, tpl?.source, snap.settings.systemAudioMode)}">
             <span class="level-item" title="${esc(d.ovMic)}"><span id="ov-mic-dot" class="level-dot ${dotClass(state.micStatus)}"></span><span>${esc(d.ovMic)}</span><span class="level-meter"><span id="ov-mic-fill" class="level-fill"></span></span></span>
             <span class="level-item" title="${esc(d.ovSys)}"><span id="ov-sys-dot" class="level-dot ${dotClass(state.sysStatus)}"></span><span>${esc(d.ovSys)}</span><span class="level-meter"><span id="ov-sys-fill" class="level-fill"></span></span></span>
           </span>

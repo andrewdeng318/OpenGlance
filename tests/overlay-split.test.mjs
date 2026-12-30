@@ -318,6 +318,7 @@ function createSplitHarness(initialTrackHeight = 310, barHeight = 10, lang = 'en
   }
 
   const splitBlock = extractBetween(overlaySrc, 'const SPLIT_DEFAULT_TX =', 'function dotClass(');
+  const sourceFn = extractBetween(overlaySrc, 'function visibleCaptureSource(', 'function applyVisualPrefs(');
   const answerBlock = extractBetween(overlaySrc, 'function currentAnswer(', 'function renderTranscriptRows(');
   const txBlock = extractBetween(overlaySrc, 'function renderTranscriptRows(', 'function render(): void');
 
@@ -351,6 +352,7 @@ function createSplitHarness(initialTrackHeight = 310, barHeight = 10, lang = 'en
   };
 
   const combinedTs = `
+${sourceFn}
 ${splitBlock}
 ${answerBlock}
 ${txBlock}
@@ -1046,4 +1048,14 @@ test('answer diagnostics explain incomplete text and hide service details in bot
     assert.match(formatAnswerError('Rate limited (HTTP 429).', lang), lang === 'zh' ? /稍后/ : /later/);
     assert.match(formatAnswerError('No API key stored', lang), /API/);
   }
+});
+
+test('system audio off does not present a system speaker source', () => {
+  const block = extractBetween(overlaySrc, 'function visibleCaptureSource(', 'function applyVisualPrefs(');
+  const visible = vm.runInNewContext(`${transpile(block)}\nvisibleCaptureSource;`);
+  assert.equal(visible(false, 'all', 'disabled'), 'microphone');
+  assert.equal(visible(false, 'system_audio', 'disabled'), 'none');
+  assert.equal(visible(true, 'all', 'screen_capture_kit'), 'none');
+  assert.equal(visible(false, 'all', 'loopback'), 'all');
+  assert.equal(visible(false, undefined, 'screen_capture_kit'), 'all');
 });
