@@ -537,7 +537,7 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
 
 .dataflow-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 6px;
 }
 .df-cell {
@@ -547,6 +547,7 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
   background: var(--surface-1);
   font-size: 11.5px;
 }
+.df-cell, #cloud-destination { overflow-wrap: anywhere; }
 .df-stage { color: var(--text-3); font-size: 11px; }
 .df-dest { font-weight: 650; color: var(--text-1); }
 
