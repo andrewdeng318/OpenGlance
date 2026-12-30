@@ -189,6 +189,20 @@ function renderToast(): void {
   existing.textContent = state.toast;
 }
 
+function providerLabel(provider: CloudProvider, zh: boolean): string {
+  return zh && provider === 'qwen' ? '通义千问（北京）' : PROVIDER_CATALOG[provider].label;
+}
+
+function canRememberMount(s: Settings): boolean {
+  return !state.saving && !!(isSessionOpen() ? state.snapshot?.settings.rememberManualMount
+    : s.cloudDisclosureAccepted && state.snapshot?.llmDestination.isCloud);
+}
+
+function disclosure(s: Settings): string {
+  const zh = s.language === 'zh';
+  return providerLabel(s.cloudProvider, zh) + ' · ' + (activeCloudLlmUrl(s) || (zh ? '未配置云端 LLM' : 'Cloud LLM unset'));
+}
+
 function activeCloudLlmUrl(s: Settings): string {
   if (s.cloudProvider === 'custom') {
     return s.cloudCustomUrl.trim();
@@ -1263,7 +1277,7 @@ function renderModelsSection(d: ReturnType<typeof getDict>): string {
                   ${(Object.keys(PROVIDER_CATALOG) as CloudProvider[])
                     .map(
                       (p) =>
-                        `<option value="${p}" ${s.cloudProvider === p ? 'selected' : ''}>${esc(zh && p === 'qwen' ? '通义千问（北京）' : PROVIDER_CATALOG[p].label)}</option>`
+                        `<option value="${p}" ${s.cloudProvider === p ? 'selected' : ''}>${esc(providerLabel(p, zh))}</option>`
                     )
                     .join('')}
                 </select>
@@ -1310,9 +1324,9 @@ function renderModelsSection(d: ReturnType<typeof getDict>): string {
               <input type="checkbox" data-bind="cloudDisclosureAccepted" ${s.cloudDisclosureAccepted ? 'checked' : ''} ${dis} />
               <span>${esc(d.cloudAckLabel)}</span>
             </label>
-            <div class="field-desc">${esc(state.snapshot?.llmDestination.label ?? '')} · ${esc(state.snapshot?.llmDestination.endpoint ?? '')}</div>
+            <div class="field-desc" id="cloud-destination">${esc(disclosure(s))}</div>
             <label class="checkbox-label">
-              <input type="checkbox" data-bind="rememberManualMount" ${s.rememberManualMount ? 'checked' : ''} ${!state.saving && (locked ? state.snapshot?.settings.rememberManualMount : s.cloudDisclosureAccepted && state.snapshot?.llmDestination.isCloud) ? '' : 'disabled'} />
+              <input type="checkbox" data-bind="rememberManualMount" ${s.rememberManualMount ? 'checked' : ''} ${canRememberMount(s) ? '' : 'disabled'} />
               <span>${esc(d.ctxRemember)}</span>
             </label>
             <p class="field-desc">${esc(locked && state.snapshot?.settings.rememberManualMount ? d.ctxRevokeLive : d.ctxRememberHint)}</p>`
@@ -2388,6 +2402,19 @@ root.addEventListener('input', (event) => {
     s.cloudDisclosureAccepted = false;
   } else if (bind === 'cloudModel') s.cloudModel = el.value;
   else if (bind === 'systemPrompt') s.systemPrompt = el.value;
+
+  if (['sttUrl', 'cloudSttUrl', 'localLlmUrl', 'cloudCustomUrl'].includes(bind)) {
+    const rows = dataFlowRows(s);
+    root.querySelectorAll<HTMLElement>('.dataflow-grid .df-dest').forEach((cell, i) => {
+      cell.textContent = rows[i].dest;
+    });
+    const destination = document.getElementById('cloud-destination');
+    if (destination) destination.textContent = disclosure(s);
+    const consent = root.querySelector<HTMLInputElement>('[data-bind="cloudDisclosureAccepted"]');
+    if (consent) consent.checked = s.cloudDisclosureAccepted;
+    const remember = root.querySelector<HTMLInputElement>('[data-bind="rememberManualMount"]');
+    if (remember) remember.disabled = !canRememberMount(s);
+  }
 });
 
 root.addEventListener('change', async (event) => {

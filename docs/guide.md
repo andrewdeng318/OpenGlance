@@ -4,7 +4,7 @@
 
 ## DeepSeek and Qwen answers
 
-Under **Models & Audio**, choose **Hybrid** for local transcription with hosted answers. In the cloud language model picker, select [DeepSeek](https://api-docs.deepseek.com/) or [Qwen (Beijing)](https://help.aliyun.com/zh/model-studio/compatibility-of-openai-with-dashscope). Store the matching key in Keychain and choose a model ID. Examples include `deepseek-flash` and `qwen-plus`. Check the endpoint and confirm the cloud disclosure before saving. Changing providers clears that confirmation. No existing key moves to the new provider.
+Under **Models & Audio**, choose **Hybrid** for local transcription with hosted answers. In the cloud language model picker, select [DeepSeek](https://api-docs.deepseek.com/) or [Qwen (Beijing)](https://help.aliyun.com/zh/model-studio/compatibility-of-openai-with-dashscope). Store the matching key in Keychain and choose a model ID. Examples include `deepseek-flash` and `qwen-plus`. Check the proposed provider and full endpoint next to the confirmation box. The data flow preview reflects unsaved settings. Confirm the disclosure before saving. Changing providers clears that confirmation. No existing key moves to the new provider.
 
 **Test connection** requests a model list. Examples do not imply account access. If discovery is unavailable, enter an ID supported by your account. For another Model Studio region or a workspace-specific base URL, use **Custom OpenAI-compatible** with the matching regional key. These presets support text answers and recap requests. They do not change speech recognition, send screenshots or enable cloud inference for local-only project search.
 
