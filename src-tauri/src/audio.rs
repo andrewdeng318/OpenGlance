@@ -1,8 +1,8 @@
 use crate::ai::{validate_endpoint, validate_local_endpoint};
 use crate::credentials::load_api_key_internal;
 use crate::state::{
-    AppState, AudioDeviceInfo, AudioLevels, ChannelStatus, ModelMode, SessionPhase,
-    SystemAudioMode, TranscriptSegment,
+    AppState, AudioDeviceInfo, AudioLevels, AutoAnswerSource, ChannelStatus, ModelMode,
+    SessionPhase, SystemAudioMode, TranscriptSegment,
 };
 use chrono::Utc;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -24,6 +24,156 @@ const SILENCE_FLUSH_MS: u64 = 900;
 const AUTO_TURN_GAP_MS: u64 = 550;
 const MIN_CHUNK_MS: u64 = 700;
 const MAX_CHUNK_MS: u64 = 12_000;
+const MAX_RECENT_TURNS: usize = 256;
+const RECENT_TURN_RETENTION_SECS: i64 = 60;
+const ECHO_START_WINDOW_MS: i64 = 1_200;
+const SHORT_ECHO_START_WINDOW_MS: i64 = 600;
+
+#[derive(Debug, PartialEq, Eq)]
+enum DedupOutcome {
+    Keep,
+    Suppress,
+    SuppressKeepAutoAnswer,
+}
+
+#[derive(Debug, Clone)]
+pub struct RecentTurn {
+    session_id: String,
+    channel: String,
+    key: String,
+    short: bool,
+    start: chrono::DateTime<Utc>,
+    end: chrono::DateTime<Utc>,
+    auto_eligible: bool,
+    paired: bool,
+}
+
+fn normalize_transcript_key(text: &str) -> (String, bool) {
+    let mut out = String::new();
+    let mut pending_space = false;
+    let mut prev_ascii = false;
+    let mut char_count = 0usize;
+    let mut has_non_ascii = false;
+    for ch in text.chars() {
+        if ch.is_alphanumeric() {
+            let is_ascii = ch.is_ascii_alphanumeric();
+            if pending_space && !out.is_empty() && prev_ascii && is_ascii {
+                out.push(' ');
+            }
+            for lower in ch.to_lowercase() {
+                out.push(lower);
+                char_count += 1;
+                has_non_ascii |= !lower.is_ascii();
+            }
+            prev_ascii = is_ascii;
+            pending_space = false;
+        } else {
+            pending_space = true;
+        }
+    }
+    let words = out.split_whitespace().count();
+    let short = if has_non_ascii {
+        char_count <= 4
+    } else {
+        words <= 1 || char_count <= 8
+    };
+    (out, short)
+}
+
+fn opposite_channel(a: &str, b: &str) -> bool {
+    matches!(
+        (a, b),
+        ("microphone", "system_audio") | ("system_audio", "microphone")
+    )
+}
+
+fn auto_source_matches(source: &AutoAnswerSource, channel: &str) -> bool {
+    match source {
+        AutoAnswerSource::All => true,
+        AutoAnswerSource::SystemAudio => channel == "system_audio",
+        AutoAnswerSource::Microphone => channel == "microphone",
+    }
+}
+
+fn captured_utc(captured: Instant) -> chrono::DateTime<Utc> {
+    let lag = chrono::Duration::from_std(captured.elapsed()).unwrap_or_default();
+    Utc::now() - lag
+}
+
+fn record_cross_source_duplicate(
+    inner: &mut RuntimeInner,
+    session_id: &str,
+    channel: &str,
+    text: &str,
+    start: chrono::DateTime<Utc>,
+    end: chrono::DateTime<Utc>,
+) -> DedupOutcome {
+    let (key, short) = normalize_transcript_key(text);
+    if key.is_empty() || !matches!(channel, "microphone" | "system_audio") {
+        return DedupOutcome::Keep;
+    }
+    let current_eligible =
+        inner.live().auto_answer && auto_source_matches(&inner.live().auto_answer_source, channel);
+    let latest_end = inner
+        .recent_turns
+        .iter()
+        .filter(|entry| entry.session_id == session_id)
+        .map(|entry| entry.end)
+        .fold(end, std::cmp::max);
+    let cutoff = latest_end - chrono::Duration::seconds(RECENT_TURN_RETENTION_SECS);
+    inner
+        .recent_turns
+        .retain(|entry| entry.session_id == session_id && entry.end >= cutoff);
+
+    let match_idx = inner
+        .recent_turns
+        .iter()
+        .enumerate()
+        .filter(|(_, entry)| {
+            !entry.paired && opposite_channel(&entry.channel, channel) && entry.key == key
+        })
+        .filter_map(|(idx, entry)| {
+            let start_diff_ms = (entry.start - start).num_milliseconds().abs();
+            let gap_ms = (start - entry.end)
+                .num_milliseconds()
+                .max((entry.start - end).num_milliseconds())
+                .max(0);
+            let pair_short = short || entry.short;
+            let max_start_diff = if pair_short {
+                SHORT_ECHO_START_WINDOW_MS
+            } else {
+                ECHO_START_WINDOW_MS
+            };
+            (start_diff_ms <= max_start_diff && gap_ms == 0).then_some((start_diff_ms, idx))
+        })
+        .min_by_key(|(start_diff_ms, _)| *start_diff_ms)
+        .map(|(_, idx)| idx);
+
+    if let Some(idx) = match_idx {
+        let entry = &mut inner.recent_turns[idx];
+        entry.paired = true;
+        return if !entry.auto_eligible && current_eligible {
+            DedupOutcome::SuppressKeepAutoAnswer
+        } else {
+            DedupOutcome::Suppress
+        };
+    }
+
+    while inner.recent_turns.len() >= MAX_RECENT_TURNS {
+        inner.recent_turns.pop_front();
+    }
+    inner.recent_turns.push_back(RecentTurn {
+        session_id: session_id.to_owned(),
+        channel: channel.to_owned(),
+        key,
+        short,
+        start,
+        end,
+        auto_eligible: current_eligible,
+        paired: false,
+    });
+    DedupOutcome::Keep
+}
 
 pub fn list_input_devices() -> Vec<AudioDeviceInfo> {
     let host = cpal::default_host();
@@ -67,6 +217,7 @@ pub fn stop_all_capture(inner: &mut RuntimeInner) {
     inner.mic_stop_flags.clear();
     inner.capture_tasks = None;
     inner.pending_captures.clear();
+    inner.recent_turns.clear();
 }
 
 // Each reader and transcription holds one receiver. Pausing stops the devices
@@ -614,7 +765,7 @@ fn process_pcm(
                     if !speech_active {
                         speech_active = true;
                         speech_started_at = Instant::now();
-                        timestamp = Utc::now();
+                        timestamp = captured_utc(captured);
                         audio_ms = offset;
                     }
                     last_voice_at = Instant::now();
@@ -898,15 +1049,36 @@ async fn maybe_transcribe_chunk(
     let mut deferred_turns: Vec<(String, i64, i64)> = Vec::new();
     let split = turns.len() > 1;
     let src_slot = crate::speakers::source_slot(channel);
+    guard.stt_warned = false;
     for turn in turns {
         if turn.text.is_empty() { continue; }
         let end_ms = turn.end_offset.unwrap_or(chunk_duration_ms).max(turn.offset + 80);
+        let turn_start = timestamp + chrono::Duration::milliseconds(turn.offset);
+        let turn_end = timestamp + chrono::Duration::milliseconds(end_ms);
+        // Suppress acoustic/loopback echoes before overlay, archive, captions, speakers, or auto-answer see them.
+        let dedup = record_cross_source_duplicate(
+            &mut guard,
+            &expected_session_id,
+            channel,
+            &turn.text,
+            turn_start,
+            turn_end,
+        );
         let mut seg = TranscriptSegment {
             segment_id: Uuid::new_v4().to_string(),
             channel: channel.into(),
             text: turn.text,
-            timestamp: timestamp + chrono::Duration::milliseconds(turn.offset),
+            timestamp: turn_start,
         };
+        match dedup {
+            DedupOutcome::Suppress => continue,
+            DedupOutcome::SuppressKeepAutoAnswer => {
+                start_answer |=
+                    crate::ai::queue_auto_answer(&mut guard, &seg, &expected_session_id, stop_flag.clone());
+                continue;
+            }
+            DedupOutcome::Keep => {}
+        }
         if let (Some(capture), Some(start)) = (&guard.playback, audio_ms) {
             capture.lock().unwrap().mark(&seg.segment_id, start.saturating_add_signed(turn.offset));
         }
@@ -931,11 +1103,10 @@ async fn maybe_transcribe_chunk(
         }
         let index = session.segments.partition_point(|s| s.timestamp <= seg.timestamp);
         session.segments.insert(index, seg.clone());
-        guard.stt_warned = false;
         if let Some(stream) = &guard.captions { stream.offer(&seg); }
         ready.push((seg, hint, overlap));
     }
-    if split { guard.partial_turn = None; }
+    if split && !ready.is_empty() { guard.partial_turn = None; }
     drop(guard);
     for (seg, hint, overlap) in ready {
         let _ = app.emit("transcript-segment", serde_json::json!({
@@ -1257,5 +1428,217 @@ mod tests {
         assert_eq!(&wav[8..12], b"WAVE");
         assert_eq!(u32::from_le_bytes(wav[24..28].try_into().unwrap()), 16_000);
         assert_eq!(wav.len(), 44 + 1600 * 2);
+    }
+
+    fn at(base: chrono::DateTime<Utc>, ms: i64) -> chrono::DateTime<Utc> {
+        base + chrono::Duration::milliseconds(ms)
+    }
+
+    #[test]
+    fn cross_source_dedup_suppresses_echo_in_either_arrival_order() {
+        let base = Utc::now();
+        let state = AppState::new(crate::state::Settings::default());
+        let mut inner = state.inner.blocking_lock();
+        // System audio finishes before microphone echo.
+        assert_eq!(record_cross_source_duplicate(
+            &mut inner, "s1", "system_audio", "Hello, can you share the roadmap?", at(base, 0), at(base, 3_000)
+        ), DedupOutcome::Keep);
+        assert_eq!(record_cross_source_duplicate(
+            &mut inner, "s1", "microphone", "hello can you share the roadmap", at(base, 250), at(base, 3_200)
+        ), DedupOutcome::Suppress);
+        // Microphone finishes before system audio (out-of-order STT completion, CJK text).
+        assert_eq!(record_cross_source_duplicate(
+            &mut inner, "s1", "microphone", "明天上午十点我们同步一下进度", at(base, 10_200), at(base, 13_400)
+        ), DedupOutcome::Keep);
+        assert_eq!(record_cross_source_duplicate(
+            &mut inner, "s1", "system_audio", "明天上午十点，我们同步一下进度。", at(base, 10_000), at(base, 13_100)
+        ), DedupOutcome::Suppress);
+    }
+
+    #[test]
+    fn cross_source_dedup_keeps_different_later_same_channel_and_punctuation() {
+        let base = Utc::now();
+        let state = AppState::new(crate::state::Settings::default());
+        let mut inner = state.inner.blocking_lock();
+        assert_eq!(record_cross_source_duplicate(
+            &mut inner, "s1", "system_audio", "Let's deploy on Tuesday.", at(base, 0), at(base, 2_500)
+        ), DedupOutcome::Keep);
+        // Near-miss wording and numbers stay distinct.
+        assert_eq!(record_cross_source_duplicate(
+            &mut inner, "s1", "microphone", "Let's deploy on Thursday.", at(base, 100), at(base, 2_600)
+        ), DedupOutcome::Keep);
+        assert_eq!(record_cross_source_duplicate(
+            &mut inner, "s1", "microphone", "Budget is 10 percent.", at(base, 5_000), at(base, 7_000)
+        ), DedupOutcome::Keep);
+        assert_eq!(record_cross_source_duplicate(
+            &mut inner, "s1", "system_audio", "Budget is 20 percent.", at(base, 5_100), at(base, 7_100)
+        ), DedupOutcome::Keep);
+        // Same-channel repeat is never suppressed.
+        assert_eq!(record_cross_source_duplicate(
+            &mut inner, "s1", "system_audio", "Let's deploy on Tuesday.", at(base, 400), at(base, 2_900)
+        ), DedupOutcome::Keep);
+        // Same phrase spoken again after the echo window is kept.
+        assert_eq!(record_cross_source_duplicate(
+            &mut inner, "s1", "microphone", "Let's deploy on Tuesday.", at(base, 5_000), at(base, 7_500)
+        ), DedupOutcome::Keep);
+        // Punctuation-only turns never match each other.
+        assert_eq!(record_cross_source_duplicate(
+            &mut inner, "s1", "system_audio", "...", at(base, 8_000), at(base, 8_200)
+        ), DedupOutcome::Keep);
+        assert_eq!(record_cross_source_duplicate(
+            &mut inner, "s1", "microphone", "。", at(base, 8_050), at(base, 8_250)
+        ), DedupOutcome::Keep);
+    }
+
+    #[test]
+    fn cross_source_dedup_requires_overlap_and_tight_start_for_long_turns() {
+        let base = Utc::now();
+        let state = AppState::new(crate::state::Settings::default());
+        let mut inner = state.inner.blocking_lock();
+        // Non-overlapping immediate repeat stays separate.
+        assert_eq!(record_cross_source_duplicate(
+            &mut inner, "s1", "system_audio", "Let's review the migration timeline.", at(base, 0), at(base, 1_000)
+        ), DedupOutcome::Keep);
+        assert_eq!(record_cross_source_duplicate(
+            &mut inner, "s1", "microphone", "Let's review the migration timeline.", at(base, 1_100), at(base, 2_100)
+        ), DedupOutcome::Keep);
+        // Overlapping echo within 1.2s start difference is suppressed.
+        assert_eq!(record_cross_source_duplicate(
+            &mut inner, "s1", "system_audio", "Please send the updated deck tomorrow.", at(base, 10_000), at(base, 13_000)
+        ), DedupOutcome::Keep);
+        assert_eq!(record_cross_source_duplicate(
+            &mut inner, "s1", "microphone", "Please send the updated deck tomorrow.", at(base, 11_100), at(base, 14_100)
+        ), DedupOutcome::Suppress);
+        // Overlapping turn starting beyond 1.2s stays separate.
+        assert_eq!(record_cross_source_duplicate(
+            &mut inner, "s1", "system_audio", "We should confirm the launch checklist.", at(base, 20_000), at(base, 24_000)
+        ), DedupOutcome::Keep);
+        assert_eq!(record_cross_source_duplicate(
+            &mut inner, "s1", "microphone", "We should confirm the launch checklist.", at(base, 21_500), at(base, 25_500)
+        ), DedupOutcome::Keep);
+    }
+
+    #[test]
+    fn cross_source_dedup_preserves_auto_answer_for_preferred_source() {
+        let base = Utc::now();
+        let mut settings = crate::state::Settings::default();
+        settings.auto_answer = true;
+        settings.auto_answer_source = AutoAnswerSource::SystemAudio;
+        let state = AppState::new(settings);
+        let mut inner = state.inner.blocking_lock();
+        let mic_stop = Arc::new(AtomicBool::new(false));
+        let sys_stop = Arc::new(AtomicBool::new(false));
+        let session = crate::state::SessionRecord::new(ModelMode::Local);
+        let sid = session.session_id.clone();
+        inner.session_phase = SessionPhase::Active;
+        inner.current_session = Some(session);
+        inner.mic_stop_flags.insert("microphone".into(), mic_stop.clone());
+        inner.mic_stop_flags.insert("system_audio".into(), sys_stop.clone());
+
+        // Microphone echo finishes first: kept on transcript, excluded from auto-answer.
+        let q_text = "What is the difference between TCP and UDP?";
+        let mic_outcome = record_cross_source_duplicate(
+            &mut inner, &sid, "microphone", q_text, at(base, 200), at(base, 2_700)
+        );
+        assert_eq!(mic_outcome, DedupOutcome::Keep);
+        let mic_seg = TranscriptSegment {
+            segment_id: "m1".into(),
+            channel: "microphone".into(),
+            text: q_text.into(),
+            timestamp: at(base, 200),
+        };
+        assert!(!crate::ai::queue_auto_answer(&mut inner, &mic_seg, &sid, mic_stop));
+
+        // System audio arrives second: suppressed from transcript, still offered to auto-answer.
+        let sys_outcome = record_cross_source_duplicate(
+            &mut inner, &sid, "system_audio", q_text, at(base, 0), at(base, 2_500)
+        );
+        assert_eq!(sys_outcome, DedupOutcome::SuppressKeepAutoAnswer);
+        let sys_seg = TranscriptSegment {
+            segment_id: "sys1".into(),
+            channel: "system_audio".into(),
+            text: q_text.into(),
+            timestamp: at(base, 0),
+        };
+        assert!(crate::ai::queue_auto_answer(&mut inner, &sys_seg, &sid, sys_stop));
+
+        // Reverse order (system audio first): microphone echo does not re-queue.
+        assert_eq!(record_cross_source_duplicate(
+            &mut inner, &sid, "system_audio", "How does caching work?", at(base, 10_000), at(base, 12_000)
+        ), DedupOutcome::Keep);
+        assert_eq!(record_cross_source_duplicate(
+            &mut inner, &sid, "microphone", "How does caching work?", at(base, 10_150), at(base, 12_150)
+        ), DedupOutcome::Suppress);
+    }
+
+    #[test]
+    fn captured_utc_subtracts_instant_elapsed_age() {
+        let captured = Instant::now() - Duration::from_secs(2);
+        let before = Utc::now();
+        let ts = captured_utc(captured);
+        let age_ms = (before - ts).num_milliseconds();
+        assert!((1_800..=2_500).contains(&age_ms), "unexpected capture age {age_ms}ms");
+    }
+
+    #[test]
+    fn cross_source_dedup_uses_tight_window_for_short_replies() {
+        let base = Utc::now();
+        let state = AppState::new(crate::state::Settings::default());
+        let mut inner = state.inner.blocking_lock();
+        // Tight acoustic echo of a short turn is suppressed.
+        assert_eq!(record_cross_source_duplicate(
+            &mut inner, "s1", "system_audio", "好的", at(base, 0), at(base, 1_300)
+        ), DedupOutcome::Keep);
+        assert_eq!(record_cross_source_duplicate(
+            &mut inner, "s1", "microphone", "好的。", at(base, 200), at(base, 1_500)
+        ), DedupOutcome::Suppress);
+        // Human back-and-forth reply 900 ms later stays separate even with tail silence overlap.
+        assert_eq!(record_cross_source_duplicate(
+            &mut inner, "s1", "system_audio", "Okay", at(base, 5_000), at(base, 6_300)
+        ), DedupOutcome::Keep);
+        assert_eq!(record_cross_source_duplicate(
+            &mut inner, "s1", "microphone", "okay", at(base, 5_900), at(base, 7_200)
+        ), DedupOutcome::Keep);
+        // Short two-word agreement reply stays distinct when spoken back after the window.
+        assert_eq!(record_cross_source_duplicate(
+            &mut inner, "s1", "system_audio", "I agree", at(base, 10_000), at(base, 11_400)
+        ), DedupOutcome::Keep);
+        assert_eq!(record_cross_source_duplicate(
+            &mut inner, "s1", "microphone", "I agree", at(base, 10_900), at(base, 12_300)
+        ), DedupOutcome::Keep);
+    }
+
+    #[test]
+    fn cross_source_dedup_pairs_one_to_one_and_clears_on_stop() {
+        let base = Utc::now();
+        let state = AppState::new(crate::state::Settings::default());
+        let mut inner = state.inner.blocking_lock();
+        inner.settings.save_transcripts = true;
+        // First echo pair leaves a later genuine repeat intact.
+        assert_eq!(record_cross_source_duplicate(
+            &mut inner, "s1", "system_audio", "Can you repeat that?", at(base, 0), at(base, 1_800)
+        ), DedupOutcome::Keep);
+        assert_eq!(record_cross_source_duplicate(
+            &mut inner, "s1", "microphone", "Can you repeat that?", at(base, 200), at(base, 2_000)
+        ), DedupOutcome::Suppress);
+        assert_eq!(record_cross_source_duplicate(
+            &mut inner, "s1", "microphone", "Can you repeat that?", at(base, 2_000), at(base, 3_800)
+        ), DedupOutcome::Keep);
+        // Pause keeps in-flight dedup state.
+        let (_, _reader) = open_reader(&mut inner);
+        pause_capture(&mut inner);
+        assert_eq!(record_cross_source_duplicate(
+            &mut inner, "s1", "system_audio", "Can you repeat that?", at(base, 2_150), at(base, 3_950)
+        ), DedupOutcome::Suppress);
+        // Different session never collides.
+        assert_eq!(record_cross_source_duplicate(
+            &mut inner, "s2", "system_audio", "Can you repeat that?", at(base, 2_150), at(base, 3_950)
+        ), DedupOutcome::Keep);
+        // Stop/reset clears dedup state.
+        stop_all_capture(&mut inner);
+        assert!(inner.recent_turns.is_empty());
+        assert_eq!(record_cross_source_duplicate(
+            &mut inner, "s2", "microphone", "Can you repeat that?", at(base, 2_150), at(base, 3_950)
+        ), DedupOutcome::Keep);
     }
 }
