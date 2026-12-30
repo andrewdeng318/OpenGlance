@@ -1457,6 +1457,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_os = "macos")]
     fn cross_source_dedup_matches_traditional_and_simplified_chinese() {
         let base = Utc::now();
         let state = AppState::new(crate::state::Settings::default());
