@@ -8,12 +8,15 @@ use std::time::Duration;
 
 const RATE: usize = 16_000;
 
-#[derive(Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Request {
     pub endpoint: String,
     pub model: String,
     pub separate_speakers: bool,
+    // Empty or "auto" keeps the service's automatic language choice.
+    #[serde(default)]
+    pub language: String,
 }
 
 #[derive(Clone, Serialize)]
@@ -132,11 +135,21 @@ impl Request {
             if cancel.is_cancelled() {
                 return Err("cancelled".into());
             }
-            let endpoint = self.validate(&state.inner.lock().await.settings.stt_url)?;
+            let settings = state.inner.lock().await.settings.clone();
+            if settings.stt_model.trim() != self.model.trim() {
+                return Err("destination".into());
+            }
+            let endpoint = self.validate(&settings.stt_url)?;
+            let language = self.language.trim();
+            let language = if language.is_empty() || language.eq_ignore_ascii_case("auto") {
+                "auto"
+            } else {
+                language
+            };
             let mut form = audio::speech_form(
                 audio::pcm_wav(chunk),
                 &self.model,
-                (!self.separate_speakers).then_some("auto"),
+                (!self.separate_speakers).then_some(language),
             )
             .ok_or("audio")?;
             if self.separate_speakers {

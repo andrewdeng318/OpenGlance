@@ -585,6 +585,13 @@ pub struct Pin {
     remove: bool,
 }
 
+#[cfg(test)]
+impl Pin {
+    pub(crate) fn for_test(id: String, updated_at: String, expected: Option<String>, remove: bool) -> Self {
+        Self { id, updated_at, expected, remove }
+    }
+}
+
 impl StoredPack {
     fn available(&self) -> bool {
         match &self.source {
@@ -647,14 +654,29 @@ pub fn unlink_series(path: &Path, series: Uuid, commit: impl FnOnce() -> Result<
 pub fn references(path: &Path, series: Uuid, edit: Option<Pin>) -> Result<Vec<Reference>, String> {
     let mut library = load_packs_from_path(path)?;
     if let Some(edit) = edit {
-        let p = library.iter_mut().find(|p| p.source.is_none() && p.pack.id == edit.id).ok_or("stale")?;
-        if p.pins.get(&series) != edit.expected.as_ref() || p.pack.updated_at != edit.updated_at {
-            return Err("stale".into());
+        if let Some(index) = library.iter().position(|p| {
+            matches!(p.source, Some(linked::Source::Voice(_))) && p.pack.id == edit.id
+        }) {
+            // A voice note can leave this project. It cannot be pinned onto another one here.
+            if !edit.remove {
+                return Err("stale".into());
+            }
+            let pack = &library[index];
+            if pack.pins.get(&series) != edit.expected.as_ref() || pack.pack.updated_at != edit.updated_at {
+                return Err("stale".into());
+            }
+            library.remove(index);
+            save_packs_to_path(path, &library)?;
+        } else {
+            let p = library.iter_mut().find(|p| p.source.is_none() && p.pack.id == edit.id).ok_or("stale")?;
+            if p.pins.get(&series) != edit.expected.as_ref() || p.pack.updated_at != edit.updated_at {
+                return Err("stale".into());
+            }
+            if !edit.remove && p.pack.over_budget { return Err("large".into()); }
+            p.unlink(series);
+            if !edit.remove { p.pins.insert(series, edit.updated_at); }
+            save_packs_to_path(path, &library)?;
         }
-        if !edit.remove && p.pack.over_budget { return Err("large".into()); }
-        p.unlink(series);
-        if !edit.remove { p.pins.insert(series, edit.updated_at); }
-        save_packs_to_path(path, &library)?;
     }
     library.into_iter().filter(|p| p.visible_in(Some(series))).map(|p| {
         let unavailable = !p.available();

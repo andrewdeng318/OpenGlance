@@ -34,6 +34,8 @@ Try a call with synthetic audio on a Mac. Can you record both sides without shar
 
 [#52](https://github.com/andrewdeng318/OpenGlance/issues/52) · [Correct an assignment](docs/meeting-series.md#correct-a-meeting-assignment) without deleting the local record. Permanent deletion stays in the archive.
 
+[#81](https://github.com/andrewdeng318/OpenGlance/issues/81) · [Record a voice note](docs/guide.md#voice-notes) outside a meeting. Search the text, keep audio locally, and attach the reviewed words to one project only.
+
 ### Follow-ups
 
 [#46](https://github.com/andrewdeng318/OpenGlance/issues/46) · [Track commitments](docs/meeting-series.md#track-commitments) with linked evidence and a local follow-up draft. Closing an action excludes its linked mentions from the next meeting without hiding a later request.

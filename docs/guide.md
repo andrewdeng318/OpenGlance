@@ -76,6 +76,14 @@ Allow microphone access in macOS and configure a local speech service. Select th
 
 During an active microphone meeting, the same input supplies the question instead of adding those samples to the transcript or triggering automatic answers. System audio continues independently. Outside a microphone meeting, dictation opens only the selected microphone. Dictation audio stays in memory and goes only to the configured loopback speech service, even with a cloud answering model. No speech, unavailable permission or a failed service leaves the draft unchanged. Switching projects or closing a panel cancels the pending result.
 
+## Voice notes
+
+In **Archive**, choose **Voice note** after a call when you want to keep a thought without starting another meeting. The panel shows the local speech service before capture. Recording uses the microphone only: it does not start system audio, a meeting, or an automatic answer. Pause, resume, stop, or cancel while the elapsed time is visible. Closing the panel asks before discarding an unsaved take.
+
+Stopping opens an editable title, date, duration, and transcript. A failed transcription keeps the take so you can retry or discard it. **Save text** stores the reviewed words. **Save and keep audio** also stores a local recording, and the duration must match that recording. Later edits do not trim the saved audio. Turning off **Save transcripts** blocks saving until you turn it back on.
+
+Search by title or transcript. Saved notes remain after the app restarts. Play, seek, or remove retained audio. Deleting a note removes its audio and its search entry. A project can be selected, but **Attach text to project** is a separate action: it copies the reviewed text into that project only. It does not copy audio, count the note as a meeting, update the project brief, or expose the note to another project. The attached text is not included in the next meeting until you check it with the other materials. Saved audio stays out of mirrors, exports, and agent access.
+
 ## Automatic answers
 
 With automatic answers enabled, the selected input can trigger a question. If another question arrives during an automatic reply or its 2.5-second cooldown, only the newest distinct follow-up waits. It expires after ten seconds. Repeated questions across inputs are suppressed for ten seconds, including changes in case, spacing and trailing punctuation. A manual request, pause, cancellation, failure, settings change or meeting end clears the waiting question.

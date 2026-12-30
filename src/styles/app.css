@@ -1626,3 +1626,26 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
 .note-bar { border-top-color: var(--amber-border); background: var(--amber-soft); }
 .note-bar [data-star] { color: var(--amber-text); }
 #personal-notes:empty { display: none; }
+
+.note-dialog {
+  width: min(760px, calc(100vw - 24px));
+  max-height: min(900px, calc(100vh - 24px));
+  overflow: auto;
+  padding: 16px;
+  border: 1px solid var(--win-border);
+  border-radius: var(--radius-md);
+  background: var(--surface-card);
+  color: var(--text-1);
+}
+.note-dialog::backdrop { background: color-mix(in srgb, var(--text-1) 35%, transparent); }
+.note-dialog h2 { margin: 0; font-size: 16px; }
+.note-head, .note-actions, .note-player { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.note-player input[type=range] { flex: 1 1 140px; min-width: 120px; }
+#phase-label:empty { display: none; }
+.note-head { justify-content: space-between; }
+.note-dialog form { display: grid; gap: 8px; margin: 8px 0; }
+.note-dialog textarea.textarea { min-height: 140px; }
+.note-dialog time { font-variant-numeric: tabular-nums; }
+.note-results { display: grid; gap: 6px; margin-top: 8px; }
+.note-hit { justify-content: flex-start; text-align: left; width: 100%; }
+.note-dialog [hidden] { display: none !important; }
