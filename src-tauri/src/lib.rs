@@ -467,6 +467,7 @@ async fn start_session_internal(app: &AppHandle, state: &Arc<AppState>, request:
         guard.pending_snapshot = None;
         guard.snapshot_blobs.clear();
         guard.stt_warned = false;
+        guard.recent_turns.clear();
         guard.recent_auto.clear();
         guard.latest_auto_at = None;
         guard.clear_automatic();
