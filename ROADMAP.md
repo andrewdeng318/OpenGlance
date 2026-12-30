@@ -107,6 +107,10 @@ Follow the [board](https://github.com/users/andrewdeng318/projects/5/views/1) fr
 
 [#54](https://github.com/andrewdeng318/OpenGlance/issues/54) · [Interrupted questions and overlay recovery](docs/guide.md#automatic-answers). A short hesitation keeps the question open. A delayed caption cannot repeat the same manual question during the echo window.
 
+### Window & settings usability
+
+[#108](https://github.com/andrewdeng318/OpenGlance/issues/108) · [Compact setup and segmented Audio & AI settings](docs/guide.md#compact-setup-and-audio--ai-settings). First-run setup opens at `740 × 540` with four Audio & AI substeps; daily Settings opens at `880 × 590` with three keyboard-accessible segments, a sticky Save footer, wrapped 2×2 data-flow URLs, and consent redirect on save.
+
 ## Local agent access
 
 [Local tools #49](docs/guide.md#local-automation) share the grant for CLI and JSON reads. Metadata is the default. A signed, one-time review notification to a loopback receiver is optional.

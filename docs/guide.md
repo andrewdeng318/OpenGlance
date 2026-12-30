@@ -144,6 +144,12 @@ Add a top-level plain paragraph with only the word `OpenGlance` to a Notion page
 
 Confirm one write. The first line identifies the meeting. Keep it intact and reserve the whole paragraph for OpenGlance. Updates overwrite that paragraph, including manual edits. The app never creates pages or appends blocks. If the response is lost, check the page, reenter the token and confirm a retry. Matching content skips the write. Closing the dialog discards the token. Local deletion does not delete exported notes.
 
+## Compact setup and Audio & AI settings
+
+First-run setup opens at `740 × 540` logical pixels (clamped to smaller displays with a 40px margin when space permits). Step 3 (**Audio & AI**) splits into four focused substeps: run mode, audio devices, model services, and data-flow confirmation. Progress dots and stepper buttons let you revisit substeps, and finishing in cloud or hybrid mode always returns to the data-flow confirmation checkbox until accepted.
+
+Daily Settings opens at `880 × 590` logical pixels and stays resizable down to `700 × 500` (or smaller on compact screens). **Models & Audio** uses three segmented tabs — **Mode & Privacy**, **Audio Devices**, and **Speech & Models** — with arrow-key, Home, and End navigation. The **Save** footer stays visible while scrolling. Call reminders live in **Settings → Audio Devices** rather than first-run setup. When saving cloud or hybrid mode without confirmed consent, settings are saved with cloud consent unset and the view navigates to **Mode & Privacy** with the confirmation checkbox focused.
+
 ## Select a model
 
 Use **Test & load models** to refresh the configured service's catalog. Discovery sends no meeting text. OpenGlance reads up to 50 pages within ten seconds, removes duplicates and keeps your current selection. If a page fails or a cursor repeats, reload the list or enter the ID manually. A listed model may still lack a required capability, such as image input.

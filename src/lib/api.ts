@@ -72,6 +72,7 @@ export const api = {
     return invoke<boolean>('set_click_through', { enabled, area });
   },
   openPreferences: () => invoke<void>('open_preferences'),
+  setMainWindowMode: (onboarding: boolean) => invoke<void>('set_main_window_mode', { onboarding }),
   chooseMeeting: () => invoke<void>('choose_meeting'),
   answerCallReminder: (id: number, accept: boolean) => invoke<void>('answer_call_reminder', { id, accept }),
   onChooseMeeting: (cb: () => void) => listen('choose-meeting', cb),
