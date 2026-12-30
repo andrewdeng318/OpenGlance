@@ -1485,6 +1485,38 @@ fn handle_app_event(app: &AppHandle, event: tauri::RunEvent) {
     }
 }
 
+/// Preferred main-window size. The 760×560 floor is the settings layout;
+/// a smaller desktop uses the whole work area instead of panicking.
+fn fitted_main_size(work_width: f64, work_height: f64) -> (f64, f64) {
+    let width = if work_width.is_finite() { work_width.max(1.0) } else { 1.0 };
+    let height = if work_height.is_finite() { work_height.max(1.0) } else { 1.0 };
+    let target_w = (width - 40.0).clamp(760.0_f64.min(width), width);
+    let target_h = (height - 40.0).clamp(560.0_f64.min(height), height);
+    (target_w, target_h)
+}
+
+fn fit_main_window(window: &tauri::WebviewWindow) {
+    let monitor = window
+        .current_monitor()
+        .ok()
+        .flatten()
+        .or_else(|| window.primary_monitor().ok().flatten());
+    let Some(monitor) = monitor else { return };
+    let scale = monitor.scale_factor();
+    if !scale.is_finite() || scale <= 0.0 { return; }
+    let area = monitor.work_area().size;
+    let (target_w, target_h) = fitted_main_size(area.width as f64 / scale, area.height as f64 / scale);
+    // Configured minimums must not force the window past a smaller desktop.
+    if target_w < 760.0 || target_h < 560.0 {
+        let _ = window.set_min_size(Some(tauri::Size::Logical(tauri::LogicalSize::new(
+            target_w.min(760.0),
+            target_h.min(560.0),
+        ))));
+    }
+    let _ = window.set_size(tauri::Size::Logical(tauri::LogicalSize::new(target_w, target_h)));
+    let _ = window.center();
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     if let Some(arg) = std::env::args_os().nth(1) {
@@ -1498,6 +1530,9 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .setup(|app| {
+            if let Some(main) = app.get_webview_window("main") {
+                fit_main_window(&main);
+            }
             let handle = app.handle().clone();
             let settings = archive::load_settings(&handle);
             // Retry a failed cleanup on next series access without blocking startup.
@@ -1744,6 +1779,14 @@ mod tests {
         }
         assert!(!has_open_meeting(&SessionPhase::Idle));
         assert!(!has_open_meeting(&SessionPhase::Ended));
+    }
+
+    #[test]
+    fn main_window_uses_the_desktop_without_passing_its_minimum() {
+        assert_eq!(fitted_main_size(1440.0, 900.0), (1400.0, 860.0));
+        assert_eq!(fitted_main_size(800.0, 600.0), (760.0, 560.0));
+        assert_eq!(fitted_main_size(700.0, 500.0), (700.0, 500.0));
+        assert_eq!(fitted_main_size(f64::NAN, 900.0).0, 1.0);
     }
 
     #[test]

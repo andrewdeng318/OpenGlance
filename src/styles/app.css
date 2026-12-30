@@ -242,12 +242,33 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
 
 .pref-content {
   padding: 20px 22px;
-  overflow-y: auto;
+  overflow: auto;
   display: flex;
   flex-direction: column;
   gap: 14px;
   min-width: 0;
   container-type: inline-size;
+}
+.pref-content .mono,
+.pref-content .muted-small,
+.pref-content .notice,
+.pref-content .df-dest {
+  overflow-wrap: anywhere;
+}
+.pref-content .input,
+.pref-content .select,
+.pref-content .input-group {
+  min-width: 0;
+  max-width: 100%;
+}
+@media (max-width: 760px) {
+  .pref-layout { grid-template-columns: 1fr; }
+  .pref-sidebar {
+    max-height: 34vh;
+    overflow: auto;
+    border-right: 0;
+    border-bottom: 1px solid var(--win-divider);
+  }
 }
 
 .pref-topbar {
@@ -541,6 +562,7 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
   gap: 6px;
 }
 .df-cell {
+  min-width: 0;
   padding: 7px 9px;
   border-radius: var(--radius-xs);
   border: 1px solid var(--win-divider);
@@ -549,7 +571,13 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
 }
 .df-cell, #cloud-destination { overflow-wrap: anywhere; }
 .df-stage { color: var(--text-3); font-size: 11px; }
-.df-dest { font-weight: 650; color: var(--text-1); }
+.df-dest {
+  min-width: 0;
+  font-weight: 650;
+  color: var(--text-1);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 
 .checkbox-label {
   display: inline-flex;
