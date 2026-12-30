@@ -1,4 +1,5 @@
 /// <reference types="vite/client" />
+import voiceStyles from '../styles/dictation.css?inline';
 import styles from '../styles/series.css?inline';
 import { api } from './api';
 import { carryItems, briefItems, seriesApi, followUpIds, type Comparisons, type Evidence, type Label } from './series-api';
@@ -67,7 +68,8 @@ export async function openSeries(options: Options) {
   const host = dialog.appendChild(document.createElement('div'));
   host.classList.toggle('dark',document.documentElement.dataset.theme==='dark');
   const root = host.attachShadow({mode:'open'});
-  root.innerHTML = `<style>${styles}</style><div id="board"></div><dialog id="popup" aria-labelledby="dialog-title"></dialog>`;
+  root.innerHTML = `<style>${styles}
+${voiceStyles}</style><div id="board"></div><dialog id="popup" aria-labelledby="dialog-title"></dialog>`;
   const board = root.querySelector<HTMLElement>('#board')!;
   const pop = root.querySelector<HTMLDialogElement>('#popup')!;
   const close = () => { pop.close(); dialog.close(); dialog.remove(); };

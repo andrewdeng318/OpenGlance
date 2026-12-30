@@ -64,6 +64,12 @@ OpenGlance remembers one pack revision and destination on this device. You must 
 
 During a meeting, turning off remembered approval takes effect immediately. It detaches the manual cloud pack and cancels pending work using it. This cannot retract text a provider has already received. Other settings remain locked.
 
+## Dictate a question
+
+Allow microphone access in macOS and configure a local speech service. Select the microphone next to the question in the overlay, project search or approved materials. Speak for up to 30 seconds, then choose **Stop**. The text replaces your selection or appears at the caret. Review it and use the existing send or search button. Press **Escape** or **Cancel** to keep your original draft. Tab and Space work with all microphone controls.
+
+During an active microphone meeting, the same input supplies the question instead of adding those samples to the transcript or triggering automatic answers. System audio continues independently. Outside a microphone meeting, dictation opens only the selected microphone. Dictation audio stays in memory and goes only to the configured loopback speech service, even with a cloud answering model. No speech, unavailable permission or a failed service leaves the draft unchanged. Switching projects or closing a panel cancels the pending result.
+
 ## Automatic answers
 
 With automatic answers enabled, the selected input can trigger a question. If another question arrives during an automatic reply or its 2.5-second cooldown, only the newest distinct follow-up waits. It expires after ten seconds. Repeated questions across inputs are suppressed for ten seconds, including changes in case, spacing and trailing punctuation. A manual request, pause, cancellation, failure, settings change or meeting end clears the waiting question.

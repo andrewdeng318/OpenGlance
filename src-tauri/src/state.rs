@@ -829,6 +829,7 @@ pub struct ReviewJobs {
 }
 
 pub struct AppState {
+    pub dictation: Arc<crate::dictation::Tap>,
     pub audio_import: Mutex<Option<crate::imports::Recording>>,
     pub inner: Mutex<RuntimeInner>,
     pub context_lock: Mutex<()>,
@@ -903,6 +904,7 @@ impl AppState {
             pointer_lock: Mutex::new(()),
             auto_worker: Mutex::new(()),
             archive_lock: Mutex::new(()),
+            dictation: Default::default(),
             audio_import: Mutex::new(None),
             review_jobs: Mutex::default(),
             http: ModelClients::new(),

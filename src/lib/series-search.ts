@@ -1,3 +1,4 @@
+import { questionVoice } from './dictation';
 import { api } from './api';
 import { searchReason } from './model-selection';
 import { esc } from './dom';
@@ -46,6 +47,8 @@ export function mountSearch(root: HTMLElement, { id, data, local, tr, names, hea
   const tools = root.querySelector<HTMLElement>('.es-tools')!;
   const status = root.querySelector<HTMLElement>('[role=status]')!;
   const submit = root.querySelector<HTMLButtonElement>('[type=submit]')!;
+  const voice = questionVoice();
+  voice.bind(question, tr);
   const selection = root.querySelector<HTMLElement>('.es-selection')!;
   const chip = (n: number) => `<button type="button" class="es-tag" data-ref="${n}">E${n}</button>`;
   const notes = root.querySelector<HTMLInputElement>('[data-notes]')!;
@@ -182,5 +185,5 @@ export function mountSearch(root: HTMLElement, { id, data, local, tr, names, hea
     }
   };
   list();
-  return () => { void cancel(); };
+  return () => { voice.reset(); void cancel(); };
 }

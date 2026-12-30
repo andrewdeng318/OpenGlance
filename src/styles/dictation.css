@@ -1,0 +1,18 @@
+/* Dictation replaces the question controls in place. */
+.voice-slot { flex: none; display: flex; align-items: center; gap: 6px; }
+.voice-slot .btn { height: 26px; min-height: 26px; padding: 0 7px; font-size: 12px; }
+.voice-slot .voice-mic { width: 26px; padding: 0; }
+input:disabled + .voice-slot, .voice-active > :not(.voice-slot), .voice-error:empty { display: none; }
+.voice-active > .voice-slot {
+  width: 100%; min-width: 0; padding: 2px 4px 2px 7px; border: 1px solid var(--emerald-border);
+  border-radius: 7px; background: var(--emerald-soft); color: var(--emerald-text);
+  font-size: 12px; white-space: nowrap;
+}
+.voice-slot [role=status] { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.voice-slot time { font-size: 11px; font-variant-numeric: tabular-nums; }
+.voice-slot button:first-of-type { margin-left: auto; }
+.voice-slot .voice-stop { color: var(--emerald-text); border-color: var(--emerald-border); }
+.voice-failed { flex-wrap: wrap; }
+.voice-failed input { border-color: var(--amber-border); }
+.voice-error { flex-basis: 100%; color: var(--amber-text); font-size: 11px; }
+.overlay-shell:has(.voice-failed) .overlay-split { min-height: 112px; }

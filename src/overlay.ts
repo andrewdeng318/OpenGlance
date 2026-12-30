@@ -1,9 +1,11 @@
 import './styles/tokens.css';
 import './styles/app.css';
+import './styles/dictation.css';
 import { api, type CaptionMode } from './lib/api';
 import { editMaterials, syncMaterials } from './lib/live-materials';
 import { applyAppearance, esc, renderSafeMarkdown } from './lib/dom';
 import { formatAnswerError, formatArchiveOutcome, getDict } from './lib/i18n';
+import { questionVoice } from './lib/dictation';
 import { ICON, logoSvg } from './lib/icons';
 import type {
   AnswerRecord,
@@ -48,6 +50,7 @@ interface OverlayState {
   snapshotCapturing: boolean;
 }
 
+const voice = questionVoice();
 const state: OverlayState = {
   snapshot: null,
   segments: [],
@@ -1120,6 +1123,7 @@ function render(): void {
   const compactMode = [trigger,privacy].filter(Boolean).join(' · ');
   const hide = `<button class="btn-icon" data-action="hide-overlay" title="${esc(d.hideOverlayHint)}" aria-label="${esc(d.hideOverlayBtn)}">${ICON.eyeOff()}</button>`;
   const phaseHtml = `<span class="badge phase-tag ${isActive ? 'badge-emerald' : isPaused ? 'badge-amber' : ''}">${esc(isActive && tpl?.manual ? (zh ? '输入中' : 'Text') : d.ovPhase[phase])}${isActive || isPaused ? ` <time id="ov-timer">${elapsedTime(snap)}</time>` : ''}</span>`;
+  if (snap.overlayMode === 'pill' || snap.clickThrough || state.endPrompt || state.pendingSnapshot || isSaving) voice.reset();
   if (snap.overlayMode === 'pill') {
     clearActiveSplit();
     root.innerHTML = `
@@ -1160,6 +1164,7 @@ function render(): void {
     : state.endPrompt === 'discard' ? d.ovConfirmDiscard
     : state.endPrompt === 'quit' ? d.ovQuitPrompt : d.ovEndPrompt;
   const focused = document.activeElement;
+  const voiceFocus = focused instanceof HTMLButtonElement && focused.closest('.voice-slot') ? focused.classList[1] : null;
   const promptFocus = focused instanceof HTMLButtonElement && focused.closest('#meeting-end')
     ? focused.dataset.action : null;
   const editing = focused instanceof HTMLInputElement || focused instanceof HTMLTextAreaElement
@@ -1380,6 +1385,8 @@ function render(): void {
   });
 
   const askInput = document.getElementById('ov-ask-input') as HTMLInputElement | null;
+  if (askInput) voice.bind(askInput, (cn, en) => zh ? cn : en);
+  if (voiceFocus) root.querySelector<HTMLButtonElement>(`.voice-slot .${voiceFocus}`)?.focus({ preventScroll: true });
   askInput?.addEventListener('input', () => { state.questionDraft = askInput.value; });
   askInput?.addEventListener('keydown', (e) => {
     if (e.isComposing || e.keyCode === 229) return;
@@ -1826,6 +1833,7 @@ function syncFromSnapshot(snap: AppSnapshot): void {
   }
   clockSync = performance.now();
   const sessionChanged = state.snapshot?.sessionId !== snap.sessionId;
+  if (sessionChanged || snap.sessionPhase !== state.snapshot?.sessionPhase || !snap.overlayVisible) voice.reset();
   if (sessionChanged || !['active','paused'].includes(snap.sessionPhase)) document.querySelector<HTMLDialogElement>('.speaker-menu')?.close();
   if (!['active','paused'].includes(snap.sessionPhase) || sessionChanged || snap.pendingSnapshotId ||
       snap.aiStatus==='queued' || snap.aiStatus==='streaming' ||

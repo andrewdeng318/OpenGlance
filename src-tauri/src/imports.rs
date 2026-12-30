@@ -1,5 +1,5 @@
 //! One user-selected recording in memory. Saving a revision never overwrites prior notes.
-mod speech;
+pub(crate) mod speech;
 use crate::{
     archive, audio, context, platform, series,
     state::{

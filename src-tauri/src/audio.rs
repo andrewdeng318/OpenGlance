@@ -374,10 +374,11 @@ fn mic_route_changed(
         && (failed || (elapsed >= Duration::from_millis(250) && changed()))
 }
 
-fn read_cpal_input(
-    app: AppHandle, state: Arc<AppState>, rt: tokio::runtime::Handle, channel: &'static str,
-    expected_session_id: String, preferred_device: &Option<String>, stop_flag: Arc<AtomicBool>,
-) -> Result<bool, &'static str> {
+pub(crate) fn microphone_stream(
+    preferred_device: &Option<String>,
+    tap: Arc<crate::dictation::Tap>,
+    deliver: impl Fn(u64, Vec<f32>, u32) + Send + 'static,
+) -> Result<(cpal::Stream, cpal::Device, u32, Arc<AtomicBool>), &'static str> {
     let device = find_device(preferred_device).ok_or("device_disconnected")?;
     let supported = device.default_input_config().map_err(|_| "input_failed")?;
 
@@ -385,35 +386,29 @@ fn read_cpal_input(
     let config: StreamConfig = supported.into();
     let input_rate = config.sample_rate.0;
     let channels = config.channels as usize;
-    let (tx, rx) = sync_channel::<Vec<f32>>(CHANNEL_CAPACITY);
-    let drops = Arc::new(AtomicU64::new(0));
     let stream_err_flag = Arc::new(AtomicBool::new(false));
 
     let err_flag_cb = stream_err_flag.clone();
     let err_fn = move |_| err_flag_cb.store(true, Ordering::Release);
 
-    let drops_cb = drops.clone();
-    if stop_flag.load(Ordering::Acquire) { return Ok(false); }
     let stream_res = match sample_format {
         SampleFormat::F32 => {
-            let tx_cb = tx.clone();
             device.build_input_stream(
                 &config,
                 move |data: &[f32], _| {
+                    let epoch = tap.epoch();
                     let mono = to_mono_f32(data, channels);
-                    if tx_cb.try_send(mono).is_err() {
-                        drops_cb.fetch_add(1, Ordering::Relaxed);
-                    }
+                    deliver(epoch, mono, input_rate);
                 },
                 err_fn,
                 None,
             )
         }
         SampleFormat::I16 => {
-            let tx_cb = tx.clone();
             device.build_input_stream(
                 &config,
                 move |data: &[i16], _| {
+                    let epoch = tap.epoch();
                     let mono = data
                         .chunks(channels.max(1))
                         .map(|frame| {
@@ -421,19 +416,17 @@ fn read_cpal_input(
                             sum / frame.len().max(1) as f32
                         })
                         .collect();
-                    if tx_cb.try_send(mono).is_err() {
-                        drops_cb.fetch_add(1, Ordering::Relaxed);
-                    }
+                    deliver(epoch, mono, input_rate);
                 },
                 err_fn,
                 None,
             )
         }
         SampleFormat::U16 => {
-            let tx_cb = tx.clone();
             device.build_input_stream(
                 &config,
                 move |data: &[u16], _| {
+                    let epoch = tap.epoch();
                     let mono = data
                         .chunks(channels.max(1))
                         .map(|frame| {
@@ -444,9 +437,7 @@ fn read_cpal_input(
                             sum / frame.len().max(1) as f32
                         })
                         .collect();
-                    if tx_cb.try_send(mono).is_err() {
-                        drops_cb.fetch_add(1, Ordering::Relaxed);
-                    }
+                    deliver(epoch, mono, input_rate);
                 },
                 err_fn,
                 None,
@@ -456,9 +447,24 @@ fn read_cpal_input(
     };
 
     let stream = stream_res.map_err(|_| "input_failed")?;
-    if stop_flag.load(Ordering::Acquire) {
-        return Ok(false);
-    }
+    Ok((stream, device, input_rate, stream_err_flag))
+}
+
+fn read_cpal_input(
+    app: AppHandle, state: Arc<AppState>, rt: tokio::runtime::Handle, channel: &'static str,
+    expected_session_id: String, preferred_device: &Option<String>, stop_flag: Arc<AtomicBool>,
+) -> Result<bool, &'static str> {
+    if stop_flag.load(Ordering::Acquire) { return Ok(false); }
+    let (tx, rx) = sync_channel::<Vec<f32>>(CHANNEL_CAPACITY);
+    let drops = Arc::new(AtomicU64::new(0));
+    let drops_cb = drops.clone();
+    let tap = state.dictation.clone();
+    let (stream, device, input_rate, stream_err_flag) = microphone_stream(preferred_device, tap.clone(), move |epoch, mono, rate| {
+        // Split at the device callback, before queued samples can become meeting turns.
+        if channel == "microphone" && tap.route(epoch, None, &mono, rate) { return; }
+        if tx.try_send(mono).is_err() { drops_cb.fetch_add(1, Ordering::Relaxed); }
+    })?;
+    if stop_flag.load(Ordering::Acquire) { return Ok(false); }
     stream.play().map_err(|_| "input_failed")?;
 
     let mut last_check = Instant::now();
@@ -659,6 +665,10 @@ fn compute_rms(samples: &[f32]) -> f32 {
 }
 
 fn encode_wav_16k_mono(samples: &[f32], input_rate: u32) -> Vec<u8> {
+    pcm_wav(&resample(samples, input_rate))
+}
+
+pub(crate) fn resample(samples: &[f32], input_rate: u32) -> Vec<i16> {
     let ratio = input_rate.max(1) as f64 / TARGET_SAMPLE_RATE as f64;
     let out_len = ((samples.len() as f64) / ratio).max(1.0) as usize;
     let mut pcm = Vec::with_capacity(out_len);
@@ -672,7 +682,7 @@ fn encode_wav_16k_mono(samples: &[f32], input_rate: u32) -> Vec<u8> {
         pcm.push((v * i16::MAX as f32) as i16);
     }
 
-    pcm_wav(&pcm)
+    pcm
 }
 
 pub(crate) fn pcm_wav(pcm: &[i16]) -> Vec<u8> {
