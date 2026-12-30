@@ -116,6 +116,14 @@ Choose **Draft context from notes** to inspect and edit the draft. Save it, then
 
 In new JSON reviews, a transcript reference such as [T3] links to the corresponding saved utterance when the model includes it. Check the quote before relying on a claim. The link is a navigation aid, not a verification of the model's reasoning. Links are disabled if the archive has changed. Legacy notes, Markdown and notes-only follow-ups do not acquire new links.
 
+## Private meeting notes
+
+During an active or paused meeting, select **Note** or press **⌘⌥N** in the focused overlay. Type a note and choose **Add** or press Return. Choose **☆** or press **⌘⌥B** to mark the current time without sending a question. The marker links to the latest visible transcript turn. **‹ AI** returns to your question draft. Record a note before ending the meeting. Drafts are temporary.
+
+Save the meeting to keep its notes locally. In the saved meeting, select a time link to revisit the turn if a structured transcript was saved. A missing turn or Markdown-only archive shows the time without a link. After the meeting, edit a row and choose **Save**, or confirm deletion. Check **Include in preview** and save to display a personal addition alongside the recap. These unverified additions survive recap regeneration and never enter model input, shared summaries, project briefs, archive mirrors or agent tools.
+
+Live-only meetings leave no saved notes. Discarding a meeting clears unsaved notes. As with transcripts, an earlier manual save remains until you delete that saved meeting.
+
 ## Replay meeting audio
 
 In **New meeting**, choose **Keep audio for this meeting** after obtaining consent. It starts unchecked each time, including when reusing a template. This option requires saved transcripts and JSON archives. It is unavailable in live-only and typing modes. The overlay indicates when audio is being kept. Capture uses only the selected sources. Private question dictation is excluded from the meeting microphone track.

@@ -683,6 +683,9 @@ export function formatArchiveOutcome(outcome: ArchiveOutcome, lang: Language): s
         ? '保存失败：请先在「归档与隐私」中至少启用一种保存格式（JSON 或 Markdown）。'
         : 'Save failed: enable at least one format (JSON or Markdown) in Archive & Privacy.';
     }
+    if (outcome.localWriteError === 'private_notes') {
+      return lang === 'zh' ? '会议正文已写入，私人笔记未保存。请重试保存。' : 'Meeting text saved. Retry to save private notes.';
+    }
     if (outcome.localWriteError) {
       return isZh
         ? `保存失败：无法写入本地归档目录（${outcome.localWriteError}）。当前会话已保留，请重试。`

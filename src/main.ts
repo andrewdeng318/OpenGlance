@@ -5,6 +5,7 @@ import { switchProvider } from './lib/model-selection';
 import { chooseMeeting } from './lib/meeting';
 import { openSeries } from './lib/series';
 import { openAudioImport } from './lib/audio-workspace';
+import { savedNotes } from './lib/annotations';
 import { playback } from './lib/playback';
 import { ReviewPanel } from './lib/review';
 import { applyAppearance, esc } from './lib/dom';
@@ -1484,7 +1485,7 @@ function renderMeeting(d: ReturnType<typeof getDict>, view: MeetingView, banner:
     <h2 id="meeting-title" tabindex="-1">${esc(record?.template?.name || d.localMeeting)}${started ? ' · ' + esc(meetingTime(started)) : ''}</h2>
   </div>${banner}
     ${record && !isSessionOpen() && !tx.some(t=>t.channel==='imported') ? '<section id="meeting-audio" class="card meeting-replay"></section>' : ''}
-    <div id="meeting-review">${view.panel?.html(state.draft!.language) ?? ''}</div>${body}`;
+    <div id="meeting-review">${view.panel?.html(state.draft!.language) ?? ''}</div><div id="personal-notes"></div>${body}`;
 }
 
 function renderArchiveCard(d: ReturnType<typeof getDict>, includeSessions: boolean): string {
@@ -1788,6 +1789,11 @@ function render(): void {
   root.innerHTML = isOnboarding() ? renderOnboarding() : renderPreferences();
   const player = document.getElementById('meeting-audio');
   const meeting = state.meeting;
+  const notes = document.getElementById('personal-notes');
+  if (notes && meeting?.detail) {
+    void savedNotes(notes, meeting.id, meeting.detail.format === 'json' ? meeting.detail.data.segments : [],
+      state.draft.language === 'zh', state.snapshot?.sessionId === meeting.id);
+  }
   if (player && meeting?.detail?.format === 'json') {
     replay = playback(player, meeting.id, meeting.detail.data.segments, state.draft.language === 'zh');
   }

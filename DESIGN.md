@@ -38,6 +38,10 @@ In **Ask materials**, keep the series selector and numbered approved sources in 
 
 Use synthetic sessions with distinct IDs and long labels. Exercise 340, 400 and 520px overlays, light and dark, plus the 760px minimum preferences window. Verify keyboard and pointer resizing, pending requests, archive navigation, empty states and failures. Browser results do not establish macOS capture permissions, microphone behavior or native signing.
 
+## Private notes
+
+Switch the overlay composer in place. Distinguish a private draft from an AI question with a warm background, a private placeholder and a return button. Keep the add and highlight actions reachable at 340px. In saved meetings, show time links and editable notes separately from the AI output. Label opted-in additions as personal and unverified.
+
 ## Meeting playback
 
 Keep the opt-in beside the per-meeting storage controls. Show the active choice in the overlay. In saved sessions, use a compact player above the recap, a time link beside each indexed turn, and the existing accent for the current row. Expose channel gaps as text. Keep confirmation inline and name exactly what deletion preserves.

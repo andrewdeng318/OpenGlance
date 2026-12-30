@@ -5,6 +5,7 @@ import { api, type CaptionMode } from './lib/api';
 import { editMaterials, syncMaterials } from './lib/live-materials';
 import { applyAppearance, esc, renderSafeMarkdown } from './lib/dom';
 import { formatAnswerError, formatArchiveOutcome, getDict } from './lib/i18n';
+import { annotate } from './lib/annotations';
 import { questionVoice } from './lib/dictation';
 import { ICON, logoSvg } from './lib/icons';
 import type {
@@ -1096,6 +1097,40 @@ function renderTranscriptRows(restoreScrollTop?: number, append = false): void {
   }
 }
 
+
+let writingNote = false;
+let noteDraft = '';
+let noting = false;
+
+function toggleNotes(open: boolean) {
+  writingNote = open;
+  voice.reset();
+  render();
+  document.getElementById(open ? 'ov-note' : 'ov-ask-input')?.focus();
+}
+
+async function recordNote(star: boolean, text = '') {
+  const snap = state.snapshot;
+  if (!snap?.sessionId || noting || !['active','paused'].includes(snap.sessionPhase) ||
+      state.endPrompt || state.pendingSnapshot || (!star && !text.trim())) return;
+  const zh = snap.settings.language === 'zh';
+  noting = true;
+  try {
+    const count = await annotate(snap.sessionId,text,star,state.segments.at(-1)?.segmentId ?? null);
+    if (snap.sessionId !== state.snapshot?.sessionId) return;
+    if (!star && noteDraft === text) noteDraft = '';
+    const message = star ? (zh ? '已标记时间' : 'Time marked') : (zh ? '已记下' : 'Noted');
+    const privacy = snap.template?.ephemeral ? (zh ? '结束后清除' : 'Cleared on end') : (zh ? '私人笔记' : 'Private notes');
+    setNotice(`${message} · ${privacy} ${count}`, 'emerald');
+  } catch (err) {
+    if (snap.sessionId !== state.snapshot?.sessionId) return;
+    setNotice(String(err) === 'limit' ? (zh ? '本场笔记已达 500 条。' : '500 notes per meeting.') :
+      (zh ? '未能记录，请重试。' : 'Could not add note. Try again.'), 'rose');
+  } finally {
+    if (snap.sessionId === state.snapshot?.sessionId) { noting = false; render(); }
+  }
+}
+
 let clockSync = 0;
 function elapsedTime(snap: AppSnapshot): string {
   const delta = snap.sessionPhase === 'active' ? performance.now() - clockSync : 0;
@@ -1284,7 +1319,7 @@ function render(): void {
               ${state.endPrompt === 'discard'
                 ? `<button class="btn btn-xs btn-danger" data-action="end-confirm-discard">${esc(d.ovDiscardEnd)}</button>`
                 : ''}
-              <span id="meeting-end-title" role="status">${esc(prompt)}</span>
+              <span id="meeting-end-title" role="status">${noteDraft.trim() ? (zh ? '未点「记录」的笔记草稿将丢失。' : 'Unsubmitted note draft will be lost.') : esc(prompt)}</span>
               <div class="row-wrap">
                 ${retry ? `<button class="btn btn-xs btn-primary" data-action="end-save">${zh ? '重试保存' : 'Retry save'}</button>`
                   : state.endPrompt === 'discard' ? '' : `
@@ -1305,7 +1340,17 @@ function render(): void {
           : ''
       }
 
+      ${writingNote && (isActive || isPaused) ? `
+      <form class="ask-bar note-bar" id="ov-note-form">
+        <button type="button" class="btn btn-xs" id="ov-return-ask" aria-label="${zh?'返回 AI 提问':'Return to AI questions'}">‹ AI</button>
+        <input id="ov-note" class="input" maxlength="1000" autocomplete="off" value="${esc(noteDraft)}"
+          aria-label="${zh?'私人笔记，不发给 AI':'Private note, never sent to AI'}"
+          placeholder="${tpl?.ephemeral ? (zh?'临时笔记 · 结束清除':'Note · live only') : (zh?'私人笔记 · 仅本机':'Private note · local')}">
+        <button type="button" class="btn btn-sm" data-star title="${zh?'标记此刻':'Highlight now'} ⌘⌥B" aria-label="${zh?'星标此刻':'Highlight now'}">☆</button>
+        <button type="submit" class="btn btn-sm btn-primary">${zh?'记录':'Add'}</button>
+      </form>` : `
       <form class="ask-bar" id="ov-ask-form">
+        ${isActive || isPaused ? `<button type="button" class="btn btn-xs" id="ov-write-note" title="${zh ? '私人笔记' : 'Private notes'} ⌘⌥N">${zh?'笔记':'Note'}${noteDraft?' •':''}</button>` : ''}
         <input id="ov-ask-input" class="input" type="text" ${isSaving ? 'disabled' : ''} autocomplete="off" value="${esc(state.questionDraft)}" aria-label="${esc(d.ovAskPlaceholder)}" placeholder="${esc(d.ovAskPlaceholder)}" />
         <label class="checkbox-label" title="${esc(d.ovIncludeTx)}">
           <input type="checkbox" id="ov-inc-tx" ${isSaving ? 'disabled' : ''} ${state.includeTranscript ? 'checked' : ''} />
@@ -1316,7 +1361,7 @@ function render(): void {
             ? `<button class="btn btn-sm btn-danger" type="button" data-action="stop-gen">${ICON.stop(11)} ${esc(d.ovStopGen)}</button>`
             : `<button class="btn btn-sm btn-primary" type="submit" ${isSaving ? 'disabled' : ''}>${ICON.sparkles(12)} ${esc(d.ovSend)}</button>`
         }
-      </form>
+      </form>`}
     </div>
   `;
 
@@ -1352,17 +1397,26 @@ function render(): void {
     field?.focus({ preventScroll: true });
     if (editing.start !== null && editing.end !== null) field?.setSelectionRange(editing.start, editing.end);
   }
-  const incTx = document.getElementById('ov-inc-tx') as HTMLInputElement;
+  document.getElementById('ov-write-note')?.addEventListener('click', () => toggleNotes(true));
+  document.getElementById('ov-return-ask')?.addEventListener('click', () => toggleNotes(false));
+  const note = document.querySelector<HTMLInputElement>('#ov-note');
+  if (note) {
+    note.oninput = () => { noteDraft = note.value; };
+    note.form!.onsubmit = e => { e.preventDefault(); void recordNote(false, note.value); };
+    note.form!.querySelector<HTMLButtonElement>('[data-star]')!.onclick = () => void recordNote(true);
+  }
+  const incTx = document.querySelector<HTMLInputElement>('#ov-inc-tx');
   const snapTx = document.getElementById('snap-inc-tx') as HTMLInputElement | null;
   const syncTranscript = (checked: boolean) => {
-    incTx.checked = state.includeTranscript = checked;
+    if (incTx) incTx.checked = checked;
+    state.includeTranscript = checked;
     clearCues();
     renderAnswerBody();
     if (snapTx) snapTx.checked = checked;
     const scope = document.getElementById('snap-tx-scope');
     if (scope) scope.textContent = checked ? d.ovIncludeTx : d.ovNoTranscript;
   };
-  incTx.addEventListener('change', () => syncTranscript(incTx.checked));
+  incTx?.addEventListener('change', () => syncTranscript(incTx.checked));
   snapTx?.addEventListener('change', () => syncTranscript(snapTx.checked));
   const form = document.getElementById('ov-ask-form');
   form?.addEventListener('submit', async (e) => {
@@ -1432,6 +1486,16 @@ function showEndPrompt(prompt: 'end' | 'quit' | 'discard', sessionId: string | n
 }
 
 document.addEventListener('keydown', (event) => {
+  if (!event.isComposing && !state.endPrompt && !state.pendingSnapshot && !document.querySelector('dialog[open]') &&
+      (document.getElementById('ov-write-note') || document.getElementById('ov-note'))) {
+    if (event.metaKey && event.altKey && !event.repeat && ['KeyN','KeyB'].includes(event.code)) {
+      event.preventDefault();
+      if (event.code === 'KeyN') toggleNotes(true);
+      else void recordNote(true);
+      return;
+    }
+    if (writingNote && event.key === 'Escape') { event.preventDefault(); toggleNotes(false); return; }
+  }
   if (event.key !== 'Escape' || event.isComposing || !state.endPrompt) return;
   event.preventDefault();
   state.endPrompt = null;
@@ -1477,6 +1541,7 @@ root.addEventListener('click', async (event) => {
       case 'call-keep':
       case 'call-finish': {
         const id = Number(target.closest<HTMLElement>('[data-call]')?.dataset.call);
+        if (action === 'call-finish' && noteDraft.trim()) { showEndPrompt('end',promptSession); break; }
         if (promptSession && id === state.snapshot?.callEndId) await api.answerCallReminder(id, action === 'call-finish');
         break;
       }
@@ -1540,6 +1605,7 @@ root.addEventListener('click', async (event) => {
         render();
         break;
       case 'edit-question': {
+        if (writingNote) toggleNotes(false);
         const answer = currentAnswer();
         const input = document.getElementById('ov-ask-input') as HTMLInputElement | null;
         if (input && answer) {
@@ -1864,6 +1930,8 @@ function syncFromSnapshot(snap: AppSnapshot): void {
   }
   if (sessionChanged) {
     previewSeq++;
+    writingNote = noting = false;
+    noteDraft = '';
     state.questionDraft = '';
     state.notice = null;
     state.snapshotError = null;
