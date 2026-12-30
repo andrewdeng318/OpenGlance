@@ -781,6 +781,33 @@ async fn revoke_manual_approval(
 }
 
 #[tauri::command]
+async fn set_screen_share_exclusion(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: State<'_, Arc<AppState>>,
+    exclude: bool,
+) -> Result<AppSnapshot, String> {
+    require_main_window(&window)?;
+    {
+        let mut guard = state.inner.lock().await;
+        let mut next = guard.settings.clone();
+        next.request_screen_share_exclusion = exclude;
+        archive::save_settings(&app, &next)?;
+        guard.settings = next;
+        if let Some(meeting) = guard.meeting_settings.as_mut() {
+            meeting.request_screen_share_exclusion = exclude;
+        }
+    }
+    let protection = configure_overlay_on_main(&app, exclude).await;
+    if let Some(protection) = protection {
+        state.inner.lock().await.protection = protection;
+    }
+    let snap = build_snapshot(&app, state.inner()).await;
+    let _ = app.emit("app-snapshot", snap.clone());
+    Ok(snap)
+}
+
+#[tauri::command]
 async fn save_settings(
     app: AppHandle,
     window: WebviewWindow,
@@ -1689,6 +1716,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_snapshot,
             save_settings,
+            set_screen_share_exclusion,
             revoke_manual_approval,
             check_permissions,
             request_screen_permission,

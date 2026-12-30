@@ -2985,7 +2985,17 @@ root.addEventListener('change', async (event) => {
         }
       } else s.rememberManualMount = el.checked;
     }
-    else if (bind === 'requestScreenShareExclusion') s.requestScreenShareExclusion = el.checked;
+    else if (bind === 'requestScreenShareExclusion') {
+      s.requestScreenShareExclusion = el.checked;
+      try {
+        state.snapshot = await api.setScreenShareExclusion(el.checked);
+      } catch (err) {
+        s.requestScreenShareExclusion = !el.checked;
+        showToast(String(err));
+      }
+      render();
+      return;
+    }
     else if (bind === 'showMenuBarIcon') s.showMenuBarIcon = el.checked;
     else if (bind === 'saveTranscripts') s.saveTranscripts = el.checked;
     else if (bind === 'saveAnswers') s.saveAnswers = el.checked;
