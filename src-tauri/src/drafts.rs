@@ -1,0 +1,813 @@
+use crate::{
+    annotations, archive, context, series,
+    state::{
+        AnswerRecord, AppState, ArchiveOutcome, ArchiveStatus, SessionPhase, SessionRecord,
+        Settings, SnapshotArchiveMode, SnapshotRecord, TranscriptSegment, TranscriptionIssue,
+    },
+};
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::hash_map::DefaultHasher,
+    fs,
+    hash::{Hash, Hasher},
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+use tauri::{AppHandle, Manager, State, WebviewWindow};
+use uuid::Uuid;
+
+const DRAFT_SCHEMA_VERSION: u32 = 1;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DraftRetention {
+    pub save_transcripts: bool,
+    pub save_answers: bool,
+    pub snapshot_archive_mode: SnapshotArchiveMode,
+    pub export_json: bool,
+    pub export_markdown: bool,
+}
+
+impl From<&Settings> for DraftRetention {
+    fn from(settings: &Settings) -> Self {
+        Self {
+            save_transcripts: settings.save_transcripts,
+            save_answers: settings.save_answers,
+            snapshot_archive_mode: settings.snapshot_archive_mode.clone(),
+            export_json: settings.export_json,
+            export_markdown: settings.export_markdown,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DraftGap {
+    Interrupted,
+    AudioNotRetained,
+    TranscriptsOmitted,
+    AnswersOmitted,
+    SnapshotsOmitted,
+    SnapshotImagesOmitted,
+    TranscriptionTimeout,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DraftFile {
+    pub schema_version: u32,
+    pub session_id: String,
+    pub started_at: DateTime<Utc>,
+    pub checkpointed_at: DateTime<Utc>,
+    pub session: SessionRecord,
+    #[serde(default)]
+    pub annotations: Vec<annotations::Note>,
+    #[serde(default)]
+    pub series_link: Option<(Uuid, String)>,
+    #[serde(default)]
+    pub mounted_context_title: Option<String>,
+    #[serde(default)]
+    pub mounted_source_ids: Vec<String>,
+    pub retention: DraftRetention,
+    #[serde(default)]
+    pub gaps: Vec<DraftGap>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DraftSummary {
+    pub session_id: String,
+    pub started_at: DateTime<Utc>,
+    pub checkpointed_at: DateTime<Utc>,
+    pub template_name: Option<String>,
+    pub series_title: Option<String>,
+    pub mounted_context_title: Option<String>,
+    pub segment_count: usize,
+    pub answer_count: usize,
+    pub snapshot_count: usize,
+    pub annotation_count: usize,
+    pub gaps: Vec<DraftGap>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DraftPreview {
+    pub summary: DraftSummary,
+    pub segments: Vec<TranscriptSegment>,
+    pub answers: Vec<AnswerRecord>,
+    pub snapshots: Vec<SnapshotRecord>,
+    pub annotations: Vec<annotations::Note>,
+}
+
+impl DraftFile {
+    fn summary(&self) -> DraftSummary {
+        DraftSummary {
+            session_id: self.session_id.clone(),
+            started_at: self.started_at,
+            checkpointed_at: self.checkpointed_at,
+            template_name: self.session.template.as_ref().map(|t| t.name.clone()),
+            series_title: self.series_link.as_ref().map(|(_, title)| title.clone()),
+            mounted_context_title: self.mounted_context_title.clone(),
+            segment_count: self.session.segments.len(),
+            answer_count: self.session.answers.len(),
+            snapshot_count: self.session.snapshots.len(),
+            annotation_count: self.annotations.len(),
+            gaps: self.gaps.clone(),
+        }
+    }
+}
+
+pub fn drafts_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    let base = app
+        .path()
+        .app_data_dir()
+        .map_err(|err| format!("Failed to resolve app data directory: {err}"))?;
+    let dir = base.join("drafts");
+    ensure_private_dir(&dir)?;
+    Ok(dir)
+}
+
+fn ensure_private_dir(dir: &Path) -> Result<(), String> {
+    fs::create_dir_all(dir)
+        .map_err(|err| format!("Failed to create drafts directory: {err}"))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o700));
+    }
+    Ok(())
+}
+
+fn draft_path(dir: &Path, session_id: &str) -> Result<PathBuf, String> {
+    if !archive::valid_id(session_id) {
+        return Err("Invalid session ID.".into());
+    }
+    Ok(dir.join(format!("{session_id}.json")))
+}
+
+fn should_checkpoint(session: &SessionRecord, settings: &Settings) -> bool {
+    if session.template.as_ref().is_some_and(|t| t.ephemeral) {
+        return false;
+    }
+    if !settings.export_json && !settings.export_markdown {
+        return false;
+    }
+    settings.save_transcripts
+        || settings.save_answers
+        || settings.snapshot_archive_mode != SnapshotArchiveMode::Disabled
+}
+
+fn snapshot_mode_rank(mode: &SnapshotArchiveMode) -> u8 {
+    match mode {
+        SnapshotArchiveMode::Disabled => 0,
+        SnapshotArchiveMode::SummaryOnly => 1,
+        SnapshotArchiveMode::ImageAndSummary => 2,
+    }
+}
+
+fn checkpoint_key(
+    session: &SessionRecord,
+    settings: &Settings,
+    series_link: Option<&(Uuid, String)>,
+    mounted_title: Option<&str>,
+    mounted_source_ids: &[String],
+    has_audio: bool,
+) -> String {
+    let mut hasher = DefaultHasher::new();
+    session.session_id.hash(&mut hasher);
+    session.segments.len().hash(&mut hasher);
+    if let Some(last) = session.segments.last() {
+        last.segment_id.hash(&mut hasher);
+        last.text.hash(&mut hasher);
+    }
+    session.answers.len().hash(&mut hasher);
+    if let Some(last) = session.answers.last() {
+        last.answer_id.hash(&mut hasher);
+        last.content.len().hash(&mut hasher);
+        format!("{:?}", last.status).hash(&mut hasher);
+    }
+    session.snapshots.len().hash(&mut hasher);
+    session.annotations.len().hash(&mut hasher);
+    session.speaker_names.len().hash(&mut hasher);
+    session.speaker_names.iter().for_each(|(k, v)| {
+        k.hash(&mut hasher);
+        v.hash(&mut hasher);
+    });
+    format!("{:?}", session.transcription_issue).hash(&mut hasher);
+    settings.save_transcripts.hash(&mut hasher);
+    settings.save_answers.hash(&mut hasher);
+    format!("{:?}", settings.snapshot_archive_mode).hash(&mut hasher);
+    settings.export_json.hash(&mut hasher);
+    settings.export_markdown.hash(&mut hasher);
+    series_link.map(|(id, title)| (*id, title.as_str())).hash(&mut hasher);
+    mounted_title.hash(&mut hasher);
+    mounted_source_ids.hash(&mut hasher);
+    has_audio.hash(&mut hasher);
+    format!("{}:{:016x}", session.session_id, hasher.finish())
+}
+
+pub fn remove_in_dir(dir: &Path, session_id: &str) -> Result<bool, String> {
+    let path = draft_path(dir, session_id)?;
+    match fs::remove_file(path) {
+        Ok(()) => Ok(true),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(err) => Err(format!("Failed to remove draft: {err}")),
+    }
+}
+
+pub fn checkpoint_in_dir(
+    dir: &Path,
+    session: &SessionRecord,
+    settings: &Settings,
+    series_link: Option<&(Uuid, String)>,
+    mounted_title: Option<&str>,
+    mounted_source_ids: &[String],
+    has_audio: bool,
+    at: DateTime<Utc>,
+) -> Result<bool, String> {
+    if !archive::valid_id(&session.session_id) {
+        return Err("Invalid session ID.".into());
+    }
+    if !should_checkpoint(session, settings) {
+        let _ = remove_in_dir(dir, &session.session_id);
+        return Ok(false);
+    }
+
+    let mut filtered = session.clone();
+    let mut gaps = vec![DraftGap::Interrupted];
+    if has_audio {
+        gaps.push(DraftGap::AudioNotRetained);
+    }
+
+    if !settings.save_transcripts {
+        if !filtered.segments.is_empty() {
+            gaps.push(DraftGap::TranscriptsOmitted);
+        }
+        filtered.segments.clear();
+        filtered.speaker_names.clear();
+        filtered.transcription_issue = None;
+    } else {
+        for segment in &mut filtered.segments {
+            if let Some(raw) = filtered.original_speech.remove(&segment.segment_id) {
+                segment.text = raw;
+            }
+        }
+    }
+
+    if !settings.save_answers {
+        if !filtered.answers.is_empty() {
+            gaps.push(DraftGap::AnswersOmitted);
+        }
+        filtered.answers.clear();
+        for snap in &mut filtered.snapshots {
+            snap.question.clear();
+            snap.observations.clear();
+            snap.answer_id = None;
+            snap.request_id = None;
+            snap.error = None;
+        }
+    }
+
+    if settings.snapshot_archive_mode == SnapshotArchiveMode::Disabled {
+        if !filtered.snapshots.is_empty() {
+            gaps.push(DraftGap::SnapshotsOmitted);
+        }
+        filtered.snapshots.clear();
+        filtered.answers.retain(|ans| ans.snapshot_id.is_none());
+    } else if !filtered.snapshots.is_empty() {
+        gaps.push(DraftGap::SnapshotImagesOmitted);
+        for snap in &mut filtered.snapshots {
+            snap.archived_path = None;
+            snap.image_rel_path = None;
+            snap.archived = false;
+        }
+    }
+
+    if matches!(filtered.transcription_issue, Some(TranscriptionIssue::Timeout)) {
+        gaps.push(DraftGap::TranscriptionTimeout);
+    }
+
+    let notes = session.annotations.clone();
+    let has_content = !filtered.segments.is_empty()
+        || !filtered.answers.is_empty()
+        || !filtered.snapshots.is_empty()
+        || !notes.is_empty();
+    if !has_content {
+        let _ = remove_in_dir(dir, &session.session_id);
+        return Ok(false);
+    }
+
+    filtered.ended_at = None;
+    let draft = DraftFile {
+        schema_version: DRAFT_SCHEMA_VERSION,
+        session_id: filtered.session_id.clone(),
+        started_at: filtered.started_at,
+        checkpointed_at: at,
+        session: filtered,
+        annotations: notes,
+        series_link: series_link.cloned(),
+        mounted_context_title: mounted_title.map(|s| s.to_string()),
+        mounted_source_ids: mounted_source_ids.to_vec(),
+        retention: DraftRetention::from(settings),
+        gaps,
+    };
+
+    ensure_private_dir(dir)?;
+    let path = draft_path(dir, &draft.session_id)?;
+    let bytes = serde_json::to_vec(&draft).map_err(|err| format!("Failed to serialize draft: {err}"))?;
+    context::atomic_write_private(&path, &bytes)?;
+    Ok(true)
+}
+
+fn read_draft_file(path: &Path) -> Result<DraftFile, String> {
+    let raw = fs::read_to_string(path).map_err(|err| format!("Failed to read draft: {err}"))?;
+    let draft: DraftFile =
+        serde_json::from_str(&raw).map_err(|err| format!("Invalid draft file: {err}"))?;
+    if !archive::valid_id(&draft.session_id) || draft.session.session_id != draft.session_id {
+        return Err("Invalid draft session ID.".into());
+    }
+    Ok(draft)
+}
+
+pub fn list_in_dir(dir: &Path, active_session_id: Option<&str>) -> Vec<DraftSummary> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|s| s.to_str()) != Some("json") {
+            continue;
+        }
+        let Ok(draft) = read_draft_file(&path) else {
+            continue;
+        };
+        if active_session_id == Some(draft.session_id.as_str()) {
+            continue;
+        }
+        out.push(draft.summary());
+    }
+    out.sort_by(|a, b| b.checkpointed_at.cmp(&a.checkpointed_at));
+    out
+}
+
+pub fn preview_in_dir(
+    dir: &Path,
+    session_id: &str,
+    active_session_id: Option<&str>,
+) -> Result<DraftPreview, String> {
+    if active_session_id == Some(session_id) {
+        return Err("Cannot preview a currently active meeting as a draft.".into());
+    }
+    let path = draft_path(dir, session_id)?;
+    let draft = read_draft_file(&path)?;
+    Ok(DraftPreview {
+        summary: draft.summary(),
+        segments: draft.session.segments,
+        answers: draft.session.answers,
+        snapshots: draft.session.snapshots,
+        annotations: draft.annotations,
+    })
+}
+
+pub fn recover_in_dir(
+    sessions_dir: &Path,
+    drafts_dir: &Path,
+    session_id: &str,
+    current_settings: &Settings,
+    active_session_id: Option<&str>,
+) -> Result<ArchiveOutcome, String> {
+    if active_session_id == Some(session_id) {
+        return Err("Cannot recover a currently active meeting.".into());
+    }
+    let path = draft_path(drafts_dir, session_id)?;
+    let draft = read_draft_file(&path)?;
+
+    let mut effective = current_settings.clone();
+    // Never implicitly mirror, upload, or retain audio when recovering a draft.
+    effective.mirror_folder = None;
+    effective.save_transcripts = draft.retention.save_transcripts && current_settings.save_transcripts;
+    effective.save_answers = draft.retention.save_answers && current_settings.save_answers;
+    let mode_rank = snapshot_mode_rank(&draft.retention.snapshot_archive_mode)
+        .min(snapshot_mode_rank(&current_settings.snapshot_archive_mode))
+        .min(snapshot_mode_rank(&SnapshotArchiveMode::SummaryOnly));
+    effective.snapshot_archive_mode = match mode_rank {
+        0 => SnapshotArchiveMode::Disabled,
+        _ => SnapshotArchiveMode::SummaryOnly,
+    };
+
+    let mut record = draft.session;
+    record.ended_at = Some(draft.checkpointed_at);
+    record.annotations = draft.annotations;
+
+    let empty_blobs = std::collections::HashMap::new();
+    let (mut outcome, _) =
+        archive::persist_session_in_dir(sessions_dir, &record, &effective, &empty_blobs);
+    if outcome.status != ArchiveStatus::Failed {
+        if let Some((series_id, title)) = &draft.series_link {
+            let linked = series::link_saved(sessions_dir, *series_id, &record.session_id, title);
+            outcome.series_link_failed = linked.is_err();
+            outcome.series_id = linked.ok().map(|_| *series_id);
+        }
+        let _ = remove_in_dir(drafts_dir, session_id);
+    }
+    Ok(outcome)
+}
+
+pub async fn maybe_checkpoint(app: &AppHandle, state: &Arc<AppState>) {
+    let _draft_guard = state.draft_lock.lock().await;
+    let payload = {
+        let guard = state.inner.lock().await;
+        if !matches!(guard.session_phase, SessionPhase::Active | SessionPhase::Paused) {
+            return;
+        }
+        let Some(session) = guard.current_session.clone() else {
+            return;
+        };
+        let settings = guard.live().clone();
+        let series_link = guard.series_link.clone();
+        let mounted_title = guard.mounted_context.as_ref().map(|m| m.title.clone());
+        let mounted_source_ids = guard
+            .mounted_context
+            .as_ref()
+            .map(|m| {
+                if m.source_ids.is_empty() {
+                    vec![m.pack_id.clone()]
+                } else {
+                    m.source_ids.clone()
+                }
+            })
+            .unwrap_or_default();
+        let has_audio = guard.playback.is_some();
+        let key = checkpoint_key(
+            &session,
+            &settings,
+            series_link.as_ref(),
+            mounted_title.as_deref(),
+            &mounted_source_ids,
+            has_audio,
+        );
+        if guard.last_draft_key.as_deref() == Some(key.as_str()) {
+            return;
+        }
+        (
+            key,
+            session,
+            settings,
+            series_link,
+            mounted_title,
+            mounted_source_ids,
+            has_audio,
+        )
+    };
+    let (key, session, settings, series_link, mounted_title, mounted_source_ids, has_audio) =
+        payload;
+    let Ok(dir) = drafts_dir(app) else {
+        return;
+    };
+    if checkpoint_in_dir(
+        &dir,
+        &session,
+        &settings,
+        series_link.as_ref(),
+        mounted_title.as_deref(),
+        &mounted_source_ids,
+        has_audio,
+        Utc::now(),
+    )
+    .is_ok()
+    {
+        let mut guard = state.inner.lock().await;
+        if guard.current_session.as_ref().map(|s| s.session_id.as_str())
+            == Some(session.session_id.as_str())
+        {
+            guard.last_draft_key = Some(key);
+        }
+    }
+}
+
+pub async fn clear_for_session(app: &AppHandle, state: &Arc<AppState>, session_id: &str) {
+    let _draft_guard = state.draft_lock.lock().await;
+    if let Ok(dir) = drafts_dir(app) {
+        let _ = remove_in_dir(&dir, session_id);
+    }
+    let mut guard = state.inner.lock().await;
+    if guard
+        .last_draft_key
+        .as_deref()
+        .is_some_and(|k| k.starts_with(session_id))
+    {
+        guard.last_draft_key = None;
+    }
+}
+
+#[tauri::command]
+pub async fn list_drafts(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: State<'_, Arc<AppState>>,
+) -> Result<Vec<DraftSummary>, String> {
+    crate::require_main_window(&window)?;
+    let active_id = state
+        .inner
+        .lock()
+        .await
+        .current_session
+        .as_ref()
+        .map(|s| s.session_id.clone());
+    let dir = drafts_dir(&app)?;
+    Ok(list_in_dir(&dir, active_id.as_deref()))
+}
+
+#[tauri::command]
+pub async fn preview_draft(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: State<'_, Arc<AppState>>,
+    session_id: String,
+) -> Result<DraftPreview, String> {
+    crate::require_main_window(&window)?;
+    let active_id = state
+        .inner
+        .lock()
+        .await
+        .current_session
+        .as_ref()
+        .map(|s| s.session_id.clone());
+    let dir = drafts_dir(&app)?;
+    preview_in_dir(&dir, &session_id, active_id.as_deref())
+}
+
+#[tauri::command]
+pub async fn recover_draft(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: State<'_, Arc<AppState>>,
+    session_id: String,
+) -> Result<ArchiveOutcome, String> {
+    crate::require_main_window(&window)?;
+    let _archive_guard = state.archive_lock.lock().await;
+    let _draft_guard = state.draft_lock.lock().await;
+    let (settings, active_id) = {
+        let guard = state.inner.lock().await;
+        (
+            guard.settings.clone(),
+            guard.current_session.as_ref().map(|s| s.session_id.clone()),
+        )
+    };
+    let sessions = archive::sessions_dir(&app)?;
+    let drafts = drafts_dir(&app)?;
+    recover_in_dir(&sessions, &drafts, &session_id, &settings, active_id.as_deref())
+}
+
+#[tauri::command]
+pub async fn discard_draft(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: State<'_, Arc<AppState>>,
+    session_id: String,
+) -> Result<bool, String> {
+    crate::require_main_window(&window)?;
+    let _draft_guard = state.draft_lock.lock().await;
+    let active_id = state
+        .inner
+        .lock()
+        .await
+        .current_session
+        .as_ref()
+        .map(|s| s.session_id.clone());
+    if active_id.as_deref() == Some(session_id.as_str()) {
+        return Err("Cannot discard a currently active meeting draft.".into());
+    }
+    let dir = drafts_dir(&app)?;
+    remove_in_dir(&dir, &session_id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::{AiRequestStatus, ModelMode};
+
+    fn temp_root(label: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("openglance-drafts-{label}-{}", Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn synthetic_session() -> SessionRecord {
+        let mut rec = SessionRecord::new(ModelMode::Local);
+        rec.segments.push(TranscriptSegment {
+            segment_id: "seg-1".into(),
+            channel: "microphone".into(),
+            text: "Synthetic review point one.".into(),
+            timestamp: rec.started_at,
+        });
+        rec.answers.push(AnswerRecord {
+            answer_id: "ans-1".into(),
+            question_id: "q-1".into(),
+            request_id: "req-1".into(),
+            question: "What was decided?".into(),
+            content: "Proceed with checkpoint recovery.".into(),
+            provider_label: "Local".into(),
+            model: "local-test".into(),
+            status: AiRequestStatus::Completed,
+            error: None,
+            pinned: false,
+            context_pack_title: None,
+            snapshot_id: None,
+            snapshot_source_label: None,
+            snapshot_archived_path: None,
+            created_at: rec.started_at,
+        });
+        rec
+    }
+
+    #[test]
+    fn checkpoint_respects_retention_and_records_gaps() {
+        let root = temp_root("retention");
+        let drafts = root.join("drafts");
+        let mut rec = synthetic_session();
+        let mut settings = Settings::default();
+        settings.save_transcripts = false;
+        settings.save_answers = true;
+        settings.snapshot_archive_mode = SnapshotArchiveMode::Disabled;
+        rec.snapshots.push(SnapshotRecord {
+            snapshot_id: "snap-1".into(),
+            captured_at: rec.started_at,
+            app_name: "Preview".into(),
+            window_title: "Doc".into(),
+            image_rel_path: Some("fake.png".into()),
+            question: "Check chart".into(),
+            answer_id: None,
+            request_id: None,
+            observations: "Upward trend".into(),
+            provider_label: "Local".into(),
+            model: "local-test".into(),
+            status: AiRequestStatus::Completed,
+            error: None,
+            archived: false,
+            archived_path: Some("/tmp/fake.png".into()),
+        });
+
+        let wrote = checkpoint_in_dir(
+            &drafts,
+            &rec,
+            &settings,
+            None,
+            Some("Synthetic Pack"),
+            &["pack-1".into()],
+            true,
+            Utc::now(),
+        )
+        .unwrap();
+        assert!(wrote);
+
+        let preview = preview_in_dir(&drafts, &rec.session_id, None).unwrap();
+        assert_eq!(preview.segments.len(), 0);
+        assert_eq!(preview.snapshots.len(), 0);
+        assert_eq!(preview.answers.len(), 1);
+        assert_eq!(preview.summary.mounted_context_title.as_deref(), Some("Synthetic Pack"));
+        assert!(preview.summary.gaps.contains(&DraftGap::Interrupted));
+        assert!(preview.summary.gaps.contains(&DraftGap::AudioNotRetained));
+        assert!(preview.summary.gaps.contains(&DraftGap::TranscriptsOmitted));
+        assert!(preview.summary.gaps.contains(&DraftGap::SnapshotsOmitted));
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(drafts.join(format!("{}.json", rec.session_id)))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn live_only_and_disabled_formats_leave_no_draft() {
+        let root = temp_root("ephemeral");
+        let drafts = root.join("drafts");
+        let mut rec = synthetic_session();
+        let mut settings = Settings::default();
+        // First write a valid draft, then switch to ephemeral and verify cleanup.
+        assert!(checkpoint_in_dir(&drafts, &rec, &settings, None, None, &[], false, Utc::now()).unwrap());
+        assert_eq!(list_in_dir(&drafts, None).len(), 1);
+
+        rec.template = Some(crate::meeting::Template {
+            id: "live".into(),
+            name: "Live only".into(),
+            source: crate::state::AutoAnswerSource::Microphone,
+            trigger: crate::meeting::Trigger::Manual,
+            sections: Vec::new(),
+            manual: true,
+            ephemeral: true,
+            cloud: false,
+        });
+        assert!(!checkpoint_in_dir(&drafts, &rec, &settings, None, None, &[], false, Utc::now()).unwrap());
+        assert!(list_in_dir(&drafts, None).is_empty());
+
+        rec.template = None;
+        settings.export_json = false;
+        settings.export_markdown = false;
+        assert!(!checkpoint_in_dir(&drafts, &rec, &settings, None, None, &[], false, Utc::now()).unwrap());
+        assert!(list_in_dir(&drafts, None).is_empty());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn forced_exit_recovery_preserves_identity_avoids_mirror_and_prevents_duplicates() {
+        let root = temp_root("recover");
+        let sessions = root.join("sessions");
+        let drafts = root.join("drafts");
+        let mirror = root.join("mirror");
+        fs::create_dir_all(&sessions).unwrap();
+        fs::create_dir_all(&mirror).unwrap();
+
+        let rec = synthetic_session();
+        let original_id = rec.session_id.clone();
+        let checkpoint_at = Utc::now();
+        let settings = Settings {
+            mirror_folder: Some(mirror.to_string_lossy().into_owned()),
+            ..Settings::default()
+        };
+
+        // Simulate writing a checkpoint before forced exit (no end_session called).
+        assert!(checkpoint_in_dir(
+            &drafts,
+            &rec,
+            &settings,
+            None,
+            Some("Q4 Brief"),
+            &["pack-q4".into()],
+            true,
+            checkpoint_at,
+        )
+        .unwrap());
+        drop(rec);
+
+        // Simulated second launch: corrupt sibling file must not hide valid draft.
+        fs::write(drafts.join("broken.json"), "{not json").unwrap();
+        let found = list_in_dir(&drafts, None);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].session_id, original_id);
+
+        // Active session ID must stay hidden and unrecoverable.
+        assert!(list_in_dir(&drafts, Some(&original_id)).is_empty());
+        assert!(recover_in_dir(&sessions, &drafts, &original_id, &settings, Some(&original_id)).is_err());
+
+        // Recover once with mirror configured: must NOT copy to mirror.
+        let outcome = recover_in_dir(&sessions, &drafts, &original_id, &settings, None).unwrap();
+        assert_eq!(outcome.status, ArchiveStatus::Saved);
+        assert_eq!(outcome.session_id, original_id);
+        assert!(!outcome.mirror_copied);
+        assert!(fs::read_dir(&mirror).unwrap().next().is_none());
+
+        // Draft removed after successful save; second recovery fails cleanly.
+        assert!(list_in_dir(&drafts, None).is_empty());
+        assert!(recover_in_dir(&sessions, &drafts, &original_id, &settings, None).is_err());
+
+        // Exactly one saved session exists with the original meeting identity.
+        let saved: Vec<_> = fs::read_dir(&sessions)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.path().extension().and_then(|s| s.to_str()) == Some("json"))
+            .collect();
+        assert_eq!(saved.len(), 1);
+        let detail = archive::read_session_in_dir(&sessions, &original_id).unwrap();
+        match detail {
+            archive::SavedDetail::Json(data) => {
+                assert_eq!(data.session_id, original_id);
+                assert_eq!(data.segments.len(), 1);
+                assert_eq!(data.answers.len(), 1);
+                assert_eq!(data.ended_at, Some(checkpoint_at));
+            }
+            _ => panic!("expected json detail"),
+        }
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn failed_recovery_keeps_draft_for_retry() {
+        let root = temp_root("retry");
+        let sessions = root.join("sessions");
+        let drafts = root.join("drafts");
+        fs::create_dir_all(&sessions).unwrap();
+        let rec = synthetic_session();
+        let id = rec.session_id.clone();
+        assert!(checkpoint_in_dir(&drafts, &rec, &Settings::default(), None, None, &[], false, Utc::now()).unwrap());
+
+        let mut no_formats = Settings::default();
+        no_formats.export_json = false;
+        no_formats.export_markdown = false;
+        let outcome = recover_in_dir(&sessions, &drafts, &id, &no_formats, None).unwrap();
+        assert_eq!(outcome.status, ArchiveStatus::Failed);
+        assert_eq!(list_in_dir(&drafts, None).len(), 1);
+
+        assert!(remove_in_dir(&drafts, &id).unwrap());
+        assert!(list_in_dir(&drafts, None).is_empty());
+        let _ = fs::remove_dir_all(root);
+    }
+}

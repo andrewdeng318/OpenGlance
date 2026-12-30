@@ -188,6 +188,7 @@ impl Tap {
                 endpoint: t.speech.endpoint.clone(),
                 model: t.speech.model.clone(),
                 separate_speakers: false,
+                language: t.speech.language.clone(),
             },
             t.cancel.clone(),
         ))
@@ -282,6 +283,9 @@ pub async fn start_dictation(
         // Never queue a microphone start behind a meeting transition.
         let _transition = state.archive_lock.try_lock().map_err(|_| "busy")?;
         let inner = state.inner.try_lock().map_err(|_| "busy")?;
+        if state.notes.mic_held() {
+            return Err("busy".into());
+        }
         let shared = share_mic(&inner)?;
         let s = &inner.settings;
         // Dictation always uses local speech, independently of the answering model.
@@ -289,6 +293,7 @@ pub async fn start_dictation(
             endpoint: s.stt_url.clone(),
             model: s.stt_model.clone(),
             separate_speakers: false,
+            language: String::new(),
         };
         speech.validate(&s.stt_url)?;
         tap.begin(Take {
@@ -416,6 +421,7 @@ mod tests {
                 endpoint: s.stt_url.clone(),
                 model: s.stt_model.clone(),
                 separate_speakers: false,
+                language: String::new(),
             },
             shared,
             recording: true,

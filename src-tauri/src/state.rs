@@ -791,6 +791,7 @@ pub struct RuntimeInner {
     pub archive_status: ArchiveStatus,
     pub archive_message: Option<String>,
     pub archive_outcome: Option<ArchiveOutcome>,
+    pub last_draft_key: Option<String>,
     pub click_through: bool,
     pub overlay_visible: bool,
     pub overlay_mode: String,
@@ -860,6 +861,7 @@ pub struct ReviewJobs {
 
 pub struct AppState {
     pub dictation: Arc<crate::dictation::Tap>,
+    pub notes: Arc<crate::notes::Desk>,
     pub audio_import: Mutex<Option<crate::imports::Recording>>,
     pub inner: Mutex<RuntimeInner>,
     pub context_lock: Mutex<()>,
@@ -870,6 +872,7 @@ pub struct AppState {
     pub pointer_lock: Mutex<()>,
     pub auto_worker: Mutex<()>,
     pub archive_lock: Mutex<()>,
+    pub draft_lock: Mutex<()>,
     pub review_jobs: Mutex<ReviewJobs>,
     pub http: ModelClients,
 }
@@ -908,6 +911,7 @@ impl AppState {
                 archive_status: ArchiveStatus::Unsaved,
                 archive_message: None,
                 archive_outcome: None,
+                last_draft_key: None,
                 click_through: false,
                 overlay_visible: false,
                 overlay_mode: "expanded".into(),
@@ -935,7 +939,9 @@ impl AppState {
             pointer_lock: Mutex::new(()),
             auto_worker: Mutex::new(()),
             archive_lock: Mutex::new(()),
+            draft_lock: Mutex::new(()),
             dictation: Default::default(),
+            notes: Default::default(),
             audio_import: Mutex::new(None),
             review_jobs: Mutex::default(),
             http: ModelClients::new(),

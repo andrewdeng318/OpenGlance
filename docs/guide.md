@@ -78,6 +78,14 @@ Allow microphone access in macOS and configure a local speech service. Select th
 
 During an active microphone meeting, the same input supplies the question instead of adding those samples to the transcript or triggering automatic answers. System audio continues independently. Outside a microphone meeting, dictation opens only the selected microphone. Dictation audio stays in memory and goes only to the configured loopback speech service, even with a cloud answering model. No speech, unavailable permission or a failed service leaves the draft unchanged. Switching projects or closing a panel cancels the pending result.
 
+## Voice notes
+
+In **Archive**, choose **Voice note** after a call when you want to keep a thought without starting another meeting. The panel shows the local speech service before capture. Recording uses the microphone only: it does not start system audio, a meeting, or an automatic answer. Pause, resume, stop, or cancel while the elapsed time is visible. Closing the panel asks before discarding an unsaved take.
+
+Stopping opens an editable title, date, duration, and transcript. A failed transcription keeps the take so you can retry or discard it. **Save text** stores the reviewed words. **Save and keep audio** also stores a local recording, and the duration must match that recording. Later edits do not trim the saved audio. Turning off **Save transcripts** blocks saving until you turn it back on.
+
+Search by title or transcript. Saved notes remain after the app restarts. Play, seek, or remove retained audio. Deleting a note removes its audio and its search entry. A project can be selected, but **Attach text to project** is a separate action: it copies the reviewed text into that project only. It does not copy audio, count the note as a meeting, update the project brief, or expose the note to another project. The attached text is not included in the next meeting until you check it with the other materials. Saved audio stays out of mirrors, exports, and agent access.
+
 ## Automatic answers
 
 With automatic answers enabled, the selected input can trigger a question. If another question arrives during an automatic reply or its 2.5-second cooldown, only the newest distinct follow-up waits. It expires after ten seconds. Repeated questions across inputs are suppressed for ten seconds, including changes in case, spacing and trailing punctuation. A manual request, pause, cancellation, failure, settings change or meeting end clears the waiting question.
@@ -93,6 +101,12 @@ Sending a question manually clears pending fragments and starts the same cooldow
 Closing a window hides it. Use the Dock icon to return to the meeting or preferences. During an active or paused meeting, Command-Q restores the interactive overlay. Press Escape to cancel, save and end to review the local record, or confirm discard twice. OpenGlance stays open for review. Quit again when the meeting is closed.
 
 **Save** writes the current meeting and keeps it open. **Save & End** opens the saved record in Archive & Privacy. Use **Back to meetings** to reopen a different record. A failed local write leaves the meeting paused for retry.
+
+## Recover unfinished drafts
+
+While a meeting is active or paused, OpenGlance atomically checkpoints only the content permitted by your retention controls into private local storage (`drafts/` inside the app data directory, owner-only permissions). Live-only meetings and meetings with archiving disabled leave no draft. Audio recordings and snapshot images are never implicitly saved into a draft.
+
+After an unexpected exit, the next launch shows a recovery banner and a **Recoverable Drafts** card in Archive & Privacy so you can **Preview**, **Recover & save**, or **Discard** each draft. Recovery keeps the original meeting ID and timestamp, notes any gaps, never mirrors or uploads implicitly, and never restarts capture or runs a summary automatically. Normal save and discard delete stale checkpoints.
 
 **Pause** stops both inputs immediately. With transcript saving enabled, audio already collected can finish transcription using the configured speech service. You can resume without waiting. Late text stays in the original meeting in speech order and does not trigger a new automatic answer. Saving while paused waits up to eight seconds for pending speech. If a paused save times out, its copy is marked incomplete and a later save can include the remaining text.
 
@@ -139,6 +153,12 @@ Audio is a separate local file, about 115 MB per hour, with extra temporary spac
 Add a top-level plain paragraph with only the word `OpenGlance` to a Notion page. Copy the paragraph link from its block menu. Use a separate integration with read and update access to that page. In saved meeting notes, select **Export to Notion**, paste the block link and a one-time token, and review the exact outgoing text. Close and edit the notes first if anything should stay private. Automatic masking is incomplete.
 
 Confirm one write. The first line identifies the meeting. Keep it intact and reserve the whole paragraph for OpenGlance. Updates overwrite that paragraph, including manual edits. The app never creates pages or appends blocks. If the response is lost, check the page, reenter the token and confirm a retry. Matching content skips the write. Closing the dialog discards the token. Local deletion does not delete exported notes.
+
+## Compact setup and Audio & AI settings
+
+First-run setup opens at `740 × 540` logical pixels (clamped to smaller displays with a 40px margin when space permits). Step 3 (**Audio & AI**) splits into four focused substeps: run mode, audio devices, model services, and data-flow confirmation. Progress dots and stepper buttons let you revisit substeps, and finishing in cloud or hybrid mode always returns to the data-flow confirmation checkbox until accepted.
+
+Daily Settings opens at `880 × 590` logical pixels and stays resizable down to `700 × 500` (or smaller on compact screens). **Models & Audio** uses three segmented tabs — **Mode & Privacy**, **Audio Devices**, and **Speech & Models** — with arrow-key, Home, and End navigation. The **Save** footer stays visible while scrolling. Call reminders live in **Settings → Audio Devices** rather than first-run setup. When saving cloud or hybrid mode without confirmed consent, settings are saved with cloud consent unset and the view navigates to **Mode & Privacy** with the confirmation checkbox focused.
 
 ## Select a model
 

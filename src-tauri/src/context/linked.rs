@@ -21,6 +21,8 @@ pub(super) enum Source {
     Markdown(PathBuf),
     Notion(Uuid),
     Synced(Provider, PathBuf),
+    // Reviewed voice-note text for one project. The audio file is never stored here.
+    Voice(Uuid),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -49,7 +51,7 @@ impl Source {
     fn preview(self, project: Uuid, previous: Option<&ContextPack>) -> Result<Preview, String> {
         let path = match &self {
             Self::Markdown(path) | Self::Synced(_, path) => path,
-            Self::Notion(_) => return Err("stale".into()),
+            Self::Notion(_) | Self::Voice(_) => return Err("stale".into()),
         };
         let extension = path
             .extension()
@@ -85,6 +87,7 @@ impl Source {
                 .to_owned(),
             ),
             Self::Notion(id) => ("notion", format!("Notion · {id}")),
+            Self::Voice(_) => ("voice-note", "Voice note".into()),
         };
         let mut note = build_pack(SaveContextPackInput {
             id: previous.map(|p| p.id.clone()),
@@ -161,6 +164,74 @@ fn revoke(path: &Path, series: Uuid, id: &str) -> Result<(), String> {
     linked(&library, series, id)?;
     library.retain(|p| p.pack.id != id);
     save_packs_to_path(path, &library)
+}
+
+/// Replace this note's text in one project only. Other projects and the brief are untouched.
+pub(crate) fn attach_voice(
+    path: &Path,
+    series: Uuid,
+    note: Uuid,
+    title: &str,
+    content: &str,
+) -> Result<String, String> {
+    let mut pack = build_pack(SaveContextPackInput {
+        id: None,
+        title: title.to_owned(),
+        source_label: Some("Voice note".into()),
+        content: content.to_owned(),
+    })
+    .map_err(|_| "empty")?;
+    if pack.over_budget {
+        return Err("large".into());
+    }
+    pack.source_kind = "voice-note".into();
+    let mut library = load_packs_from_path(path)?;
+    if let Some(existing) = library.iter().find(|p| matches!(p.source, Some(Source::Voice(id)) if id == note)) {
+        pack.id = existing.pack.id.clone();
+    }
+    library.retain(|p| !matches!(p.source, Some(Source::Voice(id)) if id == note));
+    let id = pack.id.clone();
+    library.insert(
+        0,
+        StoredPack {
+            pins: [(series, pack.updated_at.clone())].into(),
+            pack,
+            retained: Vec::new(),
+            source: Some(Source::Voice(note)),
+        },
+    );
+    save_packs_to_path(path, &library)?;
+    Ok(id)
+}
+
+pub(crate) fn detach_voice(path: &Path, note: Uuid) -> Result<Option<String>, String> {
+    let mut library = load_packs_from_path(path)?;
+    let removed = library
+        .iter()
+        .find(|pack| matches!(pack.source, Some(Source::Voice(id)) if id == note))
+        .map(|pack| pack.pack.id.clone());
+    let before = library.len();
+    library.retain(|pack| !matches!(pack.source, Some(Source::Voice(id)) if id == note));
+    if library.len() != before {
+        save_packs_to_path(path, &library)?;
+    }
+    Ok(removed)
+}
+
+/// Note id, project id and pack id for text that is still pinned to exactly one project.
+pub(crate) fn voice_links(path: &Path) -> Result<Vec<(Uuid, Uuid, String)>, String> {
+    let library = load_packs_from_path(path)?;
+    let mut links = Vec::new();
+    for pack in library {
+        let Some(Source::Voice(note)) = pack.source else { continue };
+        if pack.pins.len() == 1 {
+            let (series, version) = pack.pins.iter().next().unwrap();
+            if version == &pack.pack.updated_at {
+                links.push((note, *series, pack.pack.id));
+            }
+        }
+    }
+    Ok(links)
 }
 
 #[tauri::command]

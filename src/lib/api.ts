@@ -13,6 +13,8 @@ import type {
   ContextPack,
   ContextPreview,
   CredentialStatus,
+  DraftPreview,
+  DraftSummary,
   MountedContextMeta,
   PendingSnapshotPreview,
   PermissionReport,
@@ -86,6 +88,7 @@ export const api = {
     return invoke<boolean>('set_click_through', { enabled, area });
   },
   openPreferences: () => invoke<void>('open_preferences'),
+  setMainWindowMode: (onboarding: boolean) => invoke<void>('set_main_window_mode', { onboarding }),
   chooseMeeting: () => invoke<void>('choose_meeting'),
   answerCallReminder: (id: number, accept: boolean) => invoke<void>('answer_call_reminder', { id, accept }),
   onChooseMeeting: (cb: () => void) => listen('choose-meeting', cb),
@@ -111,6 +114,10 @@ export const api = {
   togglePinAnswer: (answerId: string) => invoke<boolean>('toggle_pin_answer', { answerId }),
   saveCurrentSession: () => invoke<ArchiveOutcome>('save_current_session'),
   listSavedSessions: () => invoke<SessionSummary[]>('list_saved_sessions'),
+  listDrafts: () => invoke<DraftSummary[]>('list_drafts'),
+  previewDraft: (sessionId: string) => invoke<DraftPreview>('preview_draft', { sessionId }),
+  recoverDraft: (sessionId: string) => invoke<ArchiveOutcome>('recover_draft', { sessionId }),
+  discardDraft: (sessionId: string) => invoke<boolean>('discard_draft', { sessionId }),
   readSavedSession: (sessionId: string) => invoke<SavedDetail>('read_saved_session', { sessionId }),
   notionExport: (request: {
     sessionId:string; revision:string; fingerprint:string;
