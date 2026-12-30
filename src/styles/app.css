@@ -967,6 +967,32 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
 .cue-source { color:var(--accent-text); font-size:11px; font-weight:600; font-variant-numeric:tabular-nums; }
 .cue-quote { font-size:12px; color:var(--text-2); border-inline-start:2px solid var(--accent-text); padding-inline-start:8px; }
 .cue-question { font-size:13px; font-weight:500; color:var(--text-1); }
+.hint-head { display:flex; align-items:center; justify-content:space-between; gap:6px; font-size:11px; color:var(--text-2); }
+.hint-head .btn { font-size:11px; padding:2px 6px; min-height:22px; }
+.hint-list { display:flex; flex-direction:column; gap:6px; }
+.hint-card {
+  display:flex;
+  flex-direction:column;
+  gap:4px;
+  padding:7px 8px;
+  border-radius:var(--radius-sm);
+  border:1px solid var(--win-divider);
+  border-inline-start:3px solid var(--accent);
+  background:var(--surface-1);
+}
+.hint-card.is-contradiction { border-inline-start-color:var(--amber); border-color:var(--amber-border); background:var(--amber-soft); }
+.hint-card.is-objection { border-inline-start-color:var(--rose); border-color:var(--rose-border); background:var(--rose-soft); }
+.hint-card.is-open_question { border-inline-start-color:var(--accent); }
+.hint-top { display:flex; align-items:center; flex-wrap:wrap; gap:5px; font-size:11px; }
+.hint-badge { font-weight:600; padding:1px 6px; border-radius:var(--radius-pill); background:var(--surface-2); color:var(--text-1); }
+.hint-card.is-contradiction .hint-badge { color:var(--amber-text); background:var(--win-bg-solid); }
+.hint-card.is-objection .hint-badge { color:var(--rose-text); background:var(--win-bg-solid); }
+.hint-card.is-open_question .hint-badge { color:var(--accent-text); background:var(--accent-soft); }
+.hint-meta { font-size:11px; color:var(--text-3); font-variant-numeric:tabular-nums; }
+.hint-quote { font-size:12px; color:var(--text-1); overflow-wrap:anywhere; }
+.hint-source { font-size:11px; color:var(--text-2); border-inline-start:2px solid var(--win-border); padding-inline-start:7px; overflow-wrap:anywhere; }
+.hint-actions { display:flex; flex-wrap:wrap; gap:4px; margin-top:2px; }
+.hint-actions .btn { font-size:11px; padding:1px 6px; min-height:22px; }
 .tx-heading { position: sticky; top: 0; z-index: 1; flex: none; display: flex; align-items: center; justify-content: space-between; padding: 4px 10px; background: var(--overlay-text-bg); }
 .tx-heading { flex-wrap: wrap; gap: 4px; }
 .tx-heading > span { margin-right: auto; }
