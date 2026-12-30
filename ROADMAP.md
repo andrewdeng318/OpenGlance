@@ -71,6 +71,8 @@ Each link opens a public issue with a user scenario, acceptance criteria and dat
 
 ### Model choice
 
+- [DeepSeek and Qwen #101](https://github.com/andrewdeng318/OpenGlance/issues/101) · [Choose a hosted text provider](docs/guide.md#deepseek-and-qwen-answers) independently of speech recognition.
+
 [Model discovery #53](https://github.com/andrewdeng318/OpenGlance/issues/53) keeps custom IDs separate by provider and explains local excerpt mode. See [Select a model](docs/guide.md#select-a-model).
 
 For v1.0, the aim is a stable installation and upgrade path, dependable capture and clear user documentation. Longer-term ideas include cross-device sync, shared team spaces, enterprise controls and role-specific interview practice. These ideas have no assigned release.

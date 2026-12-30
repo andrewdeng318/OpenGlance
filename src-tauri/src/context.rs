@@ -368,12 +368,7 @@ fn provider_display_name(provider: &CloudProvider, is_cloud: bool) -> &'static s
     if !is_cloud {
         return "Local";
     }
-    match provider {
-        CloudProvider::Openai => "OpenAI",
-        CloudProvider::Anthropic => "Anthropic",
-        CloudProvider::Gemini => "Gemini",
-        CloudProvider::Custom => "Custom",
-    }
+    provider.display_name()
 }
 
 fn make_destination(

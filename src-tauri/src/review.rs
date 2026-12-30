@@ -427,7 +427,7 @@ fn extract(provider: &CloudProvider, value: &Value) -> Result<String, String> {
         CloudProvider::Gemini if value["candidates"][0]["finishReason"] == "STOP" => {
             chunks("/candidates/0/content/parts")
         }
-        CloudProvider::Openai | CloudProvider::Custom
+        CloudProvider::Openai | CloudProvider::Deepseek | CloudProvider::Qwen | CloudProvider::Custom
             if value["choices"][0]["finish_reason"] == "stop" =>
         {
             value["choices"][0]["message"]["content"]
@@ -1049,6 +1049,10 @@ mod tests {
 
     #[test]
     fn never_accept_incomplete_or_hidden_output() {
+        for provider in [CloudProvider::Deepseek, CloudProvider::Qwen] {
+            let body = json!({"choices":[{"finish_reason":"stop","message":{"content":"Recap","reasoning_content":"hidden"}}]});
+            assert_eq!(extract(&provider, &body).unwrap(), "Recap");
+        }
         assert!(
             extract(
                 &CloudProvider::Openai,

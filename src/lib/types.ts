@@ -1,7 +1,7 @@
 export type Language = 'en' | 'zh';
 export type Appearance = 'system' | 'dark' | 'light';
 export type ModelMode = 'local' | 'cloud' | 'hybrid';
-export type CloudProvider = 'openai' | 'anthropic' | 'gemini' | 'custom';
+export type CloudProvider = 'openai' | 'anthropic' | 'gemini' | 'deepseek' | 'qwen' | 'custom';
 export type SystemAudioMode = 'screen_capture_kit' | 'loopback' | 'disabled';
 export type AutoAnswerSource = 'all' | 'system_audio' | 'microphone';
 export type SessionPhase = 'idle' | 'starting' | 'active' | 'paused' | 'stopping' | 'ended';
@@ -356,6 +356,16 @@ export const PROVIDER_CATALOG: Record<CloudProvider, { label: string; defaultUrl
     label: 'Gemini',
     defaultUrl: 'https://generativelanguage.googleapis.com/v1beta',
     models: ['gemini-2.5-flash', 'gemini-2.5-pro'],
+  },
+  deepseek: {
+    label: 'DeepSeek',
+    defaultUrl: 'https://api.deepseek.com',
+    models: ['deepseek-flash', 'deepseek-v4-pro'],
+  },
+  qwen: {
+    label: 'Qwen (Beijing)',
+    defaultUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+    models: ['qwen-plus', 'qwen-flash', 'qwen-max'],
   },
   custom: {
     label: 'Custom OpenAI-compatible',
