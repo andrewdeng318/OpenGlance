@@ -419,7 +419,7 @@ function scheduleSnoozeWake(): void {
     if (!hintEnabled) return;
     if (hintViewOpen) renderAnswerBody();
     void refreshHints(true);
-  }, Math.max(250, Math.min(earliest - now, HINT_SNOOZE_MS)));
+  }, Math.max(0, Math.min(earliest - now, HINT_SNOOZE_MS)));
 }
 
 function scheduleHintRefresh(): void {

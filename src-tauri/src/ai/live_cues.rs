@@ -555,10 +555,10 @@ fn collect_project_lines(guard: &RuntimeInner) -> Vec<ProjectLine> {
     };
     let mut out = Vec::new();
     let mut scanned_bytes = 0usize;
-    let mut push_doc = |title: &str, body: &str, series: bool| {
+    let mut push_doc = |title: &str, body: &str| {
         let mut decision = false;
         let mut open = false;
-        let mut in_fence = false;
+        let mut fence = None;
         let mut doc_lines = 0usize;
         for raw in body.lines().map(str::trim) {
             if out.len() >= MAX_PROJECT_LINES_TOTAL
@@ -567,20 +567,26 @@ fn collect_project_lines(guard: &RuntimeInner) -> Vec<ProjectLine> {
             {
                 break;
             }
-            scanned_bytes = scanned_bytes.saturating_add(raw.len());
-            if raw.starts_with("```") {
-                in_fence = !in_fence;
+            scanned_bytes = scanned_bytes.saturating_add(raw.len() + 1);
+            if scanned_bytes > MAX_PROJECT_SCAN_BYTES {
+                break;
+            }
+            if let Some(marker) = fence {
+                if raw.starts_with(marker) {
+                    fence = None;
+                }
                 continue;
             }
-            if in_fence {
+            fence = ["```", "~~~"].into_iter().find(|marker| raw.starts_with(marker));
+            if fence.is_some() || raw.is_empty() {
                 continue;
             }
-            if raw.starts_with('#') {
+            if !raw.starts_with("- ") {
                 decision = is_decision_heading(raw);
                 open = is_open_heading(raw);
                 continue;
             }
-            if (!decision && !open) || raw.is_empty() || closed(raw) || (series && !raw.starts_with("- ")) {
+            if (!decision && !open) || closed(raw) {
                 continue;
             }
             doc_lines += 1;
@@ -596,10 +602,10 @@ fn collect_project_lines(guard: &RuntimeInner) -> Vec<ProjectLine> {
         }
     };
     if mount.parts.is_empty() {
-        push_doc(&mount.title, &mount.content, false);
+        push_doc(&mount.title, &mount.content);
     } else {
         for pack in &mount.parts {
-            push_doc(&pack.title, &pack.content, pack.source_kind == "series");
+            push_doc(&pack.title, &pack.content);
         }
     }
     out
@@ -1038,6 +1044,8 @@ mod tests {
             allow_auto_answer: false,
             cloud_consent_destination: None,
         });
+        assert!(collect_project_lines(&guard).is_empty());
+        guard.mounted_context.as_mut().unwrap().content.push_str("\n## Decisions\nNotes\n=====\n- Outside\n");
         assert!(collect_project_lines(&guard).is_empty());
         guard.mounted_context.as_mut().unwrap().content.push_str("\n## Decisions\n");
         guard.mounted_context.as_mut().unwrap().content.push_str(&"- Sample\n".repeat(250));

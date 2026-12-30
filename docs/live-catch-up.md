@@ -9,7 +9,7 @@ Use the buttons below the transcript divider in an active or paused meeting. The
 | Open actions | Recent action phrases and selected task lines, including open work from the attached brief | Local candidates for review. Check the owner, date and completion status. |
 | Hints | Recent call turns (when **Transcript** is enabled) and approved decision or open-work lines from mounted materials | Local rule matching only (off by default per meeting). Verify every quote. |
 
-The last two tools show up to three excerpts per source group. Call times are offsets from the meeting start. Project references use the mounted title and may include the original meeting markers. Turning off **Transcript** clears the local result and leaves only attached material available. Choose the active shortcut again to return to the previous answer. These tools do not search the archive, infer missing commitments or modify the task list.
+**Next question** and **Open actions** show up to three excerpts per source group. Call times are offsets from the meeting start. Project references use the mounted title and may include the original meeting markers. Turning off **Transcript** clears the local result and leaves only attached material available. Choose the active shortcut again to return to the previous answer. These tools do not search the archive, infer missing commitments or modify the task list.
 
 ## Opt-in proactive hints
 
@@ -17,7 +17,7 @@ Choose **Hints** in the shortcut bar to turn on quiet, per-meeting hints for pos
 
 Because matching uses bounded local rules (last 5 minutes, up to 30 turns, and capped material scans), contradictions are always marked **Verify**, and unlinked objections or questions are marked **Unverified** or **No match**. Dismissing a hint keeps it hidden for the rest of the meeting. Snoozing hides a hint for 5 minutes and re-checks whether it is still valid when the timer expires. Changing mounted materials, unchecking **Transcript**, switching meetings, or ending the call clears stale cards immediately and drops outdated responses.
 
-Only the first two unhidden hints of each kind appear. A snoozed remark outside the five-minute window does not return unless it comes up again. A matching weekday or equivalent amount (for example, $50k and $50,000) alone is not a conflict.
+Only the first two unhidden hints of each kind appear. Material matches use consecutive dash bullets under recognized decision or open-work headings, not general notes. A snoozed remark outside the five-minute window does not return unless it comes up again. A matching weekday or equivalent amount (for example, $50k and $50,000) alone is not a conflict.
 
 ## Catch-up command
 
