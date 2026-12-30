@@ -28,6 +28,7 @@ const MAX_RECENT_TURNS: usize = 256;
 const RECENT_TURN_RETENTION_SECS: i64 = 60;
 const ECHO_START_WINDOW_MS: i64 = 1_200;
 const SHORT_ECHO_START_WINDOW_MS: i64 = 600;
+const FUZZY_ECHO_MIN_CHARS: usize = 8;
 
 #[derive(Debug, PartialEq, Eq)]
 enum DedupOutcome {
@@ -81,6 +82,62 @@ fn normalize_transcript_key(text: &str) -> (String, bool) {
     (out, short)
 }
 
+fn cjk_numeral(c: char) -> bool {
+    matches!(
+        c,
+        '零' | '〇' | '一' | '二' | '两' | '三' | '四' | '五' | '六' | '七' | '八' | '九'
+            | '十' | '百' | '千' | '万' | '亿'
+    )
+}
+
+fn number_mark(text: &str) -> String {
+    text.chars()
+        .filter(|c| c.is_ascii_digit() || cjk_numeral(*c))
+        .collect()
+}
+
+fn edit_distance(left: &str, right: &str) -> usize {
+    let a: Vec<char> = left.chars().collect();
+    let b: Vec<char> = right.chars().collect();
+    if a.is_empty() {
+        return b.len();
+    }
+    let mut prev: Vec<usize> = (0..=a.len()).collect();
+    for (j, cb) in b.iter().enumerate() {
+        let mut cur = vec![j + 1];
+        for (i, ca) in a.iter().enumerate() {
+            let cost = usize::from(ca != cb);
+            cur.push((cur[i] + 1).min(prev[i + 1] + 1).min(prev[i] + cost));
+        }
+        prev = cur;
+    }
+    prev[a.len()]
+}
+
+// shortcut: rejects a one-word meaning change once it exceeds 14% of the longer line; upgrade if real echoes fall below 0.86
+fn fuzzy_cjk_echo(left: &str, right: &str) -> bool {
+    if left.len() > 720 || right.len() > 720 {
+        return false;
+    }
+    let left_len = left.chars().count();
+    let right_len = right.chars().count();
+    let (short_len, long_len) = if left_len <= right_len {
+        (left_len, right_len)
+    } else {
+        (right_len, left_len)
+    };
+    if short_len < FUZZY_ECHO_MIN_CHARS || short_len * 100 < long_len * 88 {
+        return false;
+    }
+    if !left.chars().any(|c| !c.is_ascii()) || !right.chars().any(|c| !c.is_ascii()) {
+        return false;
+    }
+    if number_mark(left) != number_mark(right) {
+        return false;
+    }
+    edit_distance(left, right) * 100 <= long_len * 14
+}
+
 fn opposite_channel(a: &str, b: &str) -> bool {
     matches!(
         (a, b),
@@ -130,9 +187,7 @@ fn record_cross_source_duplicate(
         .recent_turns
         .iter()
         .enumerate()
-        .filter(|(_, entry)| {
-            !entry.paired && opposite_channel(&entry.channel, channel) && entry.key == key
-        })
+        .filter(|(_, entry)| !entry.paired && opposite_channel(&entry.channel, channel))
         .filter_map(|(idx, entry)| {
             let start_diff_ms = (entry.start - start).num_milliseconds().abs();
             let gap_ms = (start - entry.end)
@@ -145,7 +200,8 @@ fn record_cross_source_duplicate(
             } else {
                 ECHO_START_WINDOW_MS
             };
-            (start_diff_ms <= max_start_diff && gap_ms == 0).then_some((start_diff_ms, idx))
+            let matched = entry.key == key || (!pair_short && fuzzy_cjk_echo(&entry.key, &key));
+            (matched && start_diff_ms <= max_start_diff && gap_ms == 0).then_some((start_diff_ms, idx))
         })
         .min_by_key(|(start_diff_ms, _)| *start_diff_ms)
         .map(|(_, idx)| idx);
@@ -1454,6 +1510,79 @@ mod tests {
         assert_eq!(record_cross_source_duplicate(
             &mut inner, "s1", "system_audio", "明天上午十点，我们同步一下进度。", at(base, 10_000), at(base, 13_100)
         ), DedupOutcome::Suppress);
+    }
+
+    #[test]
+    fn cross_source_dedup_suppresses_near_cjk_echoes_but_keeps_number_changes() {
+        let base = Utc::now();
+        let state = AppState::new(crate::state::Settings::default());
+        let mut inner = state.inner.blocking_lock();
+        assert_eq!(
+            record_cross_source_duplicate(
+                &mut inner,
+                "s1",
+                "system_audio",
+                "明天传教士从上海到天津查看当地情况",
+                at(base, 0),
+                at(base, 4_000),
+            ),
+            DedupOutcome::Keep
+        );
+        assert_eq!(
+            record_cross_source_duplicate(
+                &mut inner,
+                "s1",
+                "microphone",
+                "明天传教士由上海到天津查看当地情形",
+                at(base, 30),
+                at(base, 4_030),
+            ),
+            DedupOutcome::Suppress
+        );
+        assert_eq!(
+            record_cross_source_duplicate(
+                &mut inner,
+                "s1",
+                "system_audio",
+                "预算是十万，请下周一前确认合同文本",
+                at(base, 10_000),
+                at(base, 14_000),
+            ),
+            DedupOutcome::Keep
+        );
+        assert_eq!(
+            record_cross_source_duplicate(
+                &mut inner,
+                "s1",
+                "microphone",
+                "预算是二十万，请下周一前确认合同文本",
+                at(base, 10_040),
+                at(base, 14_040),
+            ),
+            DedupOutcome::Keep
+        );
+        assert_eq!(
+            record_cross_source_duplicate(
+                &mut inner,
+                "s1",
+                "microphone",
+                "我们下周一开始讨论迁移方案",
+                at(base, 20_000),
+                at(base, 23_000),
+            ),
+            DedupOutcome::Keep
+        );
+        assert_eq!(
+            record_cross_source_duplicate(
+                &mut inner,
+                "s1",
+                "system_audio",
+                "我们下周结束讨论迁移方案",
+                at(base, 20_080),
+                at(base, 23_080),
+            ),
+            DedupOutcome::Keep
+        );
     }
 
     #[test]

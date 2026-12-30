@@ -14,7 +14,7 @@ Try a call with synthetic audio on a Mac. Can you record both sides without shar
 
 - **[Native system audio #31](https://github.com/andrewdeng318/OpenGlance/issues/31)** The [audio guide](docs/guide.md#system-audio-on-macos) explains the macOS 14.2+ tap, legacy capture and how to verify them. Synthetic tests cover permission failure and playback recovery. The screen-access-off test call still needs hardware evidence.
 
-- **[Cross-source deduplication #112](https://github.com/andrewdeng318/OpenGlance/issues/112)** Suppresses overlapping duplicate utterances captured simultaneously by both microphone and system audio before they enter the overlay, archive, captions, or speaker hints, while preserving single-source automatic-answer filtering. Synthetic unit tests cover arrival order, overlap and timing windows, capture-time lag, short replies, auto-answer source priority, and session resets. A live dual-source call with speakers still needs hardware verification.
+- **[Cross-source deduplication #112](https://github.com/andrewdeng318/OpenGlance/issues/112)** Suppresses overlapping duplicate utterances captured simultaneously by both microphone and system audio before they enter the overlay, archive, captions, or speaker hints, while preserving single-source automatic-answer filtering. Matching covers exact normalized text, traditional/simplified folding, and near-identical longer Chinese lines from simultaneous recognition. Digits, Chinese numerals, short replies, and lower-similarity wording stay separate. A live dual-source call with speakers still needs hardware verification.
 
 ## Call reminders
 
