@@ -5,6 +5,7 @@ import { switchProvider } from './lib/model-selection';
 import { chooseMeeting } from './lib/meeting';
 import { openSeries } from './lib/series';
 import { openAudioImport } from './lib/audio-workspace';
+import { openVoiceNotes } from './lib/voice-notes';
 import { savedNotes } from './lib/annotations';
 import { playback } from './lib/playback';
 import { ReviewPanel } from './lib/review';
@@ -1556,6 +1557,7 @@ function renderArchiveCard(d: ReturnType<typeof getDict>, includeSessions: boole
             <div class="card-header">
               <div class="card-title">${esc(d.savedSessions)}</div>
               <button class="btn btn-sm" data-action="import-audio" ${isSessionOpen()?'disabled':''}>${s.language==='zh'?'导入录音':'Import audio'}</button>
+              <button class="btn btn-sm" data-action="voice-note">${s.language==='zh'?'语音笔记':'Voice note'}</button>
               <button class="btn btn-xs" data-action="refresh-sessions">${ICON.refresh(12)}</button>
             </div>
             ${bannerHtml}
@@ -2307,6 +2309,10 @@ root.addEventListener('click', async (event) => {
           }, id => { state.tab='archive'; void openSavedSession(id); });
         } catch { showToast(s.language==='zh'?'无法打开录音导入，请检查本地设置。':'Could not open audio import. Check local settings.'); }
       }
+      break;
+    case 'voice-note':
+      try { await openVoiceNotes(); }
+      catch { showToast(s.language==='zh'?'无法打开语音笔记。':'Could not open voice notes.'); }
       break;
     case 'open-series':
       try {

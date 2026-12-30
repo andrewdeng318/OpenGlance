@@ -180,10 +180,13 @@ ${voiceStyles}</style><div id="board"></div><dialog id="popup" aria-labelledby="
       if(!approved)return '';
       const fresh = upToDate(references[i]);
       const linked = ['obsidian','notion','synced'].includes(approved.sourceKind);
+      const voice = approved.sourceKind === 'voice-note';
+      const labeled = linked || voice;
       const unavailable = references[i].unavailable;
       return `<div class="entry"><div><strong>${esc(approved.title)}</strong>
-        <div class="item-meta">${linked?esc(approved.sourceLabel)+' · ':''}${date(approved.updatedAt)} · ${approved.estimatedTokens} tokens
-        <span class="badge ${fresh?'':'warn'}">${unavailable?tr('文件不可用，暂不带入','Unavailable · excluded'):fresh?tr('已确认','Approved'):tr('新版待核对，暂不带入','Changed · excluded')}</span></div></div>
+        <div class="item-meta">${labeled?esc(approved.sourceLabel)+' · ':''}${date(approved.updatedAt)} · ${approved.estimatedTokens} tokens
+        <span class="badge ${fresh?'':'warn'}">${unavailable?tr('文件不可用，暂不带入','Unavailable · excluded'):fresh?tr('已确认','Approved'):tr('新版待核对，暂不带入','Changed · excluded')}</span>
+        ${voice?`<span class="quiet">${tr('下次开会需手动勾选','Check it to include next time')}</span>`:''}</div></div>
         ${unavailable?'':button('inspect:'+i,fresh?tr('查看原文','Read'):tr('核对新版','Compare'),fresh?'compact':'btn-primary compact')}
         ${linked ? button('check-note:'+i,tr('检查更新','Check for updates'),'compact')+
           button('revoke-note:'+i,tr('撤销','Revoke'),'compact') : button('unpin:'+i,tr('移除引用','Unlink'),'compact')}</div>`;

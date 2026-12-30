@@ -344,6 +344,7 @@ mod tests {
             endpoint: settings.stt_url.clone(),
             model: settings.stt_model.clone(),
             separate_speakers: false,
+            language: String::new(),
         };
         let path = std::path::PathBuf::from(std::env::var_os("OG_FIXTURE_AUDIO").unwrap());
         let cancel = CancelHandle::new();

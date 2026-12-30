@@ -38,8 +38,12 @@ export async function prepareBrief(
   const canInclude = !!full || pins.some(upToDate) || glossary.terms.length > 0 || glossary.headings.length > 0;
   const saved = same && !current.linkOnly ? current.materials : undefined;
   const temporary = saved?.filter(p=>!current?.recurringIds.includes(p.id) && !pins.some(r=>r.current.id===p.id)) ?? [];
-  const chosenIds = new Set(pins.filter(r=>upToDate(r) && (!saved || saved.some(p=>
-    p.id===r.current.id && p.updatedAt===r.current.updatedAt))).map(r=>r.current.id));
+  const chosenIds = new Set(pins.filter(r => {
+    if (!upToDate(r)) return false;
+    if (saved) return saved.some(p => p.id === r.current.id && p.updatedAt === r.current.updatedAt);
+    // Attaching a voice note does not put it into the next meeting by itself.
+    return r.current.sourceKind !== 'voice-note';
+  }).map(r => r.current.id));
   const dates = new Map(data?.sources.map(s=>[s.sessionId,s.startedAt]));
   const source = (key:string) => {
     const time = dates.get(key);

@@ -13,6 +13,7 @@ mod live_materials;
 mod platform;
 mod playback;
 mod meeting;
+mod notes;
 mod review;
 mod series;
 mod speakers;
@@ -396,7 +397,7 @@ fn cloud_destination_changed(old: &Settings, next: &Settings) -> bool {
 async fn start_session_internal(app: &AppHandle, state: &Arc<AppState>, request: Option<meeting::Start>) -> Result<(), String> {
     let session_id = {
         let _archive = state.archive_lock.lock().await;
-        if state.dictation.active() { return Err("busy".into()); }
+        if state.dictation.active() || state.notes.mic_held() { return Err("busy".into()); }
         let mut guard = state.inner.lock().await;
         if matches!(guard.session_phase, SessionPhase::Active | SessionPhase::Starting) {
             return Err("busy".into());
@@ -503,7 +504,7 @@ async fn pause_readers(state: &AppState) {
 async fn resume_session_internal(app: &AppHandle, state: &Arc<AppState>) -> Result<(), String> {
     let _transition = state.archive_lock.lock().await;
     let session_id = {
-        if state.dictation.active() { return Err("busy".into()); }
+        if state.dictation.active() || state.notes.mic_held() { return Err("busy".into()); }
         let mut guard = state.inner.lock().await;
         if guard.session_phase != SessionPhase::Paused {
             return Ok(());
@@ -1693,6 +1694,22 @@ pub fn run() {
             playback::meeting_audio_info,
             playback::meeting_audio_clip,
             playback::delete_meeting_audio,
+            notes::voice_note_destination,
+            notes::voice_note_status,
+            notes::voice_note_start,
+            notes::voice_note_pause,
+            notes::voice_note_resume,
+            notes::voice_note_stop,
+            notes::voice_note_retry,
+            notes::voice_note_discard,
+            notes::voice_note_save,
+            notes::voice_note_search,
+            notes::voice_note_read,
+            notes::voice_note_update,
+            notes::voice_note_clip,
+            notes::voice_note_remove_audio,
+            notes::voice_note_delete,
+            notes::voice_note_attach,
             list_context_packs,
             preview_context_pack,
             save_context_pack,
