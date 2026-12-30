@@ -32,7 +32,7 @@ static bool OGCancelled(OGCaptureGate *__unsafe_unretained gate) {
 enum { OGTapCapacity = 1 << 17 };
 @interface OGTapBuffer : NSObject {
 @public
-    _Atomic uint64_t written, consumed, lost;
+    _Atomic uint64_t written, consumed, lost, lastWriteNs, generation;
     _Atomic bool invalid, formatDirty;
     OGCaptureGate *gate;
     float samples[OGTapCapacity];
@@ -62,7 +62,13 @@ static void OGWriteTap(OGTapBuffer *__unsafe_unretained ring, const AudioBufferL
         float v = pcm[i];
         ring->samples[(write + i) % OGTapCapacity] = isfinite(v) ? fminf(1, fmaxf(-1, v)) : 0;
     }
-    if (!OGCancelled(ring->gate)) atomic_store(&ring->written, write + n);
+    if (!OGCancelled(ring->gate)) {
+        // The single writer publishes the timestamp and cursor as one generation.
+        atomic_fetch_add(&ring->generation, 1);
+        atomic_store(&ring->lastWriteNs, clock_gettime_nsec_np(CLOCK_UPTIME_RAW));
+        atomic_store(&ring->written, write + n);
+        atomic_fetch_add(&ring->generation, 1);
+    }
 }
 
 static UInt32 OGInputRate(AudioStreamBasicDescription format) {
@@ -128,6 +134,8 @@ static UInt32 OGDeviceRate(AudioObjectID device) {
 @property(nonatomic) UInt32 rate;
 @property(nonatomic, strong) SCStream *stream;
 @property(nonatomic, strong) NSMutableArray<NSData *> *queue;
+@property(nonatomic, strong) NSMutableArray<NSNumber *> *arrivalNs;
+@property(nonatomic) uint64_t chunkEndNs;
 @property(nonatomic) BOOL stopped;
 @property(nonatomic) int status;
 @property(nonatomic) uint64_t drops;
@@ -168,9 +176,11 @@ static UInt32 OGDeviceRate(AudioObjectID device) {
             if (!chunk) { self.status = -3; return; }
             if (self.queue.count >= 64) {
                 [self.queue removeObjectAtIndex:0];
+                [self.arrivalNs removeObjectAtIndex:0];
                 self.drops++;
             }
             [self.queue addObject:chunk];
+            [self.arrivalNs addObject:@(clock_gettime_nsec_np(CLOCK_UPTIME_RAW))];
         }
     }
 }
@@ -284,6 +294,7 @@ void *og_audio_open(bool exclude, const void *token) {
         gate->token = token;
         audio.gate = gate;
         audio.queue = [NSMutableArray array];
+        audio.arrivalNs = [NSMutableArray array];
         if (!OGCancelled(gate)) [audio startExcludingSelf:exclude];
         return (__bridge_retained void *)audio;
     }
@@ -293,13 +304,22 @@ UInt32 og_audio_rate(void *handle) {
     return ((__bridge OGSystemAudio *)handle).rate;
 }
 
+// Called only by the polling worker. Account for samples still queued behind
+// the returned chunk so worker delays do not shift replay relative to the mic.
+uint64_t og_audio_age_ns(void *handle) {
+    uint64_t end = ((__bridge OGSystemAudio *)handle).chunkEndNs;
+    uint64_t now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+    return end && now > end ? now - end : 0;
+}
+
 // Zero means starting, one means ready. Negative codes are terminal.
-int og_audio_poll(void *handle, float *out, size_t cap, size_t *count, uint64_t *drops) {
+static int OGReadAudio(void *handle, float *out, size_t cap, size_t *count, uint64_t *drops, bool drain) {
     @autoreleasepool {
         OGSystemAudio *audio = (__bridge OGSystemAudio *)handle;
         @synchronized(audio) {
             *count = 0;
-            if (OGCancelled(audio.gate)) return -2;
+            // Draining is allowed only after callbacks have closed their input gate.
+            if (OGCancelled(audio.gate) != drain) return -2;
             OGTapBuffer *ring = audio.ring;
             if (ring) {
                 *drops = atomic_load(&ring->lost);
@@ -309,10 +329,15 @@ int og_audio_poll(void *handle, float *out, size_t cap, size_t *count, uint64_t 
                 if (atomic_load(&ring->invalid)) return -3;
                 if (!out || audio.status != 1) return audio.status;
                 uint64_t read = atomic_load(&ring->consumed);
+                uint64_t generation = atomic_load(&ring->generation);
                 size_t available = atomic_load(&ring->written) - read;
+                uint64_t end = atomic_load(&ring->lastWriteNs);
+                if ((generation & 1) || generation != atomic_load(&ring->generation)) return 1;
                 size_t n = MIN(cap, available);
                 for (size_t i = 0; i < n; i++) out[i] = ring->samples[(read + i) % OGTapCapacity];
-                if (atomic_load(&ring->formatDirty) || OGCancelled(audio.gate)) return 1;
+                if (atomic_load(&ring->formatDirty) || (!drain && OGCancelled(audio.gate))) return 1;
+                uint64_t behind = audio.rate ? (available - n) * 1000000000ULL / audio.rate : 0;
+                audio.chunkEndNs = end > behind ? end - behind : 0;
                 *count = n;
                 atomic_store(&ring->consumed, read + n);
                 return 1;
@@ -323,10 +348,20 @@ int og_audio_poll(void *handle, float *out, size_t cap, size_t *count, uint64_t 
             if (chunk.length > cap * sizeof(float)) return -3;
             memcpy(out, chunk.bytes, chunk.length);
             *count = chunk.length / sizeof(float);
+            audio.chunkEndNs = audio.arrivalNs.firstObject.unsignedLongLongValue;
+            if (audio.arrivalNs.count) [audio.arrivalNs removeObjectAtIndex:0];
             [audio.queue removeObjectAtIndex:0];
             return 1;
         }
     }
+}
+
+int og_audio_poll(void *handle, float *out, size_t cap, size_t *count, uint64_t *drops) {
+    return OGReadAudio(handle, out, cap, count, drops, false);
+}
+
+int og_audio_drain(void *handle, float *out, size_t cap, size_t *count, uint64_t *drops) {
+    return OGReadAudio(handle, out, cap, count, drops, true);
 }
 
 void og_audio_close(void *handle) {
@@ -338,6 +373,7 @@ void og_audio_close(void *handle) {
             stream = audio.stream;
             audio.stream = nil;
             [audio.queue removeAllObjects];
+            [audio.arrivalNs removeAllObjects];
         }
         if (@available(macOS 14.2, *)) {
             if (audio.io) {

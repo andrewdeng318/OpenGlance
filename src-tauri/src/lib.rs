@@ -10,6 +10,7 @@ mod dictation;
 mod imports;
 mod live_materials;
 mod platform;
+mod playback;
 mod meeting;
 mod review;
 mod series;
@@ -150,6 +151,7 @@ async fn build_snapshot(app: &AppHandle, state: &Arc<AppState>) -> AppSnapshot {
         session_phase: guard.session_phase.clone(),
         session_id,
         recording_elapsed_ms: guard.recording_clock.elapsed_ms(),
+        keeping_audio: guard.playback.is_some(),
         segments,
         answers,
         ai_status: guard.ai_status.clone(),
@@ -402,6 +404,7 @@ async fn start_session_internal(app: &AppHandle, state: &Arc<AppState>, request:
             return Err("Resume or end the current session before starting a new one.".into());
         }
         if guard.active_request_id.is_some() { return Err("busy".into()); }
+        let keep_audio = request.as_ref().is_some_and(|request| request.keep_audio);
         let series_link = request.as_ref().and_then(|r| r.series.as_ref()).map(|s| (s.id,s.title.clone()));
         let plan = match request {
             Some(input) => {
@@ -432,6 +435,11 @@ async fn start_session_internal(app: &AppHandle, state: &Arc<AppState>, request:
             ai::validate_local_endpoint(&settings.stt_url)?;
         }
         let mut rec = SessionRecord::new(mode);
+        guard.playback = if keep_audio {
+            let template = &plan.as_ref().ok_or("recording")?.template;
+            Some(playback::Recording::start(&archive::sessions_dir(app)?, &rec.session_id,
+                template.microphone(), template.system()).map_err(|_| "recording")?)
+        } else { None };
         guard.vocabulary = Default::default();
         if let Some(plan) = plan {
             guard.vocabulary = plan.vocabulary;
@@ -552,7 +560,7 @@ async fn end_session_internal(
     // Discard skips transcription but must still release every native reader.
     if let Some(readers) = readers { readers.closed().await; }
     let timed_out = !audio::finish_pending(tasks, audio::FINISH_LIMIT).await;
-    let (session_opt, blobs_clone, series_link) = {
+    let (session_opt, blobs_clone, series_link, recording, elapsed_ms) = {
         let mut guard = state.inner.lock().await;
         audio::stop_all_capture(&mut guard);
         let mut rec = guard.current_session.take();
@@ -562,7 +570,8 @@ async fn end_session_internal(
                 r.transcription_issue = Some(state::TranscriptionIssue::Timeout);
             }
         }
-        (rec, guard.snapshot_blobs.clone(), guard.series_link.take())
+        (rec, guard.snapshot_blobs.clone(), guard.series_link.take(),
+            guard.playback.take(), guard.recording_clock.elapsed_ms())
     };
 
     let mut navigate_after_save = false;
@@ -570,6 +579,16 @@ async fn end_session_internal(
         if let Some(ref session) = session_opt {
             let (mut res, updates) =
                 archive::persist_session(app, session, &settings_clone, &blobs_clone);
+            if res.status != ArchiveStatus::Failed && let Some(capture) = recording.as_ref() {
+                let saved = match archive::sessions_dir(app) {
+                    Ok(dir) => playback::save(dir, capture.clone(), elapsed_ms).await,
+                    Err(_) => false,
+                };
+                if !saved {
+                    res.audio_failed = true;
+                    res.status = ArchiveStatus::PartialFailure;
+                }
+            }
             if let Some((id,title)) = &series_link && res.status != ArchiveStatus::Failed {
                 let linked = archive::sessions_dir(app).and_then(|dir| series::link_saved(&dir,*id,&session.session_id,title));
                 res.series_link_failed = linked.is_err();
@@ -581,6 +600,7 @@ async fn end_session_internal(
             guard.archive_outcome = Some(res.clone());
             if res.status == ArchiveStatus::Failed {
                 guard.series_link = series_link;
+                guard.playback = recording;
                 // Preserve the session so transcript and answers are not lost on write errors.
                 guard.current_session = session_opt.map(|mut record| {
                     record.ended_at = None;
@@ -1667,6 +1687,9 @@ pub fn run() {
             series::brief::materials::ask_materials,
             series::edition::approve_series_brief,
             delete_saved_session,
+            playback::meeting_audio_info,
+            playback::meeting_audio_clip,
+            playback::delete_meeting_audio,
             list_context_packs,
             preview_context_pack,
             save_context_pack,

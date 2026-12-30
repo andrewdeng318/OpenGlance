@@ -102,6 +102,7 @@ static void checkTap(void) {
     callback(&now, &list, &now, &out, &now);
     assert(og_audio_poll(handle, NULL, 0, &n, &drops) == 1 && n == 0);
     assert(og_audio_poll(handle, pcm, 2, &n, &drops) == 1 && n == 2);
+    assert(og_audio_age_ns(handle) > 0);
     assert(pcm[0] == 0.25f && pcm[1] == 1);
     assert(og_audio_poll(handle, pcm, 5, &n, &drops) == 1 && n == 3);
     assert(pcm[0] == -1 && pcm[1] == 0 && pcm[2] == -0.75f);
@@ -122,9 +123,13 @@ static void checkTap(void) {
     handle = og_audio_open(true, &stopped);
     ring = ((__bridge OGSystemAudio *)handle).ring;
     assert(og_audio_poll(handle, pcm, 5, &n, &drops) == 1 && !n);
+    callback(&now, &list, &now, &out, &now);
+    assert(og_audio_drain(handle, pcm, 5, &n, &drops) < 0 && !n);
     stopped = true;
     callback(&now, &list, &now, &out, &now);
-    assert(!atomic_load(&ring->written) && og_audio_poll(handle, pcm, 5, &n, &drops) < 0 && !n);
+    assert(atomic_load(&ring->written) == 5 && og_audio_poll(handle, pcm, 5, &n, &drops) < 0 && !n);
+    assert(og_audio_drain(handle, pcm, 5, &n, &drops) == 1 && n == 5);
+    assert(og_audio_drain(handle, pcm, 5, &n, &drops) == 1 && !n);
     og_audio_close(handle);
     stopped = false;
     handle = og_audio_open(true, &stopped);
@@ -162,6 +167,7 @@ static void checkAudioPacket(uint32_t channels, BOOL planar) {
                NULL, block, desc, 2, kCMTimeZero, NULL, &packet) == noErr);
     OGSystemAudio *audio = [OGSystemAudio new];
     audio.queue = [NSMutableArray array];
+    audio.arrivalNs = [NSMutableArray array];
     audio.status = 1;
     void *handle = (__bridge_retained void *)audio;
     SCStream *sender = (SCStream *)(id)[NSObject new];
@@ -175,6 +181,7 @@ static void checkAudioPacket(uint32_t channels, BOOL planar) {
     size_t n = 0;
     uint64_t drops = 0;
     assert(og_audio_poll(handle, pcm, 2, &n, &drops) == 1 && n == 2 && !drops);
+    assert(audio.chunkEndNs && audio.arrivalNs.count == 0);
     if (channels == 1) assert(pcm[0] == 1 && pcm[1] == -1);
     else if (planar) assert(pcm[0] == .75f && pcm[1] == -.5f);
     else assert(pcm[0] == 0 && pcm[1] == .25f);

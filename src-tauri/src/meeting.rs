@@ -43,6 +43,8 @@ pub struct Start {
     pub destination_key: String,
     pub expected_system_mode: SystemAudioMode,
     pub enable_system: bool,
+    #[serde(default)]
+    pub keep_audio: bool,
 }
 
 pub struct Plan {
@@ -148,6 +150,9 @@ impl Start {
 
     pub fn prepare(self, defaults: &Settings, packs: &[ContextPack]) -> Result<Plan, String> {
         let t = self.template;
+        if self.keep_audio && (t.manual || t.ephemeral || !defaults.save_transcripts || !defaults.export_json) {
+            return Err("recording".into());
+        }
         let valid = |s: &str, limit| {
             !s.trim().is_empty() && s.chars().count() <= limit && !s.contains(char::is_control)
         };
@@ -340,6 +345,21 @@ mod tests {
             "destinationKey":context::current_llm_destination(&settings()).key,
             "instruction":"","packs":[],"expectedSystemMode":"screen_capture_kit","enableSystem":true
         })).unwrap()
+    }
+
+    #[test]
+    fn audio_is_never_inherited_by_private_or_manual_meetings() {
+        assert!(!interview().keep_audio);
+        for mode in ["manual", "live", "no-transcript", "no-json"] {
+            let mut req = interview();
+            req.keep_audio = true;
+            req.template.manual = mode == "manual";
+            req.template.ephemeral = mode == "live";
+            let mut s = settings();
+            s.save_transcripts = mode != "no-transcript";
+            s.export_json = mode != "no-json";
+            assert_eq!(req.prepare(&s, &[]).err().as_deref(), Some("recording"));
+        }
     }
 
     #[tokio::test]

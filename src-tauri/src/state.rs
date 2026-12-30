@@ -603,6 +603,7 @@ pub struct AppSnapshot {
     pub session_phase: SessionPhase,
     pub session_id: Option<String>,
     pub recording_elapsed_ms: u64,
+    pub keeping_audio: bool,
     pub segments: Vec<TranscriptSegment>,
     pub answers: Vec<AnswerRecord>,
     pub ai_status: AiRequestStatus,
@@ -678,6 +679,8 @@ pub struct ArchiveOutcome {
     #[serde(default)]
     pub series_link_failed: bool,
     #[serde(default)]
+    pub audio_failed: bool,
+    #[serde(default)]
     pub transcription_issue: Option<TranscriptionIssue>,
     pub status: ArchiveStatus,
     pub session_id: String,
@@ -698,7 +701,7 @@ pub struct ArchiveOutcome {
     pub local_write_error: Option<String>,
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct RecordingClock {
     accumulated: std::time::Duration,
     running_since: Option<Instant>,
@@ -716,7 +719,11 @@ impl RecordingClock {
     }
 
     pub fn elapsed_ms(&self) -> u64 {
-        let active = self.running_since.map(|start| start.elapsed()).unwrap_or_default();
+        self.elapsed_at(Instant::now())
+    }
+
+    pub fn elapsed_at(&self, captured: Instant) -> u64 {
+        let active = self.running_since.map(|start| captured.saturating_duration_since(start)).unwrap_or_default();
         (self.accumulated + active).as_millis() as u64
     }
 }
@@ -753,6 +760,7 @@ pub struct RuntimeInner {
     pub meeting_settings: Option<Settings>,
     pub settings: Settings,
     pub recording_clock: RecordingClock,
+    pub playback: Option<crate::playback::Capture>,
     pub session_phase: SessionPhase,
     pub current_session: Option<SessionRecord>,
     pub ai_status: AiRequestStatus,
@@ -869,6 +877,7 @@ impl AppState {
                 meeting_settings: None,
                 settings,
                 recording_clock: RecordingClock::default(),
+                playback: None,
                 session_phase: SessionPhase::Idle,
                 current_session: None,
                 ai_status: AiRequestStatus::Idle,

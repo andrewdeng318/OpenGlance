@@ -701,6 +701,9 @@ export function formatArchiveOutcome(outcome: ArchiveOutcome, lang: Language): s
   } else if (outcome.transcriptionIssue === 'failed') {
     issues.push(isZh ? '部分语音转写失败，已保留收到的内容' : 'some speech could not be transcribed, available text saved');
   }
+  if (outcome.audioFailed) {
+    issues.push(isZh ? '录音未保存，已保留文字' : 'recording unavailable, text retained');
+  }
   if (outcome.snapshotError) {
     issues.push(
       isZh

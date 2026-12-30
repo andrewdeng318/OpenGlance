@@ -208,7 +208,7 @@ pub fn start_session_capture(app: AppHandle, state: Arc<AppState>, expected_sess
                     let count = drops.clone();
                     Ok(process_pcm(app.clone(), state_clone.clone(), rt.clone(), channel,
                         expected_session_id.clone(), sys_stop.clone(), stream.rate, drops,
-                        move || stream.next(&count)))
+                        move |drain| stream.next(&count, drain)))
                 });
                 #[cfg(not(target_os = "macos"))]
                 let result: Result<(), _> = { let _ = exclude_process; Err("sck_failed") };
@@ -455,22 +455,27 @@ fn read_cpal_input(
     expected_session_id: String, preferred_device: &Option<String>, stop_flag: Arc<AtomicBool>,
 ) -> Result<bool, &'static str> {
     if stop_flag.load(Ordering::Acquire) { return Ok(false); }
-    let (tx, rx) = sync_channel::<Vec<f32>>(CHANNEL_CAPACITY);
+    let (tx, rx) = sync_channel::<(Instant, Vec<f32>)>(CHANNEL_CAPACITY);
     let drops = Arc::new(AtomicU64::new(0));
     let drops_cb = drops.clone();
     let tap = state.dictation.clone();
+    let stopped = stop_flag.clone();
     let (stream, device, input_rate, stream_err_flag) = microphone_stream(preferred_device, tap.clone(), move |epoch, mono, rate| {
         // Split at the device callback, before queued samples can become meeting turns.
         if channel == "microphone" && tap.route(epoch, None, &mono, rate) { return; }
-        if tx.try_send(mono).is_err() { drops_cb.fetch_add(1, Ordering::Relaxed); }
+        if stopped.load(Ordering::Acquire) { return; }
+        if tx.try_send((Instant::now(), mono)).is_err() { drops_cb.fetch_add(1, Ordering::Relaxed); }
     })?;
     if stop_flag.load(Ordering::Acquire) { return Ok(false); }
     stream.play().map_err(|_| "input_failed")?;
 
     let mut last_check = Instant::now();
-    Ok(process_pcm(app, state, rt, channel, expected_session_id, stop_flag, input_rate, drops, move || {
-        // Own the stream until process_pcm drops the reader, before the final flush.
-        let _keep_alive = &stream;
+    let mut stream = Some(stream);
+    Ok(process_pcm(app, state, rt, channel, expected_session_id, stop_flag, input_rate, drops, move |drain| {
+        if drain {
+            drop(stream.take());
+            return Ok(rx.try_recv().ok());
+        }
         let failed = stream_err_flag.load(Ordering::Acquire);
         // Check on the worker even when the old device has stopped producing buffers.
         if mic_route_changed(channel, preferred_device.as_deref(), last_check.elapsed(), failed, || {
@@ -515,10 +520,10 @@ fn signal_status(elapsed: Duration, heard_audio: bool) -> ChannelStatus {
 fn process_pcm(
     app: AppHandle, state: Arc<AppState>, rt: tokio::runtime::Handle, channel: &'static str,
     expected_session_id: String, stop_flag: Arc<AtomicBool>, input_rate: u32, drops: Arc<AtomicU64>,
-    mut next: impl FnMut() -> Result<Option<Vec<f32>>, &'static str>,
+    mut next: impl FnMut(bool) -> Result<Option<(Instant, Vec<f32>)>, &'static str>,
 ) -> bool {
     let mut reopen = false;
-    let Some((tasks, local_auto)) = rt.block_on(async {
+    let Some((tasks, local_auto, recording, clock)) = rt.block_on(async {
         let inner = state.inner.lock().await;
         if stop_flag.load(Ordering::Acquire)
             || !accepts_transcript(&inner, &expected_session_id, channel, &stop_flag)
@@ -527,11 +532,11 @@ fn process_pcm(
         }
         let local_auto = speech_language(&inner.live().model_mode, &inner.live().stt_language)
             == Some("auto");
-        Some((inner.capture_tasks.as_ref()?.subscribe(), local_auto))
+        Some((inner.capture_tasks.as_ref()?.subscribe(), local_auto, inner.playback.clone(), inner.recording_clock.clone()))
     }) else {
         return false;
     };
-    let submit = |samples: &[f32], timestamp: chrono::DateTime<Utc>| {
+    let submit = |samples: &[f32], timestamp: chrono::DateTime<Utc>, audio_ms: Option<u64>| {
         if samples.is_empty() || tasks.has_changed().is_err() {
             return;
         }
@@ -545,7 +550,7 @@ fn process_pcm(
             tokio::select! {
                 biased;
                 _ = pending.changed() => {}
-                _ = maybe_transcribe_chunk(ap, st, channel, sid, tok, wav, timestamp) => {}
+                _ = maybe_transcribe_chunk(ap, st, channel, sid, tok, wav, timestamp, audio_ms) => {}
             }
         });
     };
@@ -564,12 +569,22 @@ fn process_pcm(
     let mut last_voice_at = Instant::now();
     let mut speech_started_at = Instant::now();
     let mut timestamp = Utc::now();
+    let mut audio_ms = None;
 
     while !stop_flag.load(Ordering::Acquire) {
-        match next() {
-            // The device callback may have unblocked after the user paused.
+        match next(false) {
+            // A queued frame belongs to the previous capture, never a new STT request.
+            Ok(Some((captured, mono))) if stop_flag.load(Ordering::Acquire) => {
+                if let Some(capture) = &recording && tasks.has_changed().is_ok() {
+                    capture.lock().unwrap().append(channel, clock.elapsed_at(captured), &mono, input_rate);
+                }
+                break;
+            }
             _ if stop_flag.load(Ordering::Acquire) => break,
-            Ok(Some(mono)) => {
+            Ok(Some((captured, mono))) => {
+                let offset = recording.as_ref().and_then(|capture| {
+                    capture.lock().unwrap().append(channel, clock.elapsed_at(captured), &mono, input_rate)
+                });
                 let rms = compute_rms(&mono);
                 if rms > peak_rms {
                     peak_rms = rms;
@@ -583,6 +598,7 @@ fn process_pcm(
                         speech_active = true;
                         speech_started_at = Instant::now();
                         timestamp = Utc::now();
+                        audio_ms = offset;
                     }
                     last_voice_at = Instant::now();
                 }
@@ -607,7 +623,7 @@ fn process_pcm(
             let chunk_ms = speech_started_at.elapsed().as_millis() as u64;
             let silence_ms = last_voice_at.elapsed().as_millis() as u64;
             if should_flush_speech(chunk_ms, silence_ms, local_auto) {
-                submit(&speech_buf, timestamp);
+                submit(&speech_buf, timestamp, audio_ms);
                 speech_buf.clear();
                 speech_active = false;
             }
@@ -635,6 +651,15 @@ fn process_pcm(
         }
     }
 
+    // Pause and Save keep only the bounded backlog from before the stop signal.
+    // Discard closes the task channel and drops the anonymous recording.
+    if stop_flag.load(Ordering::Acquire) && tasks.has_changed().is_ok()
+        && let Some(capture) = &recording
+    {
+        while let Ok(Some((captured, mono))) = next(true) {
+            capture.lock().unwrap().append(channel, clock.elapsed_at(captured), &mono, input_rate);
+        }
+    }
     // Release the input before encoding the final sentence on pause or save.
     drop(next);
     if reopen && set_input_status(&mut state.inner.blocking_lock(), channel, &expected_session_id,
@@ -642,7 +667,7 @@ fn process_pcm(
         emit_channel_state(&app, channel, 0.0, ChannelStatus::Starting, 0, None);
     }
     if speech_active {
-        submit(&speech_buf, timestamp);
+        submit(&speech_buf, timestamp, audio_ms);
     }
     reopen
 }
@@ -733,6 +758,7 @@ async fn maybe_transcribe_chunk(
     stop_flag: Arc<AtomicBool>,
     wav_bytes: Vec<u8>,
     timestamp: chrono::DateTime<Utc>,
+    audio_ms: Option<u64>,
 ) {
     let (mode, cloud_ok, stt_url, stt_model, stt_lang, cloud_stt_provider, speaker_epoch) = {
         let guard = state.inner.lock().await;
@@ -847,6 +873,9 @@ async fn maybe_transcribe_chunk(
             text: turn.text,
             timestamp: timestamp + chrono::Duration::milliseconds(turn.offset),
         };
+        if let (Some(capture), Some(start)) = (&guard.playback, audio_ms) {
+            capture.lock().unwrap().mark(&seg.segment_id, start.saturating_add_signed(turn.offset));
+        }
         // Do not join unfinished questions across different speaker turns.
         if split { guard.partial_turn = None; }
         start_answer |= crate::ai::queue_auto_answer(&mut guard, &seg, &expected_session_id, stop_flag.clone());

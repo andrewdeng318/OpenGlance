@@ -1485,3 +1485,17 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
   .overlay-left:has(.live-mode) .level-group { display:none }
   .overlay-left .live-mode { font-size:10px }
 }
+
+.meeting-replay { font-size: 12px; color: var(--text-2); }
+.meeting-replay:empty { display: none; }
+.replay-controls, .replay-confirm:not([hidden]) { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.replay-controls input { flex: 1 1 110px; min-width: 72px; width: auto; accent-color: var(--accent-solid); }
+.replay-controls time { font-variant-numeric: tabular-nums; }
+.replay-controls select { width: auto; background: var(--surface-input); color: var(--text-1); padding: 4px; border: 1px solid var(--win-divider); border-radius: 6px; }
+.replay-confirm:not([hidden]) { margin-top: 8px; padding: 8px; background: var(--rose-soft); border-radius: 7px; }
+.replay-confirm span { flex: 1 1 160px; }
+.meeting-replay details { margin-top: 6px; max-height: 84px; overflow: auto; }
+.meeting-replay summary { cursor: pointer; }
+.meeting-replay [role=status]:not(:empty) { margin-top: 6px; color: var(--rose-text); }
+.meeting-lines .replay-current { background: var(--accent-soft); box-shadow: inset 2px 0 var(--accent-solid); }
+.meeting-source .replay-link { display: block; margin-top: 4px; font-variant-numeric: tabular-nums; }
