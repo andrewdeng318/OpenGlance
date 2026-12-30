@@ -23,6 +23,7 @@ pub(crate) enum SuggestionKind {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Suggestion {
     id: String,
+    expires_at: Option<i64>,
     kind: SuggestionKind,
     call_ref: Option<String>,
     call_quote: Option<String>,
@@ -226,7 +227,7 @@ fn fingerprint(parts: &[&str]) -> String {
 fn is_decision_heading(line: &str) -> bool {
     matches!(
         line,
-        "## Current decisions" | "## Decisions" | "## 当前决策" | "## 已确认决策" | "## 决策"
+        "## Current decisions" | "## Decisions" | "## 当前决定" | "## 当前决策" | "## 已确认决策" | "## 决策"
     )
 }
 
@@ -432,46 +433,17 @@ fn extract_markers(text: &str) -> BTreeSet<String> {
             {
                 out.insert(format!("date:{m}-{d}"));
             }
-        } else if (tok.starts_with('$') || tok.ends_with('%'))
-            && tok.chars().any(|c| c.is_ascii_digit())
-        {
-            out.insert(format!("num:{tok}"));
-        } else if tok.ends_with('k')
-            && tok.len() >= 2
-            && tok[..tok.len() - 1].chars().all(|c| c.is_ascii_digit())
-        {
-            out.insert(format!("num:{tok}"));
+        } else if let Some(percent) = tok.strip_suffix('%').and_then(|value| value.parse::<u64>().ok()) {
+            out.insert(format!("pct:{percent}"));
+        } else if tok.starts_with('$') || tok.ends_with('k') {
+            let amount = tok.strip_prefix('$').unwrap_or(tok);
+            let (digits, scale) = amount.strip_suffix('k').map_or((amount, 1), |n| (n, 1000));
+            if let Some(value) = digits.parse::<u64>().ok().and_then(|n| n.checked_mul(scale)) {
+                out.insert(format!("num:${value}"));
+            }
         }
     }
     out
-}
-
-fn is_conflict_phrase(text: &str) -> bool {
-    let lower = text.to_lowercase();
-    [
-        "instead of",
-        "change to",
-        "changed to",
-        "move to",
-        "moved to",
-        "push back",
-        "postpone",
-        "delay",
-        "reschedule",
-        "conflict",
-        "earlier than",
-        "later than",
-        "改为",
-        "改到",
-        "推迟",
-        "延期",
-        "提前",
-        "冲突",
-        "不一致",
-        "换成",
-    ]
-    .iter()
-    .any(|term| lower.contains(term))
 }
 
 fn is_objection(text: &str) -> bool {
@@ -608,7 +580,7 @@ fn collect_project_lines(guard: &RuntimeInner) -> Vec<ProjectLine> {
                 open = is_open_heading(raw);
                 continue;
             }
-            if raw.is_empty() || (!series && closed(raw)) || (series && !raw.starts_with("- ")) {
+            if (!decision && !open) || raw.is_empty() || closed(raw) || (series && !raw.starts_with("- ")) {
                 continue;
             }
             doc_lines += 1;
@@ -619,7 +591,7 @@ fn collect_project_lines(guard: &RuntimeInner) -> Vec<ProjectLine> {
                 terms: topic_terms(raw),
                 quote,
                 decision,
-                open: open || (!series && action(raw) && !closed(raw)),
+                open,
             });
         }
     };
@@ -642,7 +614,7 @@ fn marker_conflict(call: &BTreeSet<String>, src: &BTreeSet<String>) -> bool {
         return false;
     }
     // Compare only within matching marker families (date/wd/rel/num) to avoid spurious mismatches.
-    for family in ["date:", "wd:", "rel:", "num:"] {
+    for family in ["date:", "wd:", "rel:", "num:", "pct:"] {
         let c_fam: BTreeSet<_> = call.iter().filter(|m| m.starts_with(family)).collect();
         let s_fam: BTreeSet<_> = src.iter().filter(|m| m.starts_with(family)).collect();
         if !c_fam.is_empty() && !s_fam.is_empty() && c_fam.is_disjoint(&s_fam) {
@@ -658,6 +630,7 @@ pub(crate) fn suggestions(
     guard: &RuntimeInner,
     scope: &QuestionScope,
     include_transcript: bool,
+    hidden: &HashSet<String>,
     now: DateTime<Utc>,
 ) -> Result<Vec<Suggestion>, String> {
     scope.validate(guard)?;
@@ -678,11 +651,11 @@ pub(crate) fn suggestions(
     let mut questions = Vec::new();
     let mut seen_ids = HashSet::new();
     let mut seen_pairs = HashSet::new();
-    let mut flagged_segments = HashSet::new();
+    let mut flagged_quotes = HashSet::new();
 
     let mut push_unique = |target: &mut Vec<Suggestion>, item: Suggestion| {
-        if target.len() >= 2 {
-            return;
+        if target.len() >= 2 || hidden.contains(&item.id) {
+            return false;
         }
         let norm_key = format!(
             "{:?}|{}|{}",
@@ -691,9 +664,10 @@ pub(crate) fn suggestions(
             item.source_quote.as_deref().unwrap_or("").to_lowercase()
         );
         if !seen_ids.insert(item.id.clone()) || !seen_pairs.insert(norm_key) {
-            return;
+            return false;
         }
         target.push(item);
+        true
     };
 
     if include_transcript {
@@ -701,7 +675,8 @@ pub(crate) fn suggestions(
         let mut recent: Vec<_> = session
             .segments
             .iter()
-            .filter(|s| (start..=now).contains(&s.timestamp) && !s.text.trim().is_empty())
+            .filter(|s| (start..=now).contains(&s.timestamp)
+                && s.timestamp + Duration::minutes(5) > now && !s.text.trim().is_empty())
             .collect();
         recent.sort_by_key(|s| std::cmp::Reverse(s.timestamp));
         recent.truncate(30);
@@ -712,33 +687,27 @@ pub(crate) fn suggestions(
             let call_ref = format!("{:02}:{:02}", elapsed / 60, elapsed % 60);
             let call_terms = topic_terms(&row.text);
             let call_markers = extract_markers(&row.text);
-            let conflict_hint = is_conflict_phrase(&row.text);
 
             // 1. Possible contradiction against an approved decision line only.
-            if !call_markers.is_empty() || conflict_hint {
+            if !call_markers.is_empty() {
                 let matched = project
                     .iter()
                     .filter(|p| p.decision)
                     .filter_map(|p| {
                         let score = overlap_score(&call_terms, &p.terms);
-                        if score == 0 {
+                        if score == 0 || !marker_conflict(&call_markers, &p.markers) {
                             return None;
                         }
-                        let hard = marker_conflict(&call_markers, &p.markers);
-                        if !hard && !conflict_hint {
-                            return None;
-                        }
-                        let rank = (hard as usize) * 10 + score;
-                        Some((rank, hard, p))
+                        Some((score, p))
                     })
-                    .max_by_key(|(rank, _, _)| *rank);
-                if let Some((_, hard, src)) = matched {
+                    .max_by_key(|(score, _)| *score);
+                if let Some((_, src)) = matched {
                     let id = fingerprint(&["contradiction", &src.title, &src.quote, &call_quote]);
-                    flagged_segments.insert(row.segment_id.as_str());
-                    push_unique(
+                    if push_unique(
                         &mut contradictions,
                         Suggestion {
                             id,
+                            expires_at: Some(row.timestamp.timestamp_millis() + 300_000),
                             kind: SuggestionKind::Contradiction,
                             call_ref: Some(call_ref.clone()),
                             call_quote: Some(call_quote.clone()),
@@ -747,8 +716,9 @@ pub(crate) fn suggestions(
                             // Heuristic matching always flags contradictions for user verification.
                             uncertain: true,
                         },
-                    );
-                    let _ = hard;
+                    ) {
+                        flagged_quotes.insert(call_quote.to_lowercase());
+                    }
                 }
             }
 
@@ -769,11 +739,11 @@ pub(crate) fn suggestions(
                     matched.map(|p| p.quote.as_str()).unwrap_or(""),
                     &call_quote,
                 ]);
-                flagged_segments.insert(row.segment_id.as_str());
-                push_unique(
+                if push_unique(
                     &mut objections,
                     Suggestion {
                         id,
+                        expires_at: Some(row.timestamp.timestamp_millis() + 300_000),
                         kind: SuggestionKind::Objection,
                         call_ref: Some(call_ref.clone()),
                         call_quote: Some(call_quote.clone()),
@@ -781,19 +751,21 @@ pub(crate) fn suggestions(
                         source_quote: matched.map(|p| p.quote.clone()),
                         uncertain: !strong,
                     },
-                );
+                ) {
+                        flagged_quotes.insert(call_quote.to_lowercase());
+                }
             }
         }
 
         // 3. Open questions from the current call (skipping turns already flagged above).
         for row in &recent {
             let call_terms = topic_terms(&row.text);
-            if flagged_segments.contains(row.segment_id.as_str())
+            let call_quote = clip(&row.text);
+            if flagged_quotes.contains(&call_quote.to_lowercase())
                 || !is_open_question(&row.text, &call_terms)
             {
                 continue;
             }
-            let call_quote = clip(&row.text);
             let elapsed = (row.timestamp - session.started_at).num_seconds().max(0);
             let call_ref = format!("{:02}:{:02}", elapsed / 60, elapsed % 60);
             let matched = project
@@ -814,6 +786,7 @@ pub(crate) fn suggestions(
                 &mut questions,
                 Suggestion {
                     id,
+                    expires_at: Some(row.timestamp.timestamp_millis() + 300_000),
                     kind: SuggestionKind::OpenQuestion,
                     call_ref: Some(call_ref),
                     call_quote: Some(call_quote),
@@ -832,6 +805,7 @@ pub(crate) fn suggestions(
             &mut questions,
             Suggestion {
                 id,
+                expires_at: None,
                 kind: SuggestionKind::OpenQuestion,
                 call_ref: None,
                 call_quote: None,
@@ -957,12 +931,13 @@ mod tests {
             cloud_consent_destination: None,
         });
         let scope = QuestionScope::current(&guard);
-        let items = suggestions(&guard, &scope, true, now).unwrap();
+        let items = suggestions(&guard, &scope, true, &HashSet::new(), now).unwrap();
         let contradiction = items
             .iter()
             .find(|s| s.kind == SuggestionKind::Contradiction)
             .expect("expected contradiction");
         assert!(contradiction.uncertain, "heuristic contradictions must ask for verification");
+        assert_eq!(contradiction.expires_at, Some((now + Duration::seconds(280)).timestamp_millis()));
         assert_eq!(contradiction.source_ref.as_deref(), Some("Project Brief r1"));
         assert!(contradiction.source_quote.as_deref().unwrap().contains("[M1]"));
         assert_eq!(
@@ -985,17 +960,24 @@ mod tests {
         assert_eq!(open_items.len(), 2);
 
         // Disabling transcript keeps only approved project open items.
-        let project_only = suggestions(&guard, &scope, false, now).unwrap();
+        let project_only = suggestions(&guard, &scope, false, &HashSet::new(), now).unwrap();
+        assert_eq!(suggestions(&guard, &scope, true, &HashSet::new(), now + Duration::minutes(5)).unwrap(), project_only);
         assert_eq!(project_only.len(), 1);
         assert!(project_only[0].call_quote.is_none());
         assert!(project_only[0].source_quote.as_deref().unwrap().contains("[M2]"));
 
+        guard.mounted_context.as_mut().unwrap().content.push_str("\n- Confirm the venue\n- Confirm catering");
+        let hidden = open_items.iter().map(|item| item.id.clone()).collect();
+        let next = suggestions(&guard, &scope, true, &hidden, now).unwrap();
+        assert!(next.iter().any(|item| item.source_quote.as_deref() == Some("- Confirm catering")));
+        assert!(next.iter().all(|item| !hidden.contains(&item.id)));
+
         // Scope mismatch and ended session are rejected.
         guard.mounted_context = None;
-        assert!(suggestions(&guard, &scope, true, now).is_err());
+        assert!(suggestions(&guard, &scope, true, &hidden, now).is_err());
         guard.session_phase = SessionPhase::Ended;
         let ended_scope = QuestionScope::current(&guard);
-        assert!(suggestions(&guard, &ended_scope, true, now).is_err());
+        assert!(suggestions(&guard, &ended_scope, true, &hidden, now).is_err());
     }
 
     #[test]
@@ -1012,6 +994,8 @@ mod tests {
         assert!(!extract_markers("Delivery usually takes 3-4 days.").iter().any(|m| m.starts_with("date:")));
         assert!(!extract_markers("Compare phase 1/2 rollout.").iter().any(|m| m.starts_with("date:")));
         assert!(extract_markers("Budget cap is $50,000.").contains("num:$50000"));
+        assert_eq!(extract_markers("$50k"), extract_markers("$50,000"));
+        assert!(!marker_conflict(&extract_markers("$50k"), &extract_markers("20%")));
         assert!(extract_markers("改为 1月25日 发布").contains("date:1-25"));
         assert!(!is_open_question("Can you hear me?", &topic_terms("Can you hear me?")));
         assert!(!is_open_question("你听得到吗？", &topic_terms("你听得到吗？")));
@@ -1054,9 +1038,21 @@ mod tests {
             allow_auto_answer: false,
             cloud_consent_destination: None,
         });
-        assert!(collect_project_lines(&guard).len() <= MAX_PROJECT_LINES_PER_DOC);
+        assert!(collect_project_lines(&guard).is_empty());
+        guard.mounted_context.as_mut().unwrap().content.push_str("\n## Decisions\n");
+        guard.mounted_context.as_mut().unwrap().content.push_str(&"- Sample\n".repeat(250));
+        assert_eq!(collect_project_lines(&guard).len(), MAX_PROJECT_LINES_PER_DOC);
         let scope = QuestionScope::current(&guard);
-        let items = suggestions(&guard, &scope, true, now).unwrap();
+        let items = suggestions(&guard, &scope, true, &HashSet::new(), now).unwrap();
         assert!(items.iter().all(|s| s.kind != SuggestionKind::Contradiction));
+        guard.mounted_context.as_mut().unwrap().content =
+            "## Current decisions\n- Alpha pilot on Friday, budget $50,000".into();
+        guard.current_session.as_mut().unwrap().segments[0].text =
+            "Change to Friday for the Alpha pilot, budget $50k".into();
+        assert!(suggestions(&guard, &scope, true, &HashSet::new(), now).unwrap().is_empty());
+        guard.mounted_context.as_mut().unwrap().content = "## 当前决定\n- 产品上线周五".into();
+        guard.current_session.as_mut().unwrap().segments[0].text = "产品上线改到周一".into();
+        let hints = suggestions(&guard, &scope, true, &HashSet::new(), now).unwrap();
+        assert_eq!(hints[0].kind, SuggestionKind::Contradiction);
     }
 }

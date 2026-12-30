@@ -17,6 +17,10 @@ Choose **Hints** in the shortcut bar to turn on quiet, per-meeting hints for pos
 
 Because matching uses bounded local rules (last 5 minutes, up to 30 turns, and capped material scans), contradictions are always marked **Verify**, and unlinked objections or questions are marked **Unverified** or **No match**. Dismissing a hint keeps it hidden for the rest of the meeting. Snoozing hides a hint for 5 minutes and re-checks whether it is still valid when the timer expires. Changing mounted materials, unchecking **Transcript**, switching meetings, or ending the call clears stale cards immediately and drops outdated responses.
 
+Only the first two unhidden hints of each kind appear. A snoozed remark outside the five-minute window does not return unless it comes up again. A matching weekday or equivalent amount (for example, $50k and $50,000) alone is not a conflict.
+
+## Catch-up command
+
 In the overlay, leave **Transcript** enabled and enter `/catchup 5` in the question field. Use a whole number from 1 to 30. The shorter `/catchup` and “Catch me up” both request five minutes. The Chinese equivalents include “快速回顾” and “回顾最近 5 分钟”.
 
 The request uses the current meeting's configured model. If it is a cloud model, the selected text goes to that provider. Only transcribed speech in the requested wall-clock interval is included. Time keeps passing while paused. Earlier meetings, attached notes, images and previous answers are excluded. This command applies to manual text questions only.

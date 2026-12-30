@@ -54,6 +54,7 @@ export interface LiveCaption {
 export type SuggestionKind = 'contradiction' | 'objection' | 'open_question';
 export interface Suggestion {
   id: string;
+  expiresAt: number | null;
   kind: SuggestionKind;
   callRef: string | null;
   callQuote: string | null;
@@ -112,8 +113,8 @@ export const api = {
     invoke<AnswerRecord>('ask_question', { question, includeTranscript, scope }),
   liveCues: (tasks:boolean, includeTranscript:boolean, scope:AppSnapshot['questionScope']) =>
     invoke<{project:boolean; reference:string; quote:string}[]>('live_cues', {tasks,includeTranscript,scope}),
-  liveSuggestions: (includeTranscript: boolean, scope: AppSnapshot['questionScope']) =>
-    invoke<Suggestion[]>('live_suggestions', { includeTranscript, scope }),
+  liveSuggestions: (includeTranscript: boolean, scope: AppSnapshot['questionScope'], hidden: string[]) =>
+    invoke<Suggestion[]>('live_suggestions', { includeTranscript, scope, hidden }),
   captureSnapshot: () => invoke<PendingSnapshotPreview>('capture_snapshot'),
   getPendingSnapshot: () => invoke<PendingSnapshotPreview | null>('get_pending_snapshot'),
   discardPendingSnapshot: () => invoke<void>('discard_pending_snapshot'),

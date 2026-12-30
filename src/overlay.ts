@@ -360,23 +360,27 @@ function purgeExpiredSnoozes(now = Date.now()): boolean {
   return removed;
 }
 
-function visibleHints(now = Date.now()): Suggestion[] {
-  purgeExpiredSnoozes(now);
-  return hintRows.filter((item) => !hintDismissed.has(item.id) && !hintSnoozed.has(item.id));
+function visibleHints(): Suggestion[] {
+  const now = Date.now();
+  return hintRows.filter((item) => (item.expiresAt == null || item.expiresAt > now) &&
+    !hintDismissed.has(item.id) && !hintSnoozed.has(item.id));
 }
 
-function activeSnoozedCount(now = Date.now()): number {
-  purgeExpiredSnoozes(now);
-  return hintRows.filter((item) => !hintDismissed.has(item.id) && hintSnoozed.has(item.id)).length;
+function activeSnoozedCount(): number {
+  return hintSnoozed.size;
 }
 
-function disableHints(): void {
+function suspendHints(): void {
   ++hintEpoch;
   clearHintTimers();
-  hintEnabled = false;
   hintViewOpen = false;
   hintRows = [];
   hintMessage = '';
+}
+
+function disableHints(): void {
+  suspendHints();
+  hintEnabled = false;
 }
 
 function resetHints(): void {
@@ -400,23 +404,27 @@ function scheduleSnoozeWake(): void {
     clearTimeout(hintSnoozeTimer);
     hintSnoozeTimer = undefined;
   }
-  if (!hintEnabled || hintSnoozed.size === 0) return;
+  if (!hintEnabled) return;
   const now = Date.now();
   let earliest = Infinity;
+  for (const row of hintRows) {
+    if (row.expiresAt != null) earliest = Math.min(earliest, row.expiresAt);
+  }
   for (const until of hintSnoozed.values()) {
     if (until > now && until < earliest) earliest = until;
   }
   if (!Number.isFinite(earliest)) return;
   hintSnoozeTimer = setTimeout(() => {
     hintSnoozeTimer = undefined;
-    if (!purgeExpiredSnoozes() || !hintEnabled) return;
-    void refreshHints(false);
+    if (!hintEnabled) return;
+    if (hintViewOpen) renderAnswerBody();
+    void refreshHints(true);
   }, Math.max(250, Math.min(earliest - now, HINT_SNOOZE_MS)));
 }
 
 function scheduleHintRefresh(): void {
   if (!hintEnabled || !isHintSessionReady(state.snapshot)) return;
-  if (hintRefreshTimer !== undefined) clearTimeout(hintRefreshTimer);
+  if (hintRefreshTimer !== undefined) return;
   hintRefreshTimer = setTimeout(() => {
     hintRefreshTimer = undefined;
     void refreshHints(false);
@@ -436,27 +444,28 @@ function onHintScopeChanged(): void {
   }
 }
 
-async function refreshHints(focusToggle = false): Promise<void> {
+async function refreshHints(forceRender = false): Promise<void> {
   const snap = state.snapshot;
   if (!hintEnabled || !isHintSessionReady(snap)) return;
   const epoch = ++hintEpoch;
   const includeTranscript = state.includeTranscript;
   const scope = snap.questionScope;
+  const current = () => epoch === hintEpoch && hintEnabled && isHintSessionReady(state.snapshot) &&
+    state.includeTranscript === includeTranscript && state.snapshot.sessionId === snap.sessionId &&
+    JSON.stringify(state.snapshot.questionScope) === JSON.stringify(scope);
   try {
-    const rows = await api.liveSuggestions(includeTranscript, scope);
-    if (epoch !== hintEpoch || !hintEnabled) return;
+    const expired = purgeExpiredSnoozes();
+    const rows = await api.liveSuggestions(includeTranscript, scope, [...hintDismissed, ...hintSnoozed.keys()]);
+    if (!current()) return;
+    const changed = hintMessage || JSON.stringify(rows) !== JSON.stringify(hintRows);
     hintRows = rows;
     hintMessage = '';
-    purgeExpiredSnoozes();
     scheduleSnoozeWake();
-    if (hintViewOpen) {
+    if (hintViewOpen && (changed || expired || forceRender)) {
       renderAnswerBody();
-      if (focusToggle) {
-        document.querySelector<HTMLButtonElement>('[data-hint-toggle]')?.focus({ preventScroll: true });
-      }
     }
   } catch {
-    if (epoch !== hintEpoch || !hintEnabled) return;
+    if (!current()) return;
     hintRows = [];
     hintMessage =
       snap.settings.language === 'zh'
@@ -513,7 +522,7 @@ function renderHintCards(pane: HTMLElement, snap: AppSnapshot): void {
       restore.textContent = zh ? '恢复暂缓' : 'Show snoozed';
       restore.onclick = () => {
         hintSnoozed.clear();
-        void refreshHints(false);
+        void refreshHints(true);
       };
       pane.append(restore);
     }
@@ -572,20 +581,25 @@ function renderHintCards(pane: HTMLElement, snap: AppSnapshot): void {
     acts.className = 'hint-actions';
     const dismiss = document.createElement('button');
     dismiss.type = 'button';
+    dismiss.dataset.hintAction = `dismiss-${item.id}`;
     dismiss.className = 'btn btn-xs';
     dismiss.textContent = zh ? '忽略' : 'Dismiss';
     dismiss.onclick = () => {
       hintDismissed.add(item.id);
       renderAnswerBody();
+      void refreshHints();
     };
     const snooze = document.createElement('button');
     snooze.type = 'button';
+    snooze.dataset.hintAction = `snooze-${item.id}`;
     snooze.className = 'btn btn-xs';
     snooze.textContent = zh ? '暂缓 5 分钟' : 'Snooze 5 min';
     snooze.onclick = () => {
       hintSnoozed.set(item.id, Date.now() + HINT_SNOOZE_MS);
+      hintRows = hintRows.filter(row => row.id !== item.id);
       scheduleSnoozeWake();
       renderAnswerBody();
+      void refreshHints();
     };
     acts.append(dismiss, snooze);
     card.append(acts);
@@ -671,6 +685,7 @@ function liveTools(pane:HTMLElement, snap:AppSnapshot) {
       return;
     }
     clearCues();
+    suspendHints();
     hintEnabled = true;
     hintViewOpen = true;
     renderAnswerBody();
@@ -1051,9 +1066,15 @@ function renderAnswerBody(restoreOverride?: { key: string; top: number; pinned: 
   const sameView = restoreOverride ? restoreOverride.key === nextKey : nextKey === lastAnswerViewKey;
   const prevTop = restoreOverride ? restoreOverride.top : pane.scrollTop;
   const prevPinned = restoreOverride ? restoreOverride.pinned : isNearBottom(pane);
+  const focusedHint = document.activeElement as HTMLElement | null;
 
   try {
     renderAnswerContent(pane);
+    if (focusedHint?.matches('[data-hint-action], [data-hint-toggle]')) {
+      const key = focusedHint.dataset.hintAction;
+      const action = key && pane.querySelector<HTMLElement>(`[data-hint-action="${key}"]`);
+      (action || pane.querySelector<HTMLElement>('[data-hint-toggle]'))?.focus({ preventScroll: true });
+    }
   } finally {
     lastAnswerViewKey = nextKey;
     if (sameView) {
@@ -2174,8 +2195,7 @@ async function boot(): Promise<void> {
     }
     if (payload.status === 'queued') {
       clearCues();
-      hintViewOpen = false;
-      clearHintTimers();
+      suspendHints();
       state.activeRequestId = payload.requestId;
       state.aiStatus = 'queued';
       state.streamingText = '';
@@ -2248,8 +2268,7 @@ function syncFromSnapshot(snap: AppSnapshot): void {
   if (sessionChanged || !['active', 'paused'].includes(snap.sessionPhase)) {
     resetHints();
   } else if (snap.pendingSnapshotId || snap.aiStatus === 'queued' || snap.aiStatus === 'streaming') {
-    hintViewOpen = false;
-    clearHintTimers();
+    suspendHints();
   } else if (prevScopeJson !== JSON.stringify(snap.questionScope) || prevIncludeTx !== state.includeTranscript) {
     onHintScopeChanged();
   }

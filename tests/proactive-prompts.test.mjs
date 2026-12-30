@@ -146,6 +146,21 @@ test('scope change clears stale cards immediately and drops outdated responses',
   );
 });
 
+test('busy state and transcript opt-out reject in-flight results without a second request', async () => {
+  const state = { snapshot: baseSnap(), includeTranscript: true, aiStatus: 'idle' };
+  const { ctrl } = loadHintController({ liveSuggestions: async () => [{ id: 'old' }] }, state);
+  ctrl.setEnabled(true);
+  const first = ctrl.refreshHints();
+  state.aiStatus = 'queued';
+  await first;
+  assert.equal(ctrl.getState().hintRows.length, 0);
+  state.aiStatus = 'idle';
+  const second = ctrl.refreshHints();
+  state.includeTranscript = false;
+  await second;
+  assert.equal(ctrl.getState().hintRows.length, 0);
+});
+
 test('dismiss persists across refreshes and snooze expiry re-validates via backend', async () => {
   let calls = 0;
   const mockApi = {

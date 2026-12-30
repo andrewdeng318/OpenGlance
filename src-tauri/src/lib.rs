@@ -1103,10 +1103,11 @@ async fn live_suggestions(
     state: State<'_, Arc<AppState>>,
     scope: ai::QuestionScope,
     include_transcript: bool,
+    hidden: std::collections::HashSet<String>,
 ) -> Result<Vec<ai::live_cues::Suggestion>, String> {
     require_overlay_window(&window)?;
     let guard = state.inner.lock().await;
-    ai::live_cues::suggestions(&guard, &scope, include_transcript, chrono::Utc::now())
+    ai::live_cues::suggestions(&guard, &scope, include_transcript, &hidden, chrono::Utc::now())
 }
 
 #[tauri::command]
