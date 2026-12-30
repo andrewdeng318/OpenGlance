@@ -1,5 +1,6 @@
 mod agenda;
 mod ai;
+mod annotations;
 mod archive;
 mod audio;
 mod calls;
@@ -1687,6 +1688,8 @@ pub fn run() {
             series::brief::materials::ask_materials,
             series::edition::approve_series_brief,
             delete_saved_session,
+            annotations::annotate_meeting,
+            annotations::meeting_annotations,
             playback::meeting_audio_info,
             playback::meeting_audio_clip,
             playback::delete_meeting_audio,

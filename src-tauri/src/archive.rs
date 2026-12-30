@@ -480,6 +480,22 @@ pub fn persist_session_in_dir(
         }
     }
 
+    // Keep the live session available for retry if its private attachment failed.
+    if !session.annotations.is_empty()
+        && crate::annotations::save(dir, &session.session_id, &session.annotations).is_err()
+    {
+        let error = "Private notes could not be saved. Retry saving the meeting.".to_string();
+        return (ArchiveOutcome {
+            series_id: None, series_link_failed: false, audio_failed: false,
+            transcription_issue: filtered.transcription_issue, status: ArchiveStatus::Failed,
+            session_id: session.session_id.clone(),
+            local_path: local_saved.map(|p| p.to_string_lossy().to_string()),
+            mirror_path: None, message: error.clone(), mirror_copied: false,
+            mirror_excluded_snapshots: false, mirror_error: None, snapshot_error,
+            missing_format: false, local_write_error: Some("private_notes".into()),
+        }, HashMap::new());
+    }
+
     // Only remove stale snapshot attachments after local session files are safely written.
     if cleanup_stale_snapshot_dirs && local_saved.is_some() && local_write_error.is_none()
         && let Err(err) = remove_snapshots(&dir.join(&stem))
@@ -802,10 +818,13 @@ pub(crate) fn delete_session_in_dir(dir: &Path, session_id: &str) -> Result<bool
         remove_snapshots(&target_dir)?;
     }
     crate::playback::remove(dir, session_id)?;
-    crate::review::remove(dir, session_id)?;
-    for target in matched_files {
-        fs::remove_file(&target).map_err(|e| e.to_string())?;
-    }
+    crate::annotations::remove_with(dir, session_id, || {
+        crate::review::remove(dir, session_id)?;
+        for target in matched_files {
+            fs::remove_file(&target).map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    })?;
     Ok(true)
 }
 

@@ -1499,3 +1499,18 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
 .meeting-replay [role=status]:not(:empty) { margin-top: 6px; color: var(--rose-text); }
 .meeting-lines .replay-current { background: var(--accent-soft); box-shadow: inset 2px 0 var(--accent-solid); }
 .meeting-source .replay-link { display: block; margin-top: 4px; font-variant-numeric: tabular-nums; }
+
+.private-notes form {
+  display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+  padding-block: 6px; border-bottom: 1px solid var(--win-divider); font-size: 12px;
+}
+.private-notes form .input { flex: 1 1 160px; min-width: 120px; }
+.private-notes time { font-variant-numeric: tabular-nums; }
+.private-notes [data-personal] { overflow-wrap: anywhere; }
+.private-notes [data-personal]:not(:empty) {
+  padding: 10px; background: var(--amber-soft); border-left: 3px solid var(--amber-border);
+}
+.private-notes h4, .private-notes p { margin: 4px 0; }
+.note-bar { border-top-color: var(--amber-border); background: var(--amber-soft); }
+.note-bar [data-star] { color: var(--amber-text); }
+#personal-notes:empty { display: none; }

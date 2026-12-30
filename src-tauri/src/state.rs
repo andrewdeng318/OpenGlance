@@ -518,6 +518,8 @@ pub struct MountedContext {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionRecord {
+    #[serde(skip)]
+    pub annotations: Vec<crate::annotations::Note>,
     // Preserve raw speech only when the live glossary changed a displayed segment.
     #[serde(skip)]
     pub original_speech: HashMap<String, String>,
@@ -545,6 +547,7 @@ impl SessionRecord {
         Self {
             speaker_names: HashMap::new(),
             live_speakers: Default::default(),
+            annotations: Vec::new(),
             original_speech: HashMap::new(),
             schema_version: SCHEMA_VERSION,
             session_id: Uuid::new_v4().to_string(),
