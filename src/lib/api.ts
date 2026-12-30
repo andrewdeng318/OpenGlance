@@ -64,6 +64,7 @@ export const api = {
   calendarEvents: (openId: string | null) =>
     invoke<{ id:string; title:string; calendar:string; start:number; end:number; host:string|null }[]>('calendar_events',{openId}),
   saveSettings: (settings: Settings) => invoke<AppSnapshot>('save_settings', { settings }),
+  setScreenShareExclusion: (exclude: boolean) => invoke<AppSnapshot>('set_screen_share_exclusion', { exclude }),
   revokeManualApproval: () => invoke<AppSnapshot>('revoke_manual_approval'),
   checkPermissions: () => invoke<PermissionReport>('check_permissions'),
   requestScreenPermission: () => invoke<PermissionReport>('request_screen_permission'),
