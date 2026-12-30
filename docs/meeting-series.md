@@ -30,6 +30,8 @@ Suggestions use shared wording or matching quantity patterns. If you choose **Or
 
 ## Prepare from Calendar
 
+**In development (#88):** The brief preparation logic distinguishes exact title matches from project names inside a longer title. Multiple candidates require a choice. After project selection, only dated, approved evidence can contribute to the draft. Up to three agenda suggestions prioritize disagreements, then outstanding work, then decisions. Edits to the draft do not modify the approved brief. This is not yet available in the calendar picker.
+
 Use the source calendar to distinguish similar invitations. If the time, title, source calendar and service are identical but the links differ, direct joining is disabled. Check the organizer and join from the original invitation in Calendar.
 
 Open **New meeting → Calendar → Read events now**. To read invitations macOS requires calendar access. OpenGlance looks locally for ongoing and upcoming timed events within two hours. It checks the event URL, location and notes for a supported HTTPS link to Google Meet, Zoom or Teams. It does not edit events, monitor the calendar, or upload invitations.

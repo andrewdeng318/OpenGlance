@@ -2,6 +2,33 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { actionDraft, actionRows } from '../src/lib/series-actions.ts';
 import { approvalItems, carryItems, followUpIds } from '../src/lib/series-api.ts';
+import { calendarBrief } from '../src/lib/calendar-brief.ts';
+
+test('calendar brief uses dated approved sources and keeps edited agenda separate', () => {
+  const en = (_, english) => english;
+  const data = {
+    sources: ['a', 'b', 'later'].map((sessionId, index) => ({
+      sessionId, startedAt: `2026-11-0${index + 1}T11:00:00Z`, status: 'ready',
+    })),
+    items: ['plan', 'budget', 'owner', 'done', 'draft', 'unknown'].map(key =>
+      ({key, text: key, sources: key === 'unknown' ? ['later'] : ['a', 'b', 'later']})),
+    approved: {
+      version: 'v2', sourceIds: ['a', 'b'], openSources: { owner: ['a'] },
+      labels: {plan:'current', budget:'conflicting', owner:'open', done:'open', draft:'check', unknown:'current'},
+    },
+    previous: { sourceIds: ['a'], labels: {plan:'current', budget:'current'} },
+  };
+  const {rows, agenda} = calendarBrief(data, en);
+  assert.deepEqual(rows.map(row => row.key), ['plan', 'budget', 'owner']);
+  assert.deepEqual(rows[0].sources.map(source => source.sessionId), ['b', 'a']);
+  assert.equal(rows[1].change, 'Reclassified');
+  assert.equal(rows[2].sources[0].startedAt, data.sources[0].startedAt);
+  assert.deepEqual(agenda.map(entry => entry.key), ['budget', 'owner', 'plan']);
+  agenda[0].text = 'Local edits';
+  assert.equal(rows[1].text, 'budget');
+  assert.equal(calendarBrief({...data, approved:null}, en), null);
+  assert.equal(calendarBrief({...data, sources:[]}, en), null);
+});
 
 test('agenda and follow-up picker use only still-open approved mentions', () => {
   const items = [

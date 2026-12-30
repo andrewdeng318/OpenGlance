@@ -1,10 +1,10 @@
 // Match the active title locally. Avoid guessing between customers or expanding acronyms.
 const normalize = (s: string) => s.normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();
 
-export function projectMatch(title: string, projects: Record<string, string>) {
+export function projectCandidates(title: string, projects: Record<string, string>) {
   const text = normalize(title);
-  if (!text) return;
-  const hits = Object.entries(projects).filter(([, name]) => {
+  if (!text) return [];
+  return Object.entries(projects).filter(([, name]) => {
     const part = normalize(name);
     if (!part) return false;
     if (text === part) return true;
@@ -16,6 +16,10 @@ export function projectMatch(title: string, projects: Record<string, string>) {
       return true;
     }
     return false;
-  });
-  if (hits.length === 1) return { id: hits[0][0], name: hits[0][1] };
+  }).map(([id, name]) => ({ id, name, exact: text === normalize(name) }));
+}
+
+export function projectMatch(title: string, projects: Record<string, string>) {
+  const hits = projectCandidates(title, projects);
+  if (hits.length === 1) return { id: hits[0].id, name: hits[0].name };
 }

@@ -28,6 +28,8 @@ Try a call with synthetic audio on a Mac. Can you record both sides without shar
 
 ## Meeting preparation and record ownership
 
+[#88](https://github.com/andrewdeng318/OpenGlance/issues/88) · [Upcoming meeting brief](docs/meeting-series.md#prepare-from-calendar) (in progress). Match project names locally and assemble a dated agenda from approved evidence. Attendee access and interactive calendar preview are not yet connected.
+
 [#44](https://github.com/andrewdeng318/OpenGlance/issues/44) · [Prepare from Calendar](docs/meeting-series.md#prepare-from-calendar) with an on-demand event picker, a checked joining link and a separate recording action.
 
 [#37](https://github.com/andrewdeng318/OpenGlance/issues/37) · [Prepare from a meeting title](docs/meeting-series.md#choose-what-the-next-meeting-needs). Confirm a suggested project, inspect dated changes and open a citation when needed.
