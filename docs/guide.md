@@ -92,6 +92,12 @@ Closing a window hides it. Use the Dock icon to return to the meeting or prefere
 
 **Save** writes the current meeting and keeps it open. **Save & End** opens the saved record in Archive & Privacy. Use **Back to meetings** to reopen a different record. A failed local write leaves the meeting paused for retry.
 
+## Recover unfinished drafts
+
+While a meeting is active or paused, OpenGlance atomically checkpoints only the content permitted by your retention controls into private local storage (`drafts/` inside the app data directory, owner-only permissions). Live-only meetings and meetings with archiving disabled leave no draft. Audio recordings and snapshot images are never implicitly saved into a draft.
+
+After an unexpected exit, the next launch shows a recovery banner and a **Recoverable Drafts** card in Archive & Privacy so you can **Preview**, **Recover & save**, or **Discard** each draft. Recovery keeps the original meeting ID and timestamp, notes any gaps, never mirrors or uploads implicitly, and never restarts capture or runs a summary automatically. Normal save and discard delete stale checkpoints.
+
 **Pause** stops both inputs immediately. With transcript saving enabled, audio already collected can finish transcription using the configured speech service. You can resume without waiting. Late text stays in the original meeting in speech order and does not trigger a new automatic answer. Saving while paused waits up to eight seconds for pending speech. If a paused save times out, its copy is marked incomplete and a later save can include the remaining text.
 
 If an input disconnects, the other input keeps running. OpenGlance transcribes the last buffered speech from the stopped input without generating a new automatic answer. When transcript saving is enabled, the archive flags the interruption and skips automatic notes. Check the selected device, then pause and resume to reconnect. Silence alone does not mark a recording as incomplete.

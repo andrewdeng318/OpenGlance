@@ -341,6 +341,46 @@ export interface SessionSummary {
   snapshotCount?: number;
 }
 
+export type DraftGap =
+  | 'interrupted'
+  | 'audio_not_retained'
+  | 'transcripts_omitted'
+  | 'answers_omitted'
+  | 'snapshots_omitted'
+  | 'snapshot_images_omitted'
+  | 'transcription_timeout';
+
+export interface DraftSummary {
+  sessionId: string;
+  startedAt: string;
+  checkpointedAt: string;
+  templateName: string | null;
+  seriesTitle: string | null;
+  mountedContextTitle: string | null;
+  segmentCount: number;
+  answerCount: number;
+  snapshotCount: number;
+  annotationCount: number;
+  gaps: DraftGap[];
+}
+
+export interface DraftSnapshot {
+  snapshotId: string;
+  capturedAt: string;
+  appName: string;
+  windowTitle: string;
+  question: string;
+  observations: string;
+}
+
+export interface DraftPreview {
+  summary: DraftSummary;
+  segments: TranscriptSegment[];
+  answers: AnswerRecord[];
+  snapshots: DraftSnapshot[];
+  annotations: Array<{ id: string; at: string; segmentId: string | null; text: string; star: boolean; included?: boolean }>;
+}
+
 export const PROVIDER_CATALOG: Record<CloudProvider, { label: string; defaultUrl: string; models: string[] }> = {
   openai: {
     label: 'OpenAI',
