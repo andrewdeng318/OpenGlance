@@ -1002,6 +1002,13 @@ fn open_preferences(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn set_main_window_mode(window: WebviewWindow, onboarding: bool) -> Result<(), String> {
+    require_main_window(&window)?;
+    fit_main_window(&window, onboarding);
+    Ok(())
+}
+
+#[tauri::command]
 async fn start_session(app: AppHandle, window: WebviewWindow, state: State<'_, Arc<AppState>>, request: Option<meeting::Start>) -> Result<(), String> {
     require_main_window(&window)?;
     let _io = state.context_lock.lock().await;
@@ -1485,17 +1492,23 @@ fn handle_app_event(app: &AppHandle, event: tauri::RunEvent) {
     }
 }
 
-/// Preferred main-window size. The 760×560 floor is the settings layout;
-/// a smaller desktop uses the whole work area instead of panicking.
-fn fitted_main_size(work_width: f64, work_height: f64) -> (f64, f64) {
+const SETTINGS_WINDOW_SIZE: (f64, f64) = (880.0, 590.0);
+const ONBOARDING_WINDOW_SIZE: (f64, f64) = (740.0, 540.0);
+const MIN_MAIN_WINDOW_SIZE: (f64, f64) = (700.0, 500.0);
+
+/// Preferred main-window size clamped to the desktop work area without panicking.
+fn fitted_main_size(work_width: f64, work_height: f64, onboarding: bool) -> (f64, f64) {
+    let (preferred_w, preferred_h) = if onboarding { ONBOARDING_WINDOW_SIZE } else { SETTINGS_WINDOW_SIZE };
     let width = if work_width.is_finite() { work_width.max(1.0) } else { 1.0 };
     let height = if work_height.is_finite() { work_height.max(1.0) } else { 1.0 };
-    let target_w = (width - 40.0).clamp(760.0_f64.min(width), width);
-    let target_h = (height - 40.0).clamp(560.0_f64.min(height), height);
+    let max_w = if width > 40.0 { width - 40.0 } else { width };
+    let max_h = if height > 40.0 { height - 40.0 } else { height };
+    let target_w = preferred_w.min(max_w).max(1.0);
+    let target_h = preferred_h.min(max_h).max(1.0);
     (target_w, target_h)
 }
 
-fn fit_main_window(window: &tauri::WebviewWindow) {
+fn fit_main_window(window: &tauri::WebviewWindow, onboarding: bool) {
     let monitor = window
         .current_monitor()
         .ok()
@@ -1505,14 +1518,12 @@ fn fit_main_window(window: &tauri::WebviewWindow) {
     let scale = monitor.scale_factor();
     if !scale.is_finite() || scale <= 0.0 { return; }
     let area = monitor.work_area().size;
-    let (target_w, target_h) = fitted_main_size(area.width as f64 / scale, area.height as f64 / scale);
+    let (target_w, target_h) = fitted_main_size(area.width as f64 / scale, area.height as f64 / scale, onboarding);
     // Configured minimums must not force the window past a smaller desktop.
-    if target_w < 760.0 || target_h < 560.0 {
-        let _ = window.set_min_size(Some(tauri::Size::Logical(tauri::LogicalSize::new(
-            target_w.min(760.0),
-            target_h.min(560.0),
-        ))));
-    }
+    let _ = window.set_min_size(Some(tauri::Size::Logical(tauri::LogicalSize::new(
+        MIN_MAIN_WINDOW_SIZE.0.min(target_w),
+        MIN_MAIN_WINDOW_SIZE.1.min(target_h),
+    ))));
     let _ = window.set_size(tauri::Size::Logical(tauri::LogicalSize::new(target_w, target_h)));
     let _ = window.center();
 }
@@ -1530,11 +1541,11 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .setup(|app| {
-            if let Some(main) = app.get_webview_window("main") {
-                fit_main_window(&main);
-            }
             let handle = app.handle().clone();
             let settings = archive::load_settings(&handle);
+            if let Some(main) = app.get_webview_window("main") {
+                fit_main_window(&main, !settings.onboarding_completed);
+            }
             // Retry a failed cleanup on next series access without blocking startup.
             if series::recover_materials(&handle).is_err() {
                 eprintln!("Series material cleanup pending");
@@ -1679,6 +1690,7 @@ pub fn run() {
             set_overlay_mode,
             set_click_through,
             open_preferences,
+            set_main_window_mode,
             start_session,
             choose_meeting,
             calls::answer_call_reminder,
@@ -1783,10 +1795,12 @@ mod tests {
 
     #[test]
     fn main_window_uses_the_desktop_without_passing_its_minimum() {
-        assert_eq!(fitted_main_size(1440.0, 900.0), (1400.0, 860.0));
-        assert_eq!(fitted_main_size(800.0, 600.0), (760.0, 560.0));
-        assert_eq!(fitted_main_size(700.0, 500.0), (700.0, 500.0));
-        assert_eq!(fitted_main_size(f64::NAN, 900.0).0, 1.0);
+        assert_eq!(fitted_main_size(1440.0, 900.0, false), (880.0, 590.0));
+        assert_eq!(fitted_main_size(1440.0, 900.0, true), (740.0, 540.0));
+        assert_eq!(fitted_main_size(800.0, 600.0, false), (760.0, 560.0));
+        assert_eq!(fitted_main_size(800.0, 600.0, true), (740.0, 540.0));
+        assert_eq!(fitted_main_size(700.0, 500.0, true), (660.0, 460.0));
+        assert_eq!(fitted_main_size(f64::NAN, 900.0, false).0, 1.0);
     }
 
     #[test]
