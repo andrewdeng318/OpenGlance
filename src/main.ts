@@ -8,6 +8,7 @@ import { openAudioImport } from './lib/audio-workspace';
 import { openVoiceNotes } from './lib/voice-notes';
 import { savedNotes } from './lib/annotations';
 import { playback } from './lib/playback';
+import { formatSpeakerLabel, openGroupRenameDialog, openSpeakerDialog } from './lib/speakers';
 import { ReviewPanel } from './lib/review';
 import { applyAppearance, esc } from './lib/dom';
 import { formatArchiveOutcome, getDict } from './lib/i18n';
@@ -1678,6 +1679,17 @@ function renderMeeting(d: ReturnType<typeof getDict>, view: MeetingView, banner:
   const tx = record?.segments ?? [];
   const answers = record?.answers ?? [];
   const snaps = record?.snapshots ?? [];
+  const speakerCounts = new Map<string, number>();
+  if (record?.speakerNames) {
+    for (const seg of tx) {
+      const label = record.speakerNames[seg.segmentId];
+      if (label) speakerCounts.set(label, (speakerCounts.get(label) ?? 0) + 1);
+    }
+  }
+  const canEditSpeakers = !!record && !isSessionOpen();
+  const speakerGroupsHtml = canEditSpeakers && speakerCounts.size > 0
+    ? `<div class="speaker-groups"><span class="muted-small">${zh ? '本场发言人（点击重命名或合并）' : 'Meeting speakers (click to rename or merge)'}</span>${Array.from(speakerCounts.entries()).map(([name, count]) => `<button type="button" class="btn btn-xs" data-action="rename-speaker-group" data-name="${esc(name)}">${esc(formatSpeakerLabel(name, zh))} · ${count}</button>`).join('')}</div>`
+    : '';
   const body = view.failed ? `<div class="notice notice-rose" role="alert">${esc(d.readError)}</div>`
     : !detail ? `<div role="status">${esc(d.reading)}</div>`
     : detail.format === 'markdown' ? `<div class="card"><div class="meeting-text">${esc(detail.data)}</div></div>`
@@ -1688,13 +1700,20 @@ function renderMeeting(d: ReturnType<typeof getDict>, view: MeetingView, banner:
           <button class="btn btn-sm btn-primary" data-action="meeting-draft">${esc(d.meetingDraft)}</button>
         </div>
         <div class="muted-small">${esc(d.draftScope)}</div>
-        <div class="meeting-lines">${tx.map((seg, i) => `<div id="speech-${i + 1}" tabindex="-1">
-          <span class="meeting-source">${esc(seg.channel === 'imported'
-            ? record?.speakerNames?.[seg.segmentId] || (zh ? '导入录音' : 'Imported audio')
-            : [record?.speakerNames?.[seg.segmentId]?.replace(/^Speaker /, zh ? '发言人 ' : 'Speaker '),
-              seg.channel === 'system_audio' ? d.chSys : d.chMic].filter(Boolean).join(' · '))}
-            <time>${esc(new Date(seg.timestamp).toLocaleTimeString('en-GB'))}</time></span>
-          <span class="meeting-text">${esc(seg.text)}</span></div>`).join('')}</div>
+        ${speakerGroupsHtml}
+        <div class="meeting-lines">${tx.map((seg, i) => {
+          const rawLabel = record?.speakerNames?.[seg.segmentId];
+          const labelText = seg.channel === 'imported'
+            ? (rawLabel ? formatSpeakerLabel(rawLabel, zh) : (zh ? '导入录音' : 'Imported audio'))
+            : [rawLabel ? formatSpeakerLabel(rawLabel, zh) : '', seg.channel === 'system_audio' ? d.chSys : d.chMic].filter(Boolean).join(' · ');
+          const ts = new Date(seg.timestamp).toLocaleTimeString('en-GB');
+          return `<div id="speech-${i + 1}" tabindex="-1">
+            <span class="meeting-source">${canEditSpeakers
+              ? `<button type="button" class="meeting-speaker-btn${rawLabel ? ' confirmed' : ''}" data-action="edit-saved-speaker" data-id="${esc(seg.segmentId)}" data-time="${esc(ts)}">${esc(labelText)}</button>`
+              : esc(labelText)}
+              <time>${esc(ts)}</time></span>
+            <span class="meeting-text">${esc(seg.text)}</span></div>`;
+        }).join('')}</div>
       </section>` : ''}
       ${answers.length ? `<section class="card"><h3 class="card-title">${esc(d.savedAnswers)} · ${answers.length}</h3>
         ${answers.map(a => `<article class="meeting-entry">
@@ -2501,6 +2520,56 @@ root.addEventListener('click', async (event) => {
     case 'open-session':
       if (target.dataset.id) await openSavedSession(target.dataset.id);
       break;
+    case 'edit-saved-speaker': {
+      const view = state.meeting;
+      if (!view || view.detail?.format !== 'json' || !target.dataset.id || isSessionOpen()) return;
+      const rec = view.detail.data;
+      const zh = state.draft?.language === 'zh';
+      openSpeakerDialog({
+        sessionId: view.id,
+        saved: true,
+        segments: rec.segments,
+        segmentId: target.dataset.id,
+        time: target.dataset.time ?? '',
+        speakerNames: rec.speakerNames ?? {},
+        zh,
+        isStillCurrent: () => state.meeting?.id === view.id && !isSessionOpen(),
+        onDone: (_msg, res) => {
+          if (state.meeting?.id === view.id) {
+            void openSavedSession(view.id).then(() => {
+              if (res.markdownError) {
+                showToast(zh ? '已更新 JSON，但同步 Markdown 失败。' : 'JSON updated, but syncing Markdown failed.');
+              }
+            });
+          }
+        },
+        onError: (msg) => showToast(msg),
+      });
+      return;
+    }
+    case 'rename-speaker-group': {
+      const view = state.meeting;
+      if (!view || view.detail?.format !== 'json' || !target.dataset.name || isSessionOpen()) return;
+      const zh = state.draft?.language === 'zh';
+      openGroupRenameDialog({
+        sessionId: view.id,
+        saved: true,
+        fromName: target.dataset.name,
+        speakerNames: view.detail.data.speakerNames ?? {},
+        zh,
+        onDone: (_msg, res) => {
+          if (state.meeting?.id === view.id) {
+            void openSavedSession(view.id).then(() => {
+              if (res.markdownError) {
+                showToast(zh ? '已更新 JSON，但同步 Markdown 失败。' : 'JSON updated, but syncing Markdown failed.');
+              }
+            });
+          }
+        },
+        onError: (msg) => showToast(msg),
+      });
+      return;
+    }
     case 'jump-speech': {
       replay?.jump(Number(target.dataset.line));
       const row = document.getElementById('speech-' + target.dataset.line);

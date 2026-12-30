@@ -42,9 +42,11 @@ The blue **Hide Overlay** button in Preferences and the crossed-eye icon in the 
 
 ## Live speakers
 
-Click a transcript source to label or correct that turn, even when paused or using a speech service without speaker support. Choose **Unlabeled** to clear it. Only confirmed numbers follow the transcript into saved records. They do not assign tasks or identify people.
+Click a transcript source to confirm, rename, split or merge that turn. Choose **Unlabeled** to clear it. Only confirmed names are written into the saved transcript and shown beside playback. They do not assign tasks or identify a person outside this meeting.
 
-For a local transcription endpoint that supports `diarized_json`, turn **Speakers** on for this meeting. Suggestions carry a question mark. A number is only meaningful within one audio clip and can restart on the next clip. Review each turn before applying a meeting number. Overlapping or low-confidence speech stays unnamed. Turning suggestions off clears hints and keeps manual corrections. A service rejecting those options can still return a plain transcript.
+On macOS 14 or later, **Speakers** can keep a provisional number across clips from the same input. The microphone and system audio are separate sources: the same provisional number is not reused across them, and a room microphone can still contain more than one person. Suggestions show a question mark. Overlapping or low-confidence speech stays unknown. A manual correction is kept if a later result arrives. Turning suggestions off clears provisional matches and keeps confirmed names. A later helper start does not reuse a number already confirmed in this meeting. A clip with more than one voice, and no separate word times, stays unlabeled.
+
+The local helper and Sortformer weights are optional and are not stored in git. Run `scripts/prepare-speakers.sh` before packaging when this Mac should include them. macOS 13, cloud-only transcription, or a missing helper keeps the normal transcript and does not invent speaker numbers. Ending or discarding the meeting drops the helper process and its temporary state.
 
 ## Speech language
 

@@ -19,6 +19,8 @@ build/
 *.key
 
 # Local models and meeting records
+src-tauri/resources/speakers/*
+!src-tauri/resources/speakers/.gitkeep
 models/
 *.bin
 *.gguf

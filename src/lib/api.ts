@@ -29,6 +29,20 @@ import type {
   TranscriptSegment,
 } from './types';
 
+export type SpeakerEditAction =
+  | { op: 'confirm'; segmentId: string }
+  | { op: 'setLabel'; segmentId: string; name: string | null }
+  | { op: 'renameGroup'; from: string; to: string }
+  | { op: 'split'; segmentId: string; splitAt: number }
+  | { op: 'mergePrevious'; segmentId: string };
+
+export interface SpeakerEditResult {
+  changed: number;
+  segmentId: string | null;
+  record: Extract<SavedDetail, { format: 'json' }>['data'] | null;
+  markdownError?: string | null;
+}
+
 export type CaptionMode = 'auto' | 'chinese' | 'english';
 export interface LiveCaption {
   sessionId: string;
@@ -40,6 +54,8 @@ export interface LiveCaption {
 export const api = {
   liveSpeaker: (sessionId: string, enabled: boolean | null, segmentId: string | null, number: number | null) =>
     invoke<void>('live_speaker', { sessionId, enabled, segmentId, number }),
+  editSpeaker: (sessionId: string, saved: boolean, action: SpeakerEditAction) =>
+    invoke<SpeakerEditResult>('edit_speaker', { sessionId, saved, action }),
   setLiveCaptions: (sessionId: string, mode: CaptionMode | null, destinationKey: string, epoch: number) =>
     invoke<string | null>('set_live_captions', {sessionId, mode, destinationKey, epoch}),
   onLiveCaption: (cb: (caption: LiveCaption) => void) =>
@@ -138,9 +154,9 @@ export const api = {
     listen<AudioLevels>('audio-levels', (e) => cb(e.payload)),
   onAudioNotice: (cb: (note: { channel: string; message: string }) => void): Promise<UnlistenFn> =>
     listen('audio-notice', (e) => cb(e.payload as { channel: string; message: string })),
-  onTranscriptSegment: (cb: (seg: TranscriptSegment, sessionId: string, hint?: number | null) => void): Promise<UnlistenFn> =>
-    listen<{ segment: TranscriptSegment; sessionId: string; speakerHint?: number | null }>('transcript-segment',
-      ({ payload }) => cb(payload.segment, payload.sessionId, payload.speakerHint)),
+  onTranscriptSegment: (cb: (seg: TranscriptSegment, sessionId: string, hint?: number | null, overlap?: boolean) => void): Promise<UnlistenFn> =>
+    listen<{ segment: TranscriptSegment; sessionId: string; speakerHint?: number | null; speakerOverlap?: boolean }>('transcript-segment',
+      ({ payload }) => cb(payload.segment, payload.sessionId, payload.speakerHint, payload.speakerOverlap)),
   onAiState: (
     cb: (payload: {
       requestId: string;

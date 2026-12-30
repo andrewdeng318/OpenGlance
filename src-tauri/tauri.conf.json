@@ -55,7 +55,11 @@
     "macOS": {
       "minimumSystemVersion": "13.0",
       "entitlements": "entitlements.plist",
-      "infoPlist": "Info.plist"
+      "infoPlist": "Info.plist",
+      "files": {
+        "Helpers/OpenGlanceSpeakers": "resources/speakers/OpenGlanceSpeakers",
+        "Resources/Sortformer_v2.1.mlmodelc": "resources/speakers/Sortformer_v2.1.mlmodelc"
+      }
     }
   }
 }

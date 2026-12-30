@@ -16,7 +16,7 @@ Try a call with synthetic audio on a Mac. Can you record both sides without shar
 
 ## Call reminders
 
-[#43](https://github.com/andrewdeng318/OpenGlance/issues/43) · [Review live speakers](docs/guide.md#live-speakers) on a shared input. Optional local suggestions stay out of the archive until confirmed.
+[#86](https://github.com/andrewdeng318/OpenGlance/issues/86) · [Keep speaker labels through one meeting](docs/guide.md#live-speakers) on macOS 14 or later. Provisional numbers stay out of the archive until confirmed, and macOS 13 or a missing local model keeps the normal transcript. [#43](https://github.com/andrewdeng318/OpenGlance/issues/43) covers review on a shared input.
 
 [#38](https://github.com/andrewdeng318/OpenGlance/issues/38) · [Use the in-call shortcuts](docs/live-catch-up.md) for a five-minute recap, a suggested question or open actions with separate call and project excerpts.
 

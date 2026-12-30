@@ -144,7 +144,9 @@ async fn build_snapshot(app: &AppHandle, state: &Arc<AppState>) -> AppSnapshot {
     AppSnapshot {
         local_speech: guard.live().model_mode != ModelMode::Cloud,
         speaker_mode: guard.current_session.as_ref().is_some_and(|s|s.live_speakers.enabled),
+        speaker_helper_available: platform::speakers::available(),
         speaker_hints: guard.current_session.as_ref().map(|s|s.live_speakers.hints.clone()).unwrap_or_default(),
+        speaker_overlaps: guard.current_session.as_ref().map(|s|s.live_speakers.overlaps.iter().cloned().collect()).unwrap_or_default(),
         speaker_names: guard.current_session.as_ref().map(|s|s.speaker_names.clone()).unwrap_or_default(),
         caption_epoch: guard.caption_epoch,
         question_scope: ai::QuestionScope::current(&guard),
@@ -570,6 +572,7 @@ async fn end_session_internal(
         let mut rec = guard.current_session.take();
         if let Some(r) = rec.as_mut() {
             r.ended_at = Some(ended_at);
+            r.live_speakers.clear_runtime();
             if timed_out {
                 r.transcription_issue = Some(state::TranscriptionIssue::Timeout);
             }
@@ -1715,6 +1718,7 @@ pub fn run() {
             end_session,
             captions::set_live_captions,
             speakers::live_speaker,
+            speakers::edit_speaker,
             ask_question,
             live_cues,
             capture_snapshot,
