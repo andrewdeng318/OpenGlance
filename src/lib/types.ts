@@ -30,6 +30,7 @@ export interface MeetingStart {
   destinationKey: string;
   expectedSystemMode: SystemAudioMode;
   enableSystem: boolean;
+  keepAudio?: boolean;
 }
 
 export interface ShortcutConfig {
@@ -217,6 +218,7 @@ export interface AppSnapshot {
   sessionPhase: SessionPhase;
   sessionId: string | null;
   recordingElapsedMs: number;
+  keepingAudio?: boolean;
   segments: TranscriptSegment[];
   answers: AnswerRecord[];
   aiStatus: AiRequestStatus;
@@ -282,6 +284,7 @@ export interface ConnectionTestResult {
 export interface ArchiveOutcome {
   seriesId?: string | null;
   seriesLinkFailed?: boolean;
+  audioFailed?: boolean;
   status: ArchiveStatus;
   sessionId: string;
   localPath: string | null;

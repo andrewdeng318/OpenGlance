@@ -110,6 +110,14 @@ Choose **Draft context from notes** to inspect and edit the draft. Save it, then
 
 In new JSON reviews, a transcript reference such as [T3] links to the corresponding saved utterance when the model includes it. Check the quote before relying on a claim. The link is a navigation aid, not a verification of the model's reasoning. Links are disabled if the archive has changed. Legacy notes, Markdown and notes-only follow-ups do not acquire new links.
 
+## Replay meeting audio
+
+In **New meeting**, choose **Keep audio for this meeting** after obtaining consent. It starts unchecked each time, including when reusing a template. This option requires saved transcripts and JSON archives. It is unavailable in live-only and typing modes. The overlay indicates when audio is being kept. Capture uses only the selected sources. Private question dictation is excluded from the meeting microphone track.
+
+Choose **Save & End** to finish the recording. Saving during a meeting only saves the current text and selected attachments. Opening a saved meeting loads the timing index. Use the play button beside a turn to hear it. A recap citation selects the original turn and seeks to its position. The player supports pause, five-second arrow-key steps and 0.75× to 2× speed. Pauses are excluded from the timeline. Recording gaps indicate missing input on a track. An older, deleted or incomplete recording cannot be played.
+
+Audio is a separate local file, about 115 MB per hour, with extra temporary space needed while saving. It is excluded from text exports, archive mirrors, project context and agent access. **Delete recording, keep text** removes the local recording after confirmation. Deleting the session also removes its recording. Imported originals are outside this workflow.
+
 ## Export reviewed notes to Notion
 
 Add a top-level plain paragraph with only the word `OpenGlance` to a Notion page. Copy the paragraph link from its block menu. Use a separate integration with read and update access to that page. In saved meeting notes, select **Export to Notion**, paste the block link and a one-time token, and review the exact outgoing text. Close and edit the notes first if anything should stay private. Automatic masking is incomplete.

@@ -5,6 +5,7 @@ import { switchProvider } from './lib/model-selection';
 import { chooseMeeting } from './lib/meeting';
 import { openSeries } from './lib/series';
 import { openAudioImport } from './lib/audio-workspace';
+import { playback } from './lib/playback';
 import { ReviewPanel } from './lib/review';
 import { applyAppearance, esc } from './lib/dom';
 import { formatArchiveOutcome, getDict } from './lib/i18n';
@@ -1481,7 +1482,9 @@ function renderMeeting(d: ReturnType<typeof getDict>, view: MeetingView, banner:
     ${!isSessionOpen()?`<button class="btn btn-sm" data-action="open-series" data-id="${esc(view.id)}">${recent?.seriesId?(zh?'更新系列简报':'Update series brief'):(zh?'会议系列':'Meeting series')}</button>`:''}
     ${record?.template && !isSessionOpen() ? `<button class="btn btn-sm" data-action="reuse-template">${state.draft!.language==='zh'?'复用模板':'Reuse template'}</button>`:''}
     <h2 id="meeting-title" tabindex="-1">${esc(record?.template?.name || d.localMeeting)}${started ? ' · ' + esc(meetingTime(started)) : ''}</h2>
-  </div>${banner}<div id="meeting-review">${view.panel?.html(state.draft!.language) ?? ''}</div>${body}`;
+  </div>${banner}
+    ${record && !isSessionOpen() && !tx.some(t=>t.channel==='imported') ? '<section id="meeting-audio" class="card meeting-replay"></section>' : ''}
+    <div id="meeting-review">${view.panel?.html(state.draft!.language) ?? ''}</div>${body}`;
 }
 
 function renderArchiveCard(d: ReturnType<typeof getDict>, includeSessions: boolean): string {
@@ -1773,13 +1776,21 @@ function renderPreferences(): string {
   `;
 }
 
+let replay: ReturnType<typeof playback> | undefined;
 function render(): void {
+  replay?.dispose();
+  replay = undefined;
   if (!state.draft || !state.snapshot) {
     root.innerHTML = `<div class="hero-center"><p class="hero-sub">Loading OpenGlance…</p></div>`;
     return;
   }
   applyAppearance(state.draft.appearance);
   root.innerHTML = isOnboarding() ? renderOnboarding() : renderPreferences();
+  const player = document.getElementById('meeting-audio');
+  const meeting = state.meeting;
+  if (player && meeting?.detail?.format === 'json') {
+    replay = playback(player, meeting.id, meeting.detail.data.segments, state.draft.language === 'zh');
+  }
   updatePermissionControls();
   if (!isOnboarding() && state.tab === 'context' && state.ctxView === 'editor') {
     updateEditorPreviewInPlace();
@@ -2170,6 +2181,7 @@ root.addEventListener('click', async (event) => {
       if (target.dataset.id) await openSavedSession(target.dataset.id);
       break;
     case 'jump-speech': {
+      replay?.jump(Number(target.dataset.line));
       const row = document.getElementById('speech-' + target.dataset.line);
       row?.focus({ preventScroll: true });
       row?.scrollIntoView({ block: 'center' });
@@ -2526,6 +2538,11 @@ async function boot(): Promise<void> {
     const visibilityChanged = state.snapshot?.overlayVisible !== nextSnap.overlayVisible;
     const prevDestKey = state.snapshot?.llmDestination.key;
     state.snapshot = nextSnap;
+    if (replay && isSessionOpen()) {
+      replay.dispose();
+      replay = undefined;
+      document.getElementById('meeting-audio')?.remove();
+    }
     const toggle = root.querySelector('[data-action="open-overlay"]');
     if (visibilityChanged && toggle) toggle.outerHTML = overlayToggle();
     if (prevDestKey !== nextSnap.llmDestination.key) {

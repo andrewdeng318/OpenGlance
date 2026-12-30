@@ -15,6 +15,14 @@ unsafe extern "C" {
         count: *mut usize,
         drops: *mut u64,
     ) -> i32;
+    fn og_audio_drain(
+        handle: *mut c_void,
+        out: *mut f32,
+        capacity: usize,
+        count: *mut usize,
+        drops: *mut u64,
+    ) -> i32;
+    fn og_audio_age_ns(handle: *mut c_void) -> u64;
     fn og_audio_close(handle: *mut c_void);
 }
 
@@ -52,7 +60,7 @@ impl Stream {
         };
         let start = Instant::now();
         while !stop.load(Ordering::Acquire) && start.elapsed() < Duration::from_secs(12) {
-            if stream.poll(false)?.0 != 0 {
+            if stream.poll(false, false)?.0 != 0 {
                 // SAFETY: The worker owns the open stream. Its input rate is fixed at startup.
                 stream.rate = unsafe { og_audio_rate(handle.as_ptr()) };
                 if !(8_000..=192_000).contains(&stream.rate) {
@@ -65,7 +73,7 @@ impl Stream {
         Err("sck_failed")
     }
 
-    fn poll(&mut self, consume: bool) -> Result<(i32, usize, u64), &'static str> {
+    fn poll(&mut self, consume: bool, drain: bool) -> Result<(i32, usize, u64), &'static str> {
         let (mut count, mut drops) = (0, 0);
         // SAFETY: Poll copies at most capacity floats, never retains the Rust storage and
         // serializes access to the native queue. The handle stays live for the entire call.
@@ -74,8 +82,9 @@ impl Stream {
         } else {
             std::ptr::null_mut()
         };
+        let read = if drain { og_audio_drain } else { og_audio_poll };
         let result = unsafe {
-            og_audio_poll(
+            read(
                 self.handle.as_ptr(),
                 data,
                 self.buffer.len(),
@@ -93,14 +102,18 @@ impl Stream {
         }
     }
 
-    pub(crate) fn next(&mut self, drops: &AtomicU64) -> Result<Option<Vec<f32>>, &'static str> {
-        let (_, count, total) = self.poll(true)?;
+    pub(crate) fn next(&mut self, drops: &AtomicU64, drain: bool) -> Result<Option<(Instant, Vec<f32>)>, &'static str> {
+        let (_, count, total) = self.poll(true, drain)?;
         drops.store(total, Ordering::Relaxed);
         if count == 0 {
-            std::thread::sleep(Duration::from_millis(15));
+            if !drain { std::thread::sleep(Duration::from_millis(15)); }
             return Ok(None);
         }
-        Ok(Some(self.buffer[..count].to_vec()))
+        // SAFETY: The worker still owns the same handle used in poll above.
+        let age = unsafe { og_audio_age_ns(self.handle.as_ptr()) };
+        let now = Instant::now();
+        let captured = now.checked_sub(Duration::from_nanos(age)).unwrap_or(now);
+        Ok(Some((captured, self.buffer[..count].to_vec())))
     }
 }
 impl Drop for Stream {

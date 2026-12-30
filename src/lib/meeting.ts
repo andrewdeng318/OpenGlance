@@ -77,6 +77,7 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
   // requires the separate per-meeting confirmation below.
   const savedCloud = (s.modelMode === 'hybrid' || s.modelMode === 'cloud') &&
     s.cloudDisclosureAccepted && snap.llmDestination.isCloud && snap.llmDestination.configured;
+  let keepAudio = false;
   let manual = false, cloud = savedCloud, enableSystem = false, ephemeral = !s.saveAnswers && !s.saveTranscripts;
   let busy = false;
   const dialog = document.createElement('dialog');
@@ -92,6 +93,7 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
   dialog.addEventListener('close',()=>dialog.remove(),{once:true});
   dialog.addEventListener('cancel',e=>{if(busy)e.preventDefault()});
   pop.addEventListener('cancel',e=>{if(busy)e.preventDefault()});
+  const audioAllowed = () => !manual && !ephemeral && s.saveTranscripts && s.exportJson;
   const sourceBlocked = () => !manual && rule.source !== 'microphone' && !enableSystem &&
     (s.systemAudioMode==='disabled' || (s.systemAudioMode==='loopback' && !s.loopbackDevice));
   const destination = () => cloud ? snap.llmDestination : snap.localDestination;
@@ -99,7 +101,7 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
   const automatic = () => !manual && rule.trigger !== 'manual';
   const name = (r:Rule) => ['interview','interviewer'].includes(r.id) ? tr('面试','Interview') : r.name;
   function choose(r:Rule) {
-    rule = r; manual = enableSystem = false;
+    rule = r; manual = enableSystem = keepAudio = false;
     render();
   }
   function group(label:string, items:[string,string][], selected:string) {
@@ -126,6 +128,7 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
     return button('start',tr('开始会议','Start meeting')+' →','solid');
   }
   function render(){
+    if (!audioAllowed()) keepAudio = false;
     const interview = rule.id === 'interview' || rule.id === 'interviewer';
     const title = tr('新建会议','New meeting');
     const listen = tr('听谁','Audio source'), trigger = tr('何时触发','When to help'), mode = tr('处理方式','Processing'), storage=tr('会后处理','After meeting');
@@ -168,6 +171,10 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
             ${button('series',series?tr('查看或更改','Review or change'):tr('选择系列','Choose series'),'link',ephemeral)}</div>
           <div class="row"><span>${storage}</span>${group(storage,[['private',tr('仅会中','Live only')],['notes',s.saveAnswers?tr('生成纪要','Notes'):tr('仅留档','Archive')]],ephemeral?'private':'notes')}
           <span class="sub">${ephemeral?tr('结束后清空，不写入本地归档','Cleared on end. No local archive.'):archiveNote}</span></div>
+          <div class="row"><span>${tr('录音','Recording')}</span>
+            <label class="chip"><input type="checkbox" id="keep-audio" ${keepAudio?'checked':''} ${audioAllowed()?'':'disabled'}>${tr('仅本场保留录音','Keep audio for this meeting')}</label>
+            <span class="sub">${audioAllowed()?tr('仅存本机，可单独删除。请先征得参会者同意。','Local only. Delete separately. Get consent before recording.'):
+              manual||ephemeral?tr('仅会中或手动输入时不可用。','Unavailable in live-only or typing mode.'):tr('需开启保存转写和 JSON 归档。','Requires saved transcripts and JSON archives.')}</span></div>
           ${!ephemeral && (!s.saveAnswers||!s.saveTranscripts)?`<div class="flag">${tr('按隐私设置保存，部分内容不会留档。','Some content is excluded by your privacy settings.') }${button('archive',tr('查看设置','Review'),'link')}</div>`:''}
         </div>
       </div>
@@ -345,7 +352,7 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
         formatVersion:series.format?.version,cloudConfirmed:cloud&&confirmed} : undefined,
       packs:docs.map(({id,updatedAt})=>({id,updatedAt})),destinationKey:destination().key,
       recurringIds:docs.filter(p=>series?.recurringIds.includes(p.id)).map(p=>p.id),
-      enableSystem,expectedSystemMode:enableSystem?'screen_capture_kit':s.systemAudioMode};
+      keepAudio:keepAudio && audioAllowed(),enableSystem,expectedSystemMode:enableSystem?'screen_capture_kit':s.systemAudioMode};
   }
   async function begin(input:MeetingStart|null){
     busy=true;
@@ -442,11 +449,17 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
     }
     render();
   }
+  root.addEventListener('change',e=>{
+    if (e.target instanceof HTMLInputElement && e.target.id === 'keep-audio') {
+      keepAudio = audioAllowed() && e.target.checked;
+    }
+  });
   root.addEventListener('click',e=>{
     const el=(e.target as HTMLElement).closest('button');
     if(!el?.dataset.do || el.disabled)return;
     void run(el.dataset.do).catch(err=>{
       const messages:Record<string,string>={
+        recording:tr('无法创建本地录音，请检查磁盘和归档设置。','Cannot create a local recording. Check storage and archive settings.'),
         stale:tr('系列已更新，请重新选择。','Series changed. Select it again.'),
         materials:tr('请重新核对资料及总长度。','Check the materials and total length.'),
         destination:tr('模型已变更，请重新打开本页。','Model changed. Reopen this page.'),

@@ -1119,7 +1119,8 @@ function render(): void {
   const tpl = snap.template;
   const zh = snap.settings.language === 'zh';
   const trigger = tpl && (tpl.manual || tpl.trigger === 'manual') ? (zh ? '手动' : 'Manual') : (zh ? '自动' : 'Auto');
-  const privacy = tpl?.ephemeral ? (zh ? '不留档' : 'Live only') : '';
+  const privacy = tpl?.ephemeral ? (zh ? '不留档' : 'Live only') :
+    snap.keepingAudio ? (zh ? '保留录音' : 'Keeping audio') : '';
   const compactMode = [trigger,privacy].filter(Boolean).join(' · ');
   const hide = `<button class="btn-icon" data-action="hide-overlay" title="${esc(d.hideOverlayHint)}" aria-label="${esc(d.hideOverlayBtn)}">${ICON.eyeOff()}</button>`;
   const phaseHtml = `<span class="badge phase-tag ${isActive ? 'badge-emerald' : isPaused ? 'badge-amber' : ''}">${esc(isActive && tpl?.manual ? (zh ? '输入中' : 'Text') : d.ovPhase[phase])}${isActive || isPaused ? ` <time id="ov-timer">${elapsedTime(snap)}</time>` : ''}</span>`;

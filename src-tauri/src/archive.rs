@@ -217,7 +217,7 @@ pub fn persist_session(
         Err(err) => {
             return (
                 ArchiveOutcome {
-                    series_id: None, series_link_failed: false,
+                    series_id: None, series_link_failed: false, audio_failed: false,
                     transcription_issue: None,
                     status: ArchiveStatus::Failed,
                     session_id: session.session_id.clone(),
@@ -257,7 +257,7 @@ pub fn persist_session_in_dir(
         };
         return (
             ArchiveOutcome {
-                series_id: None, series_link_failed: false,
+                series_id: None, series_link_failed: false, audio_failed: false,
                 transcription_issue: None,
                 status: ArchiveStatus::Failed,
                 session_id: session.session_id.clone(),
@@ -394,7 +394,7 @@ pub fn persist_session_in_dir(
                 let msg = format!("Failed to serialize session JSON: {err}");
                 return (
                     ArchiveOutcome {
-                        series_id: None, series_link_failed: false,
+                        series_id: None, series_link_failed: false, audio_failed: false,
                         transcription_issue: None,
                         status: ArchiveStatus::Failed,
                         session_id: session.session_id.clone(),
@@ -420,7 +420,7 @@ pub fn persist_session_in_dir(
             }
             return (
                 ArchiveOutcome {
-                    series_id: None, series_link_failed: false,
+                    series_id: None, series_link_failed: false, audio_failed: false,
                     transcription_issue: None,
                     status: ArchiveStatus::Failed,
                     session_id: session.session_id.clone(),
@@ -453,7 +453,7 @@ pub fn persist_session_in_dir(
                 }
                 return (
                     ArchiveOutcome {
-                        series_id: None, series_link_failed: false,
+                        series_id: None, series_link_failed: false, audio_failed: false,
                         transcription_issue: None,
                         status: ArchiveStatus::Failed,
                         session_id: session.session_id.clone(),
@@ -572,7 +572,7 @@ pub fn persist_session_in_dir(
 
     (
         ArchiveOutcome {
-            series_id: None, series_link_failed: false,
+            series_id: None, series_link_failed: false, audio_failed: false,
             transcription_issue: filtered.transcription_issue,
             status: if partial_failure {
                 ArchiveStatus::PartialFailure
@@ -801,6 +801,7 @@ pub(crate) fn delete_session_in_dir(dir: &Path, session_id: &str) -> Result<bool
     for target_dir in matched_dirs {
         remove_snapshots(&target_dir)?;
     }
+    crate::playback::remove(dir, session_id)?;
     crate::review::remove(dir, session_id)?;
     for target in matched_files {
         fs::remove_file(&target).map_err(|e| e.to_string())?;
