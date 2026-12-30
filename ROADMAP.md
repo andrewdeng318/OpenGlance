@@ -103,9 +103,15 @@ Follow the [board](https://github.com/users/andrewdeng318/projects/5/views/1) fr
 
 [#85](https://github.com/andrewdeng318/OpenGlance/issues/85) · [Take private notes and mark moments](docs/guide.md#private-meeting-notes). Revisit a turn and choose personal additions to a local recap preview.
 
+[#83](https://github.com/andrewdeng318/OpenGlance/issues/83) · [Recover unfinished meeting drafts](docs/guide.md#recover-unfinished-drafts) after an unexpected exit with retention-scoped atomic checkpoints, gap indicators, and local-only preview/recover/discard controls.
+
 [#82](https://github.com/andrewdeng318/OpenGlance/issues/82) · [Replay meeting audio](docs/guide.md#replay-meeting-audio) from a turn or recap citation. Keep a recording only when explicitly selected and delete it independently of the text.
 
 [#54](https://github.com/andrewdeng318/OpenGlance/issues/54) · [Interrupted questions and overlay recovery](docs/guide.md#automatic-answers). A short hesitation keeps the question open. A delayed caption cannot repeat the same manual question during the echo window.
+
+### Window & settings usability
+
+[#108](https://github.com/andrewdeng318/OpenGlance/issues/108) · [Compact setup and segmented Audio & AI settings](docs/guide.md#compact-setup-and-audio--ai-settings). First-run setup opens at `740 × 540` with four Audio & AI substeps; daily Settings opens at `880 × 590` with three keyboard-accessible segments, a sticky Save footer, wrapped 2×2 data-flow URLs, and consent redirect on save.
 
 ## Local agent access
 

@@ -100,6 +100,12 @@ Closing a window hides it. Use the Dock icon to return to the meeting or prefere
 
 **Save** writes the current meeting and keeps it open. **Save & End** opens the saved record in Archive & Privacy. Use **Back to meetings** to reopen a different record. A failed local write leaves the meeting paused for retry.
 
+## Recover unfinished drafts
+
+While a meeting is active or paused, OpenGlance atomically checkpoints only the content permitted by your retention controls into private local storage (`drafts/` inside the app data directory, owner-only permissions). Live-only meetings and meetings with archiving disabled leave no draft. Audio recordings and snapshot images are never implicitly saved into a draft.
+
+After an unexpected exit, the next launch shows a recovery banner and a **Recoverable Drafts** card in Archive & Privacy so you can **Preview**, **Recover & save**, or **Discard** each draft. Recovery keeps the original meeting ID and timestamp, notes any gaps, never mirrors or uploads implicitly, and never restarts capture or runs a summary automatically. Normal save and discard delete stale checkpoints.
+
 **Pause** stops both inputs immediately. With transcript saving enabled, audio already collected can finish transcription using the configured speech service. You can resume without waiting. Late text stays in the original meeting in speech order and does not trigger a new automatic answer. Saving while paused waits up to eight seconds for pending speech. If a paused save times out, its copy is marked incomplete and a later save can include the remaining text.
 
 If an input disconnects, the other input keeps running. OpenGlance transcribes the last buffered speech from the stopped input without generating a new automatic answer. When transcript saving is enabled, the archive flags the interruption and skips automatic notes. Check the selected device, then pause and resume to reconnect. Silence alone does not mark a recording as incomplete.
@@ -145,6 +151,12 @@ Audio is a separate local file, about 115 MB per hour, with extra temporary spac
 Add a top-level plain paragraph with only the word `OpenGlance` to a Notion page. Copy the paragraph link from its block menu. Use a separate integration with read and update access to that page. In saved meeting notes, select **Export to Notion**, paste the block link and a one-time token, and review the exact outgoing text. Close and edit the notes first if anything should stay private. Automatic masking is incomplete.
 
 Confirm one write. The first line identifies the meeting. Keep it intact and reserve the whole paragraph for OpenGlance. Updates overwrite that paragraph, including manual edits. The app never creates pages or appends blocks. If the response is lost, check the page, reenter the token and confirm a retry. Matching content skips the write. Closing the dialog discards the token. Local deletion does not delete exported notes.
+
+## Compact setup and Audio & AI settings
+
+First-run setup opens at `740 × 540` logical pixels (clamped to smaller displays with a 40px margin when space permits). Step 3 (**Audio & AI**) splits into four focused substeps: run mode, audio devices, model services, and data-flow confirmation. Progress dots and stepper buttons let you revisit substeps, and finishing in cloud or hybrid mode always returns to the data-flow confirmation checkbox until accepted.
+
+Daily Settings opens at `880 × 590` logical pixels and stays resizable down to `700 × 500` (or smaller on compact screens). **Models & Audio** uses three segmented tabs — **Mode & Privacy**, **Audio Devices**, and **Speech & Models** — with arrow-key, Home, and End navigation. The **Save** footer stays visible while scrolling. Call reminders live in **Settings → Audio Devices** rather than first-run setup. When saving cloud or hybrid mode without confirmed consent, settings are saved with cloud consent unset and the view navigates to **Mode & Privacy** with the confirmation checkbox focused.
 
 ## Select a model
 

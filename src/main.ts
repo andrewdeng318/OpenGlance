@@ -23,6 +23,8 @@ import {
   type ContextPack,
   type ContextPreview,
   type CredentialStatus,
+  type DraftPreview,
+  type DraftSummary,
   type Language,
   type ModelMode,
   type PermissionReport,
@@ -35,6 +37,7 @@ import {
 } from './lib/types';
 
 type PrefTab = 'general' | 'permissions' | 'models' | 'context' | 'overlay' | 'archive';
+type ModelsTab = 'mode' | 'audio' | 'model';
 type ContextView = 'library' | 'editor' | 'mount';
 
 const CONTEXT_TOKEN_BUDGET = 4000;
@@ -59,10 +62,16 @@ interface MainState {
   draft: Settings | null;
   rerunOnboarding: boolean;
   step: number;
+  onboardingSubstep: number;
   tab: PrefTab;
+  modelsTab: ModelsTab;
   permissions: PermissionReport | null;
   devices: AudioDeviceInfo[];
   sessions: SessionSummary[];
+  drafts: DraftSummary[];
+  draftPreview: DraftPreview | null;
+  draftDiscardConfirm: string | null;
+  draftBusy: boolean;
   packs: ContextPack[];
   packsLoading: boolean;
   packsError: string | null;
@@ -108,10 +117,16 @@ const state: MainState = {
   draft: null,
   rerunOnboarding: false,
   step: 0,
+  onboardingSubstep: 0,
   tab: 'general',
+  modelsTab: 'mode',
   permissions: null,
   devices: [],
   sessions: [],
+  drafts: [],
+  draftPreview: null,
+  draftDiscardConfirm: null,
+  draftBusy: false,
   meeting: null,
   deleteConfirm: null,
   sessionsFailed: false,
@@ -219,9 +234,12 @@ function activeCloudSttUrl(s: Settings): string {
   return s.cloudSttUrl.trim() || PROVIDER_CATALOG[s.cloudSttProvider].defaultUrl;
 }
 
-async function refreshCredentialStatuses(): Promise<void> {
+let credentialCheck = 0;
+
+async function refreshCredentialStatuses(): Promise<boolean> {
   const s = state.draft;
-  if (!s) return;
+  if (!s) return false;
+  const seq = ++credentialCheck;
   const llmUrl = activeCloudLlmUrl(s);
   const sttUrl = activeCloudSttUrl(s);
   const [llm, stt] = await Promise.all([
@@ -232,8 +250,36 @@ async function refreshCredentialStatuses(): Promise<void> {
       ? api.getCredentialStatus(s.cloudSttProvider, sttUrl).catch(() => null)
       : Promise.resolve(null),
   ]);
+  if (seq !== credentialCheck) return false;
   state.cloudLlmKey = llm;
   state.cloudSttKey = stt;
+  return true;
+}
+
+function hasActiveFormEdit(): boolean {
+  const active = document.activeElement;
+  if (active && root.contains(active) && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName)) {
+    return true;
+  }
+  const sttKey = document.getElementById('key-input-stt') as HTMLInputElement | null;
+  const llmKey = document.getElementById('key-input-llm') as HTMLInputElement | null;
+  return Boolean(sttKey?.value || llmKey?.value);
+}
+
+function renderPreservingScroll(): void {
+  const scroller = root.querySelector<HTMLElement>('.pref-content, .onb-body');
+  const scrollTop = scroller?.scrollTop ?? 0;
+  render();
+  const nextScroller = root.querySelector<HTMLElement>('.pref-content, .onb-body');
+  if (nextScroller) nextScroller.scrollTop = scrollTop;
+}
+
+function selectModelsTab(nextTab: ModelsTab, focusTab = false): void {
+  state.modelsTab = nextTab;
+  render();
+  if (focusTab) {
+    document.getElementById(`models-tab-${nextTab}`)?.focus({ preventScroll: true });
+  }
 }
 
 let permissionCheck = 0;
@@ -298,6 +344,94 @@ async function refreshSessions(): Promise<void> {
   if (seq !== sessionsRequest) return;
   state.sessionsFailed = sessions === null;
   state.sessions = sessions ?? [];
+}
+
+async function refreshDrafts(): Promise<void> {
+  const drafts = await api.listDrafts().catch(() => null);
+  if (drafts !== null) {
+    state.drafts = drafts;
+    if (state.draftPreview && !drafts.some((x) => x.sessionId === state.draftPreview!.summary.sessionId)) {
+      state.draftPreview = null;
+    }
+  }
+}
+
+function renderDraftGapBadges(d: ReturnType<typeof getDict>, gaps: DraftSummary['gaps']): string {
+  return gaps
+    .map((gap) => `<span class="badge badge-amber">${esc(d.draftGapLabels[gap] ?? gap)}</span>`)
+    .join('');
+}
+
+function renderDraftItems(d: ReturnType<typeof getDict>): string {
+  return state.drafts
+    .map((draft) => {
+      const meta = [
+        draft.templateName || d.localMeeting,
+        draft.seriesTitle ? draft.seriesTitle : null,
+        draft.mountedContextTitle ? draft.mountedContextTitle : null,
+      ].filter(Boolean).join(' · ');
+      const confirming = state.draftDiscardConfirm === draft.sessionId;
+      return `<div class="session-item" data-draft-id="${esc(draft.sessionId)}">
+        <div class="field-meta">
+          <div class="row-wrap">
+            <span class="field-title">${esc(meta)} · ${esc(meetingTime(draft.startedAt))}</span>
+          </div>
+          <div class="muted-small">${esc(d.draftLastSaved(meetingTime(draft.checkpointedAt)))} · ${esc(d.sessionCounts(draft.segmentCount, draft.answerCount, draft.snapshotCount))}</div>
+          <div class="row-wrap">${renderDraftGapBadges(d, draft.gaps)}</div>
+        </div>
+        <div class="row-wrap">
+          ${confirming
+            ? `<span class="muted-small">${esc(d.draftDiscardConfirm)}</span>
+               <button class="btn btn-xs" data-action="cancel-discard-draft" ${state.draftBusy ? 'disabled' : ''}>${esc(d.ovCancel)}</button>
+               <button class="btn btn-xs btn-danger" data-action="confirm-discard-draft" data-id="${esc(draft.sessionId)}" ${state.draftBusy ? 'disabled' : ''}>${esc(d.draftDiscardBtn)}</button>`
+            : `<button class="btn btn-xs" data-action="preview-draft" data-id="${esc(draft.sessionId)}" ${state.draftBusy ? 'disabled' : ''}>${esc(d.draftPreviewBtn)}</button>
+               <button class="btn btn-xs btn-primary" data-action="recover-draft" data-id="${esc(draft.sessionId)}" ${state.draftBusy ? 'disabled' : ''}>${esc(d.draftRecoverBtn)}</button>
+               <button class="btn btn-xs btn-ghost" data-action="discard-draft" data-id="${esc(draft.sessionId)}" ${state.draftBusy ? 'disabled' : ''}>${esc(d.draftDiscardBtn)}</button>`}
+        </div>
+      </div>`;
+    })
+    .join('');
+}
+
+function renderDraftBanner(d: ReturnType<typeof getDict>): string {
+  if (state.drafts.length === 0 || isSessionOpen() || state.draftPreview) return '';
+  const first = state.drafts[0];
+  const confirming = state.draftDiscardConfirm === first.sessionId;
+  return `<div class="notice notice-amber" role="status">
+    <span style="flex:1;">${esc(confirming ? d.draftDiscardConfirm : d.draftsBanner(state.drafts.length))}</span>
+    ${confirming
+      ? `<button class="btn btn-xs" data-action="cancel-discard-draft" ${state.draftBusy ? 'disabled' : ''}>${esc(d.ovCancel)}</button>
+         <button class="btn btn-xs btn-danger" data-action="confirm-discard-draft" data-id="${esc(first.sessionId)}" ${state.draftBusy ? 'disabled' : ''}>${esc(d.draftDiscardBtn)}</button>`
+      : `<button class="btn btn-xs" data-action="preview-draft" data-id="${esc(first.sessionId)}" ${state.draftBusy ? 'disabled' : ''}>${esc(d.draftPreviewBtn)}</button>
+         <button class="btn btn-xs btn-primary" data-action="recover-draft" data-id="${esc(first.sessionId)}" ${state.draftBusy ? 'disabled' : ''}>${esc(d.draftRecoverBtn)}</button>
+         <button class="btn btn-xs btn-ghost" data-action="discard-draft" data-id="${esc(first.sessionId)}" ${state.draftBusy ? 'disabled' : ''}>${esc(d.draftDiscardBtn)}</button>`}
+  </div>`;
+}
+
+function renderDraftPreviewCard(d: ReturnType<typeof getDict>): string {
+  const p = state.draftPreview;
+  if (!p) return '';
+  const s = p.summary;
+  const confirming = state.draftDiscardConfirm === s.sessionId;
+  return `<section class="card review-card" role="region" aria-label="${esc(d.draftsTitle)}">
+    <div class="card-header">
+      <h3 class="card-title">${esc(d.draftsTitle)} · ${esc(s.templateName || d.localMeeting)} · ${esc(meetingTime(s.startedAt))}</h3>
+      <button class="btn btn-xs btn-ghost" data-action="close-draft-preview">×</button>
+    </div>
+    <div class="muted-small">${esc(d.draftLastSaved(meetingTime(s.checkpointedAt)))} · ${esc(d.sessionCounts(s.segmentCount, s.answerCount, s.snapshotCount))}${s.seriesTitle ? ` · ${esc(s.seriesTitle)}` : ''}${s.mountedContextTitle ? ` · ${esc(s.mountedContextTitle)}` : ''}</div>
+    <div class="row-wrap">${renderDraftGapBadges(d, s.gaps)}</div>
+    ${p.segments.length ? `<div class="meeting-lines">${p.segments.slice(0, 12).map((seg) => `<div><span class="meeting-source">${esc(seg.channel === 'system_audio' ? d.chSys : d.chMic)}<time>${esc(new Date(seg.timestamp).toLocaleTimeString('en-GB'))}</time></span><span class="meeting-text">${esc(seg.text)}</span></div>`).join('')}</div>` : ''}
+    ${p.answers.length ? `<div>${p.answers.slice(0, 6).map((a) => `<article class="meeting-entry"><strong>${esc(a.question)}</strong><div class="meeting-text">${esc(a.content)}</div></article>`).join('')}</div>` : ''}
+    <div class="row-wrap">
+      ${confirming
+        ? `<span class="muted-small">${esc(d.draftDiscardConfirm)}</span>
+           <button class="btn btn-xs" data-action="cancel-discard-draft" ${state.draftBusy ? 'disabled' : ''}>${esc(d.ovCancel)}</button>
+           <button class="btn btn-xs btn-danger" data-action="confirm-discard-draft" data-id="${esc(s.sessionId)}" ${state.draftBusy ? 'disabled' : ''}>${esc(d.draftDiscardBtn)}</button>`
+        : `<button class="btn btn-sm btn-primary" data-action="recover-draft" data-id="${esc(s.sessionId)}" ${state.draftBusy ? 'disabled' : ''}>${esc(d.draftRecoverBtn)}</button>
+           <button class="btn btn-sm" data-action="discard-draft" data-id="${esc(s.sessionId)}" ${state.draftBusy ? 'disabled' : ''}>${esc(d.draftDiscardBtn)}</button>
+           <button class="btn btn-sm btn-ghost" data-action="close-draft-preview">${esc(d.ovCancel)}</button>`}
+    </div>
+  </section>`;
 }
 
 async function refreshContextPacks(): Promise<void> {
@@ -1038,13 +1172,40 @@ function renderPermissionsSection(d: ReturnType<typeof getDict>): string {
   `;
 }
 
-function renderModelsSection(d: ReturnType<typeof getDict>): string {
-  const s = state.draft!;
+function renderSessionLockNotice(s: Settings, locked: boolean): string {
+  if (!locked) return '';
+  return `<div class="notice notice-amber">${ICON.alert(13)}<span>${esc(
+    s.language === 'zh'
+      ? '当前会话进行中，模型模式、端点地址、云端授权确认与音频设备已锁定。请先结束会话后再修改。'
+      : 'Session is open. Model mode, endpoints, cloud consent, and audio devices are locked until you end the session.'
+  )}</span></div>`;
+}
+
+function renderModeCards(d: ReturnType<typeof getDict>, s: Settings, dis: string): string {
+  return `<div class="mode-grid">
+    ${(['local', 'cloud', 'hybrid'] as ModelMode[])
+      .map((m) => {
+        const title = m === 'local' ? d.modeLocal : m === 'cloud' ? d.modeCloud : d.modeHybrid;
+        const desc = m === 'local' ? d.modeLocalDesc : m === 'cloud' ? d.modeCloudDesc : d.modeHybridDesc;
+        const icon = m === 'local' ? ICON.cpu(14) : ICON.cloud(14);
+        return `<button class="mode-card ${s.modelMode === m ? 'is-selected' : ''}" data-action="set-mode" data-mode="${m}" ${dis}>
+          <div class="mode-title">${icon} ${esc(title)}</div>
+          <div class="mode-desc">${esc(desc)}</div>
+        </button>`;
+      })
+      .join('')}
+  </div>`;
+}
+
+function renderAudioDevicesCard(
+  d: ReturnType<typeof getDict>,
+  s: Settings,
+  dis: string,
+  includeReminders: boolean
+): string {
   const zh = s.language === 'zh';
   const reminders = s.callReminders;
   const clients = { zoom: 'Zoom', teams: 'Microsoft Teams', facetime: 'FaceTime' } as const;
-  const locked = isSessionOpen();
-  const dis = locked ? 'disabled' : '';
   const micOptions = [
     `<option value="" ${!s.micDevice ? 'selected' : ''}>${esc(d.systemDefault)}</option>`,
     ...state.devices.map(
@@ -1062,59 +1223,7 @@ function renderModelsSection(d: ReturnType<typeof getDict>): string {
     ),
   ].join('');
 
-  const llmCatalog = PROVIDER_CATALOG[s.cloudProvider];
-  const sttCatalog = PROVIDER_CATALOG[s.cloudSttProvider];
-  const tested = state.llmTest?.ok;
-  const models = tested ? state.llmTest!.models : s.modelMode === 'local' ? [] : llmCatalog.models;
-  const catalogLabel = tested ? d.listedModels(models.length) : d.modelExamples;
-  const modelPicker = models.length
-    ? `<div id="model-picker" class="field">
-        <span class="field-label">${esc(catalogLabel)}</span>
-        <div class="input-group">
-          ${models.length > 8 ? `<input type="search" id="model-search" class="input" placeholder="${esc(d.modelFilter)}" aria-label="${esc(d.modelFilter)}" />` : ''}
-          <select id="model-options" class="select" aria-label="${esc(catalogLabel)}">
-            <option value="">${esc(d.modelManual)}</option>
-            ${models.map(m => `<option value="${esc(m)}" ${m === (s.modelMode === 'local' ? s.localLlmModel : s.cloudModel) ? 'selected' : ''}>${esc(m)}</option>`).join('')}
-          </select>
-        </div>
-      </div>`
-    : tested ? `<span class="muted-small" id="model-picker">${esc(d.modelEmpty)}</span>` : '';
-
-  const flowHtml = dataFlowRows(s)
-    .map(
-      (row) =>
-        `<div class="df-cell"><div class="df-stage">${esc(row.stage)}</div><div class="df-dest mono">${esc(row.dest)}</div></div>`
-    )
-    .join('');
-
   return `
-    <div class="section-head">
-      <h2>${esc(d.modelsTitle)}</h2>
-      <p>${esc(d.modelsSub)}</p>
-    </div>
-    ${
-      locked
-        ? `<div class="notice notice-amber">${ICON.alert(13)}<span>${esc(
-            s.language === 'zh'
-              ? '当前会话进行中，模型模式、端点地址、云端授权确认与音频设备已锁定。请先结束会话后再修改。'
-              : 'Session is open. Model mode, endpoints, cloud consent, and audio devices are locked until you end the session.'
-          )}</span></div>`
-        : ''
-    }
-    <div class="mode-grid">
-      ${(['local', 'cloud', 'hybrid'] as ModelMode[])
-        .map((m) => {
-          const title = m === 'local' ? d.modeLocal : m === 'cloud' ? d.modeCloud : d.modeHybrid;
-          const desc = m === 'local' ? d.modeLocalDesc : m === 'cloud' ? d.modeCloudDesc : d.modeHybridDesc;
-          const icon = m === 'local' ? ICON.cpu(14) : ICON.cloud(14);
-          return `<button class="mode-card ${s.modelMode === m ? 'is-selected' : ''}" data-action="set-mode" data-mode="${m}" ${dis}>
-            <div class="mode-title">${icon} ${esc(title)}</div>
-            <div class="mode-desc">${esc(desc)}</div>
-          </button>`;
-        })
-        .join('')}
-    </div>
-
     <div class="card">
       <div class="card-header">
         <div class="card-title">${ICON.mic(13)} ${esc(d.audioDevicesTitle)}</div>
@@ -1147,26 +1256,57 @@ function renderModelsSection(d: ReturnType<typeof getDict>): string {
           ? `<div class="notice">${ICON.info(13)}<span>${esc(d.sckNote)}</span></div>`
           : ''
       }
+      ${
+        includeReminders
+          ? ''
+          : `<div class="wizard-hint-row muted-small">${esc(d.callReminderWizardHint)}</div>`
+      }
     </div>
+    ${
+      includeReminders
+        ? `<div class="card">
+            <div class="row-between">
+              <div class="field-meta">
+                <div class="field-title" id="reminder-label">${zh ? '通话提醒' : 'Call reminders'}</div>
+                <div class="field-desc">${zh ? '仅在本机检测所选应用的麦克风和播放活动，不采集声音。' : 'Checks microphone and playback activity locally, without capturing audio.'}</div>
+              </div>
+              <label class="switch">
+                <input type="checkbox" role="switch" aria-labelledby="reminder-label" data-bind="call-enabled" ${reminders.enabled ? 'checked' : ''} />
+                <span class="switch-track"></span>
+              </label>
+            </div>
+            ${reminders.enabled ? `<div class="call-clients" role="group" aria-labelledby="reminder-label">
+              ${(Object.keys(clients) as (keyof typeof clients)[]).map(key => `
+                <label class="row-between">${clients[key]}<input type="checkbox" data-bind="call-${key}" ${reminders[key] ? 'checked' : ''} /></label>`).join('')}
+            </div>` : ''}
+            <div class="muted-small">${zh ? '需要 macOS 14.2 或更高版本。仅支持桌面应用，提醒不会自动开始或结束录音。' : 'Requires macOS 14.2 or later. Desktop apps only. Reminders never start or stop recording.'}</div>
+          </div>`
+        : ''
+    }
+  `;
+}
 
-    <div class="card">
-      <div class="row-between">
-        <div class="field-meta">
-          <div class="field-title" id="reminder-label">${zh ? '通话提醒' : 'Call reminders'}</div>
-          <div class="field-desc">${zh ? '仅在本机检测所选应用的麦克风和播放活动，不采集声音。' : 'Checks microphone and playback activity locally, without capturing audio.'}</div>
+function renderModelsServiceCards(d: ReturnType<typeof getDict>, s: Settings, dis: string): string {
+  const zh = s.language === 'zh';
+  const llmCatalog = PROVIDER_CATALOG[s.cloudProvider];
+  const sttCatalog = PROVIDER_CATALOG[s.cloudSttProvider];
+  const tested = state.llmTest?.ok;
+  const models = tested ? state.llmTest!.models : s.modelMode === 'local' ? [] : llmCatalog.models;
+  const catalogLabel = tested ? d.listedModels(models.length) : d.modelExamples;
+  const modelPicker = models.length
+    ? `<div id="model-picker" class="field">
+        <span class="field-label">${esc(catalogLabel)}</span>
+        <div class="input-group">
+          ${models.length > 8 ? `<input type="search" id="model-search" class="input" placeholder="${esc(d.modelFilter)}" aria-label="${esc(d.modelFilter)}" />` : ''}
+          <select id="model-options" class="select" aria-label="${esc(catalogLabel)}">
+            <option value="">${esc(d.modelManual)}</option>
+            ${models.map(m => `<option value="${esc(m)}" ${m === (s.modelMode === 'local' ? s.localLlmModel : s.cloudModel) ? 'selected' : ''}>${esc(m)}</option>`).join('')}
+          </select>
         </div>
-        <label class="switch">
-          <input type="checkbox" role="switch" aria-labelledby="reminder-label" data-bind="call-enabled" ${reminders.enabled ? 'checked' : ''} />
-          <span class="switch-track"></span>
-        </label>
-      </div>
-      ${reminders.enabled ? `<div class="call-clients" role="group" aria-labelledby="reminder-label">
-        ${(Object.keys(clients) as (keyof typeof clients)[]).map(key => `
-          <label class="row-between">${clients[key]}<input type="checkbox" data-bind="call-${key}" ${reminders[key] ? 'checked' : ''} /></label>`).join('')}
-      </div>` : ''}
-      <div class="muted-small">${zh ? '需要 macOS 14.2 或更高版本。仅支持桌面应用，提醒不会自动开始或结束录音。' : 'Requires macOS 14.2 or later. Desktop apps only. Reminders never start or stop recording.'}</div>
-    </div>
+      </div>`
+    : tested ? `<span class="muted-small" id="model-picker">${esc(d.modelEmpty)}</span>` : '';
 
+  return `
     ${
       s.modelMode !== 'cloud'
         ? `<div class="card">
@@ -1316,7 +1456,22 @@ function renderModelsSection(d: ReturnType<typeof getDict>): string {
             <div id="model-result">${renderTestResult(state.llmTest)}</div>
           </div>`
     }
+  `;
+}
 
+function renderDataFlowCard(
+  d: ReturnType<typeof getDict>,
+  s: Settings,
+  dis: string,
+  locked: boolean
+): string {
+  const flowHtml = dataFlowRows(s)
+    .map(
+      (row) =>
+        `<div class="df-cell"><div class="df-stage">${esc(row.stage)}</div><div class="df-dest mono">${esc(row.dest)}</div></div>`
+    )
+    .join('');
+  return `
     <div class="card">
       <div class="card-title">${ICON.info(13)} ${esc(d.dataFlowTitle)}</div>
       <div class="dataflow-grid">${flowHtml}</div>
@@ -1335,6 +1490,67 @@ function renderModelsSection(d: ReturnType<typeof getDict>): string {
           : ''
       }
     </div>
+  `;
+}
+
+function renderModelsSection(d: ReturnType<typeof getDict>): string {
+  const s = state.draft!;
+  const locked = isSessionOpen();
+  const dis = locked ? 'disabled' : '';
+  const tabs: ModelsTab[] = ['mode', 'audio', 'model'];
+  const segmented = tabs
+    .map((id, i) => {
+      const active = state.modelsTab === id;
+      return `<button type="button" role="tab" id="models-tab-${id}" aria-controls="models-panel" aria-selected="${active}" tabindex="${active ? 0 : -1}" class="seg-btn ${active ? 'is-active' : ''}" data-action="set-models-tab" data-models-tab="${id}">${esc(d.modelsTabs[i])}</button>`;
+    })
+    .join('');
+  const panel =
+    state.modelsTab === 'mode'
+      ? `${renderModeCards(d, s, dis)}${renderDataFlowCard(d, s, dis, locked)}`
+      : state.modelsTab === 'audio'
+        ? renderAudioDevicesCard(d, s, dis, true)
+        : renderModelsServiceCards(d, s, dis);
+  return `
+    <div class="section-head">
+      <h2>${esc(d.modelsTitle)}</h2>
+      <p>${esc(d.modelsSub)}</p>
+    </div>
+    ${renderSessionLockNotice(s, locked)}
+    <div class="seg models-seg" role="tablist" aria-label="${esc(d.modelsTitle)}">${segmented}</div>
+    <div class="models-panel" id="models-panel" role="tabpanel" aria-labelledby="models-tab-${state.modelsTab}" tabindex="0">${panel}</div>
+  `;
+}
+
+function renderOnboardingModelsSubstep(d: ReturnType<typeof getDict>): string {
+  const s = state.draft!;
+  const locked = isSessionOpen();
+  const dis = locked ? 'disabled' : '';
+  const sub = Math.max(0, Math.min(3, state.onboardingSubstep));
+  const dots = d.substeps
+    .map(
+      (label, i) =>
+        `<button type="button" class="substep-dot ${i === sub ? 'is-active' : i < sub ? 'is-done' : ''}" data-action="set-substep" data-substep="${i}" aria-label="${esc(label)}" title="${esc(label)}"${i === sub ? ' aria-current="step"' : ''}></button>`
+    )
+    .join('');
+  const body =
+    sub === 0
+      ? renderModeCards(d, s, dis)
+      : sub === 1
+        ? renderAudioDevicesCard(d, s, dis, false)
+        : sub === 2
+          ? renderModelsServiceCards(d, s, dis)
+          : renderDataFlowCard(d, s, dis, locked);
+  return `
+    <div class="substep-bar">
+      <span class="muted-small">${esc(d.substepLabel(sub + 1, d.substeps[sub]))}</span>
+      <div class="substep-dots" aria-label="${esc(d.substepsAria)}">${dots}</div>
+    </div>
+    ${renderSessionLockNotice(s, locked)}
+    <div class="wizard-subhead">
+      <h2>${esc(d.substepTitles[sub])}</h2>
+      <p>${esc(d.substepLeads[sub])}</p>
+    </div>
+    ${body}
   `;
 }
 
@@ -1553,7 +1769,12 @@ function renderArchiveCard(d: ReturnType<typeof getDict>, includeSessions: boole
   return `
     ${
       includeSessions
-        ? `<div class="card">
+        ? `${state.drafts.length ? `<div class="card">
+            <div class="card-header">
+              <div class="card-title">${esc(d.draftsTitle)} · ${state.drafts.length}</div>
+            </div>
+            ${renderDraftItems(d)}
+          </div>` : ''}<div class="card">
             <div class="card-header">
               <div class="card-title">${esc(d.savedSessions)}</div>
               <button class="btn btn-sm" data-action="import-audio" ${isSessionOpen()?'disabled':''}>${s.language==='zh'?'导入录音':'Import audio'}</button>
@@ -1650,7 +1871,7 @@ function renderOnboarding(): string {
   } else if (state.step === 1) {
     body = renderPermissionsSection(d);
   } else if (state.step === 2) {
-    body = renderModelsSection(d);
+    body = renderOnboardingModelsSubstep(d);
   } else {
     body = `${renderOverlaySection(d)}${renderArchiveCard(d, false)}`;
   }
@@ -1778,17 +1999,24 @@ function renderPreferences(): string {
           <span>${esc(d.ovPhase[state.snapshot?.sessionPhase ?? 'idle'])}</span>
         </div>
       </aside>
-      <main class="pref-content">
+      <div class="pref-main">
         <div class="pref-topbar">
           <span class="badge badge-accent">${esc(modeLabel)}</span>
           <div class="row-wrap">
             ${isSessionOpen() ? '' : `<button class="btn btn-sm btn-primary" data-action="new-meeting">${ICON.play(12)} ${s.language === 'zh' ? '新建会议' : 'New meeting'}</button>`}
             ${overlayToggle()}
-            <button class="btn btn-sm" data-action="save-settings" ${state.snapshot?.template || state.saving ? 'disabled' : ''}>${esc(d.saveSettings)}</button>
           </div>
         </div>
-        ${content}
-      </main>
+        <main class="pref-content">
+          ${renderDraftBanner(d)}
+          ${renderDraftPreviewCard(d)}
+          ${content}
+        </main>
+        <footer class="pref-footer">
+          <span class="muted-small">${esc(d.compactFooterHint)}</span>
+          <button class="btn btn-sm btn-primary" data-action="save-settings" ${state.snapshot?.template || state.saving ? 'disabled' : ''}>${esc(d.saveSettings)}</button>
+        </footer>
+      </div>
     </div>
   `;
 }
@@ -1834,6 +2062,7 @@ function validateBeforeFinish(s: Settings): string | null {
 }
 
 async function commitSettings(next: Settings, openOverlayAfter: boolean): Promise<boolean> {
+  const wasOnboarding = isOnboarding();
   state.saving = true;
   render();
   try {
@@ -1841,6 +2070,9 @@ async function commitSettings(next: Settings, openOverlayAfter: boolean): Promis
     state.snapshot = snap;
     state.draft = cloneSettings(snap.settings);
     state.rerunOnboarding = false;
+    if (wasOnboarding && !isOnboarding()) {
+      api.setMainWindowMode(false).catch(() => {});
+    }
     if (openOverlayAfter) {
       await api.showOverlay();
     }
@@ -1873,21 +2105,81 @@ root.addEventListener('click', async (event) => {
   }
 
   switch (action) {
-    case 'set-step':
-      state.step = Number(target.dataset.step ?? '0');
+    case 'set-models-tab':
+      selectModelsTab((target.dataset.modelsTab as ModelsTab) ?? 'mode', true);
+      break;
+    case 'set-substep': {
+      const nextSub = Math.max(0, Math.min(3, Number(target.dataset.substep ?? '0')));
+      state.onboardingSubstep = nextSub;
       render();
+      if (nextSub === 1 || nextSub === 2) {
+        await Promise.all([refreshPermissionsAndDevices(), refreshCredentialStatuses()]);
+        if (isOnboarding() && state.step === 2 && state.onboardingSubstep === nextSub && !hasActiveFormEdit()) {
+          renderPreservingScroll();
+        }
+      }
+      break;
+    }
+    case 'set-step':
+      {
+        const nextStep = Math.max(0, Math.min(3, Number(target.dataset.step ?? '0')));
+        if (nextStep === 2 && state.step !== 2) {
+          state.onboardingSubstep = state.step > 2 ? 3 : 0;
+        }
+        state.step = nextStep;
+        render();
+        if (nextStep === 1 || nextStep === 2) {
+          const expectedSub = state.onboardingSubstep;
+          await Promise.all([refreshPermissionsAndDevices(), refreshCredentialStatuses()]);
+          if (
+            isOnboarding() &&
+            state.step === nextStep &&
+            (nextStep !== 2 || state.onboardingSubstep === expectedSub) &&
+            !hasActiveFormEdit()
+          ) {
+            renderPreservingScroll();
+          }
+        }
+      }
       break;
     case 'prev-step':
-      state.step = Math.max(0, state.step - 1);
+      if (state.step === 2 && state.onboardingSubstep > 0) {
+        state.onboardingSubstep -= 1;
+      } else {
+        state.step = Math.max(0, state.step - 1);
+        if (state.step === 2) state.onboardingSubstep = 3;
+      }
       render();
       break;
     case 'next-step':
-      state.step = Math.min(3, state.step + 1);
-      if (state.step === 1 || state.step === 2) {
-        await refreshPermissionsAndDevices();
-        await refreshCredentialStatuses();
+      if (state.step === 2 && state.onboardingSubstep < 3) {
+        state.onboardingSubstep += 1;
+        const expectedSub = state.onboardingSubstep;
+        render();
+        if (state.onboardingSubstep === 1 || state.onboardingSubstep === 2) {
+          await Promise.all([refreshPermissionsAndDevices(), refreshCredentialStatuses()]);
+          if (isOnboarding() && state.step === 2 && state.onboardingSubstep === expectedSub && !hasActiveFormEdit()) {
+            renderPreservingScroll();
+          }
+        }
+      } else {
+        state.step = Math.min(3, state.step + 1);
+        if (state.step === 2) state.onboardingSubstep = 0;
+        const expectedStep = state.step;
+        const expectedSub = state.onboardingSubstep;
+        render();
+        if (state.step === 1 || state.step === 2) {
+          await Promise.all([refreshPermissionsAndDevices(), refreshCredentialStatuses()]);
+          if (
+            isOnboarding() &&
+            state.step === expectedStep &&
+            (expectedStep !== 2 || state.onboardingSubstep === expectedSub) &&
+            !hasActiveFormEdit()
+          ) {
+            renderPreservingScroll();
+          }
+        }
       }
-      render();
       break;
     case 'set-tab':
       state.meeting?.panel?.leave();
@@ -1900,8 +2192,13 @@ root.addEventListener('click', async (event) => {
         return;
       }
       if (state.tab === 'models') {
-        await refreshPermissionsAndDevices();
-        await refreshCredentialStatuses();
+        render();
+        const expectedModelsTab = state.modelsTab;
+        await Promise.all([refreshPermissionsAndDevices(), refreshCredentialStatuses()]);
+        if (!isOnboarding() && state.tab === 'models' && state.modelsTab === expectedModelsTab && !hasActiveFormEdit()) {
+          renderPreservingScroll();
+        }
+        return;
       }
       if (state.tab === 'context') {
         await refreshContextPacks();
@@ -2092,8 +2389,10 @@ root.addEventListener('click', async (event) => {
       s.modelMode = (target.dataset.mode as ModelMode) ?? 'local';
       invalidateConnection('stt');
       invalidateConnection('llm');
-      await refreshCredentialStatuses();
       render();
+      if (await refreshCredentialStatuses() && !hasActiveFormEdit()) {
+        renderPreservingScroll();
+      }
       break;
     case 'req-screen':
       await refreshPermissions(api.requestScreenPermission);
@@ -2255,9 +2554,84 @@ root.addEventListener('click', async (event) => {
     }
     case 'refresh-sessions':
       state.deleteConfirm = null;
-      await refreshSessions();
+      await Promise.all([refreshSessions(), refreshDrafts()]);
       render();
       break;
+    case 'preview-draft': {
+      const id = target.dataset.id;
+      if (!id) return;
+      state.draftDiscardConfirm = null;
+      const preview = await api.previewDraft(id).catch((err) => {
+        showToast(getDict(state.draft!.language).draftActionFailed + ' ' + String(err));
+        return null;
+      });
+      if (preview) {
+        state.draftPreview = preview;
+        render();
+      }
+      break;
+    }
+    case 'close-draft-preview':
+      state.draftPreview = null;
+      state.draftDiscardConfirm = null;
+      render();
+      break;
+    case 'discard-draft':
+      state.draftDiscardConfirm = target.dataset.id ?? null;
+      render();
+      break;
+    case 'cancel-discard-draft':
+      state.draftDiscardConfirm = null;
+      render();
+      break;
+    case 'confirm-discard-draft': {
+      const id = target.dataset.id;
+      if (!id || state.draftDiscardConfirm !== id || state.draftBusy) return;
+      state.draftBusy = true;
+      state.draftDiscardConfirm = null;
+      render();
+      try {
+        await api.discardDraft(id);
+        if (state.draftPreview?.summary.sessionId === id) state.draftPreview = null;
+        await refreshDrafts();
+        showToast(getDict(state.draft!.language).draftDiscarded);
+      } catch {
+        showToast(getDict(state.draft!.language).draftActionFailed);
+      } finally {
+        state.draftBusy = false;
+        render();
+      }
+      break;
+    }
+    case 'recover-draft': {
+      const id = target.dataset.id;
+      if (!id || state.draftBusy) return;
+      state.draftBusy = true;
+      state.draftDiscardConfirm = null;
+      render();
+      try {
+        const outcome = await api.recoverDraft(id);
+        if (outcome.status === 'failed') {
+          state.lastArchiveBanner = outcome;
+          state.tab = 'archive';
+          showToast(formatArchiveOutcome(outcome, state.draft!.language));
+        } else {
+          state.draftPreview = null;
+          state.tab = 'archive';
+          state.highlightedSessionId = outcome.sessionId;
+          state.lastArchiveBanner = outcome;
+          await Promise.all([refreshDrafts(), refreshSessions()]);
+          void openSavedSession(outcome.sessionId, false);
+          showToast(getDict(state.draft!.language).draftRecovered);
+        }
+      } catch {
+        showToast(getDict(state.draft!.language).draftActionFailed);
+      } finally {
+        state.draftBusy = false;
+        render();
+      }
+      break;
+    }
     case 'delete-session':
       state.deleteConfirm = target.dataset.id ?? null;
       render();
@@ -2291,15 +2665,35 @@ root.addEventListener('click', async (event) => {
     case 'finish-onboarding': {
       const err = validateBeforeFinish(s);
       if (err) {
+        if ((s.modelMode === 'cloud' || s.modelMode === 'hybrid') && !s.cloudDisclosureAccepted) {
+          state.step = 2;
+          state.onboardingSubstep = 3;
+          render();
+          root.querySelector<HTMLInputElement>('[data-bind="cloudDisclosureAccepted"]')?.focus();
+        }
         showToast(err);
         return;
       }
       await commitSettings({ ...cloneSettings(s), onboardingCompleted: true }, true);
       break;
     }
-    case 'save-settings':
-      await commitSettings(cloneSettings(s), false);
+    case 'save-settings': {
+      const saved = await commitSettings(cloneSettings(s), false);
+      const latest = state.draft;
+      if (
+        saved &&
+        latest &&
+        (latest.modelMode === 'cloud' || latest.modelMode === 'hybrid') &&
+        !latest.cloudDisclosureAccepted
+      ) {
+        state.tab = 'models';
+        state.modelsTab = 'mode';
+        render();
+        root.querySelector<HTMLInputElement>('[data-bind="cloudDisclosureAccepted"]')?.focus();
+        showToast(getDict(latest.language).cloudAckSavedHint);
+      }
       break;
+    }
     case 'import-audio':
       if (!isSessionOpen()) {
         try {
@@ -2332,8 +2726,27 @@ root.addEventListener('click', async (event) => {
     case 'rerun-setup':
       state.rerunOnboarding = true;
       state.step = 0;
+      state.onboardingSubstep = 0;
+      api.setMainWindowMode(true).catch(() => {});
       render();
       break;
+  }
+});
+
+root.addEventListener('keydown', (event) => {
+  const tab = (event.target as HTMLElement | null)?.closest<HTMLButtonElement>('.models-seg [role="tab"]');
+  if (!tab) return;
+  const tabs: ModelsTab[] = ['mode', 'audio', 'model'];
+  const idx = tabs.indexOf((tab.dataset.modelsTab as ModelsTab) ?? 'mode');
+  if (idx < 0) return;
+  let nextIdx = -1;
+  if (event.key === 'ArrowRight') nextIdx = (idx + 1) % tabs.length;
+  else if (event.key === 'ArrowLeft') nextIdx = (idx - 1 + tabs.length) % tabs.length;
+  else if (event.key === 'Home') nextIdx = 0;
+  else if (event.key === 'End') nextIdx = tabs.length - 1;
+  if (nextIdx >= 0) {
+    event.preventDefault();
+    selectModelsTab(tabs[nextIdx], true);
   }
 });
 
@@ -2525,18 +2938,27 @@ root.addEventListener('change', async (event) => {
   else if (bind === 'cloudProvider') {
     switchProvider(s, el.value as CloudProvider, providerDrafts);
     invalidateConnection('llm');
-    await refreshCredentialStatuses();
+    state.cloudLlmKey = null;
     render();
+    if (await refreshCredentialStatuses() && !hasActiveFormEdit()) {
+      renderPreservingScroll();
+    }
   } else if (bind === 'cloudSttProvider') {
     s.cloudSttProvider = el.value as CloudProvider;
     s.cloudSttUrl = PROVIDER_CATALOG[s.cloudSttProvider].defaultUrl;
     invalidateConnection('stt');
     s.cloudDisclosureAccepted = false;
-    await refreshCredentialStatuses();
+    state.cloudSttKey = null;
     render();
+    if (await refreshCredentialStatuses() && !hasActiveFormEdit()) {
+      renderPreservingScroll();
+    }
   } else if (bind === 'cloudCustomUrl' || bind === 'cloudSttUrl') {
-    await refreshCredentialStatuses();
-    render();
+    if (bind === 'cloudCustomUrl') state.cloudLlmKey = null;
+    else state.cloudSttKey = null;
+    if (await refreshCredentialStatuses() && !hasActiveFormEdit()) {
+      renderPreservingScroll();
+    }
   }
 });
 
@@ -2567,6 +2989,7 @@ async function boot(): Promise<void> {
     refreshPermissionsAndDevices(),
     refreshCredentialStatuses(),
     refreshSessions(),
+    refreshDrafts(),
     refreshContextPacks(),
   ]);
   render();
@@ -2594,7 +3017,11 @@ async function boot(): Promise<void> {
         : null;
     if (endedOutcomeKey && endedOutcomeKey !== state.lastArchiveOutcomeKey) {
       state.lastArchiveOutcomeKey = endedOutcomeKey;
+      const wasOnboarding = isOnboarding();
       state.rerunOnboarding = false;
+      if (wasOnboarding && !isOnboarding()) {
+        api.setMainWindowMode(false).catch(() => {});
+      }
       state.tab = 'archive';
       state.highlightedSessionId = endedOutcome!.sessionId;
       state.lastArchiveBanner = endedOutcome;
