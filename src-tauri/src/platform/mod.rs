@@ -116,4 +116,32 @@ pub fn capture_frontmost_window() -> Result<CapturedFrame, String> {
     Err("Single-window snapshot capture is currently implemented for macOS only.".into())
 }
 
+#[cfg(target_os = "macos")]
+pub(crate) fn fold_chinese_script(text: &str) -> String {
+    if text.is_ascii() {
+        return text.to_owned();
+    }
+    unsafe extern "C" {
+        fn og_traditional_to_simplified(input: *const std::os::raw::c_char) -> *mut std::os::raw::c_char;
+        fn og_free_c_string(ptr: *mut std::os::raw::c_char);
+    }
+    let Ok(input) = std::ffi::CString::new(text) else {
+        return text.to_owned();
+    };
+    unsafe {
+        let ptr = og_traditional_to_simplified(input.as_ptr());
+        if ptr.is_null() {
+            return text.to_owned();
+        }
+        let out = std::ffi::CStr::from_ptr(ptr).to_string_lossy().into_owned();
+        og_free_c_string(ptr);
+        out
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn fold_chinese_script(text: &str) -> String {
+    text.to_owned()
+}
+
 pub(crate) mod speakers;

@@ -49,12 +49,13 @@ pub struct RecentTurn {
 }
 
 fn normalize_transcript_key(text: &str) -> (String, bool) {
+    let folded = crate::platform::fold_chinese_script(text);
     let mut out = String::new();
     let mut pending_space = false;
     let mut prev_ascii = false;
     let mut char_count = 0usize;
     let mut has_non_ascii = false;
-    for ch in text.chars() {
+    for ch in folded.chars() {
         if ch.is_alphanumeric() {
             let is_ascii = ch.is_ascii_alphanumeric();
             if pending_space && !out.is_empty() && prev_ascii && is_ascii {
@@ -1453,6 +1454,64 @@ mod tests {
         assert_eq!(record_cross_source_duplicate(
             &mut inner, "s1", "system_audio", "明天上午十点，我们同步一下进度。", at(base, 10_000), at(base, 13_100)
         ), DedupOutcome::Suppress);
+    }
+
+    #[test]
+    fn cross_source_dedup_matches_traditional_and_simplified_chinese() {
+        let base = Utc::now();
+        let state = AppState::new(crate::state::Settings::default());
+        let mut inner = state.inner.blocking_lock();
+        // System audio emits Traditional Chinese while microphone echo emits Simplified Chinese.
+        assert_eq!(record_cross_source_duplicate(
+            &mut inner,
+            "s1",
+            "system_audio",
+            "明天上午十點，我們同步一下進度。",
+            at(base, 0),
+            at(base, 3_000),
+        ), DedupOutcome::Keep);
+        assert_eq!(record_cross_source_duplicate(
+            &mut inner,
+            "s1",
+            "microphone",
+            "明天上午十点我们同步一下进度",
+            at(base, 250),
+            at(base, 3_200),
+        ), DedupOutcome::Suppress);
+        // Reverse direction and mixed English/Chinese text.
+        assert_eq!(record_cross_source_duplicate(
+            &mut inner,
+            "s1",
+            "microphone",
+            "请问 OpenGlance 这个方案怎么设置？",
+            at(base, 10_000),
+            at(base, 13_000),
+        ), DedupOutcome::Keep);
+        assert_eq!(record_cross_source_duplicate(
+            &mut inner,
+            "s1",
+            "system_audio",
+            "請問 OpenGlance 這個方案怎麼設置？",
+            at(base, 10_200),
+            at(base, 13_100),
+        ), DedupOutcome::Suppress);
+        // Different wording across scripts stays distinct.
+        assert_eq!(record_cross_source_duplicate(
+            &mut inner,
+            "s1",
+            "system_audio",
+            "預算十萬",
+            at(base, 20_000),
+            at(base, 22_000),
+        ), DedupOutcome::Keep);
+        assert_eq!(record_cross_source_duplicate(
+            &mut inner,
+            "s1",
+            "microphone",
+            "预算二十万",
+            at(base, 20_100),
+            at(base, 22_100),
+        ), DedupOutcome::Keep);
     }
 
     #[test]
