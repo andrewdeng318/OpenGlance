@@ -28,7 +28,7 @@ The [meeting series guide](meeting-series.md) covers existing workflows. Use the
 
 ## P2 — Specialized workflows
 
-- **Interview practice profiles.** Keep materials, practice questions and feedback for each role separate. Compare [Final Round AI goals](https://docs.finalroundai.com/docs/core-concepts/goals-sessions-library).
+- **Interview practice profiles.** Use [practice and feedback](guide.md#interview-practice) on a separate saved meeting for each role. Persistent profiles spanning multiple sessions remain open. Compare [Final Round AI goals](https://docs.finalroundai.com/docs/core-concepts/goals-sessions-library).
 - **Team spaces.** Share a series brief with a read-only member while keeping its sources private. Revoke access and verify that further reads fail. Compare [Granola spaces and folders](https://docs.granola.ai/help-center/sharing/folders/spaces-and-folders).
 
 ## Available in the source tree

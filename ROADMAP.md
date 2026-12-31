@@ -95,6 +95,10 @@ For v1.0, the aim is a stable installation and upgrade path, dependable capture 
 
 - **[Cross-source answers #35](https://github.com/andrewdeng318/OpenGlance/issues/35)** [Compare meeting notes and files](docs/meeting-series.md#compare-meeting-notes-and-files) using selected excerpts, dated meetings and approved file revisions. [Material overviews #30](https://github.com/andrewdeng318/OpenGlance/pull/30) also support general questions about files.
 
+## Interview practice
+
+[#135](https://github.com/andrewdeng318/OpenGlance/issues/135) · [Practice from a saved meeting](docs/guide.md#interview-practice) with role-specific questions and feedback on an explicit draft answer. Each review uses one meeting’s selected notes or transcript. Multi-meeting profiles remain open.
+
 ## Contacts
 
 [#45](https://github.com/andrewdeng318/OpenGlance/issues/45) · [Review project aliases](docs/meeting-series.md#project-contacts) against approved references. Links stay local to one project and can be removed without modifying meeting records.
