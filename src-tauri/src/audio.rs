@@ -1248,6 +1248,15 @@ async fn maybe_transcribe_chunk(
     }
     if split && !ready.is_empty() { guard.partial_turn = None; }
     drop(guard);
+    if !ready.is_empty() {
+        // An ordinary transcript event does not also broadcast an app snapshot.
+        // Keep disk I/O outside the speech completion barrier.
+        let app = app.clone();
+        let state = state.clone();
+        tauri::async_runtime::spawn(async move {
+            crate::drafts::maybe_checkpoint(&app, &state).await;
+        });
+    }
     for (seg, hint, overlap) in ready {
         let _ = app.emit("transcript-segment", serde_json::json!({
             "sessionId": expected_session_id, "segment": seg, "speakerHint": hint, "speakerOverlap": overlap,

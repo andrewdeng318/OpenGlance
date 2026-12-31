@@ -867,6 +867,8 @@ async fn save_settings(
             settings.request_screen_share_exclusion,
         )
     };
+    // Apply changed retention before returning, even if the meeting stays quiet.
+    drafts::maybe_checkpoint(&app, state.inner()).await;
     let shortcuts = register_shortcuts(&app, &shortcut_cfg);
     let has_resume_sc = shortcuts
         .iter()
@@ -1253,7 +1255,10 @@ async fn save_current_session(
         }
     };
     let timed_out = !audio::finish_pending(pending, audio::FINISH_LIMIT).await;
-    let (session, settings, blobs) = {
+    // A snapshot after manual save must not recreate an identical draft. Serialize
+    // with writers, but let new turns arrive while the archive is being written.
+    let _draft_guard = state.draft_lock.lock().await;
+    let (session, settings, blobs, saved_key) = {
         let guard = state.inner.lock().await;
         let Some(mut s) = guard.current_session.clone() else {
             return Err("No active session to archive.".into());
@@ -1261,7 +1266,8 @@ async fn save_current_session(
         if timed_out {
             s.transcription_issue = Some(state::TranscriptionIssue::Timeout);
         }
-        (s, guard.live().clone(), guard.snapshot_blobs.clone())
+        let key = drafts::checkpoint_key(&s, &guard);
+        (s, guard.live().clone(), guard.snapshot_blobs.clone(), key)
     };
     let saved_session_id = session.session_id.clone();
     let (outcome, updates) = archive::persist_session(&app, &session, &settings, &blobs);
@@ -1278,9 +1284,13 @@ async fn save_current_session(
         guard.archive_message = Some(outcome.message.clone());
         guard.archive_outcome = Some(outcome.clone());
     }
-    if outcome.status != ArchiveStatus::Failed {
-        drafts::clear_for_session(&app, state.inner(), &saved_session_id).await;
+    if outcome.status != ArchiveStatus::Failed
+        && let Ok(dir) = drafts::drafts_dir(&app)
+        && drafts::remove_in_dir(&dir, &saved_session_id).is_ok()
+    {
+        state.inner.lock().await.last_draft_key = Some(saved_key);
     }
+    drop(_draft_guard);
     broadcast_snapshot(&app, state.inner());
     Ok(outcome)
 }

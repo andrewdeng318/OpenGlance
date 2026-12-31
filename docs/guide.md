@@ -108,6 +108,8 @@ Closing a window hides it. Use the Dock icon to return to the meeting or prefere
 
 While a meeting is active or paused, OpenGlance atomically checkpoints only the content permitted by your retention controls into private local storage (`drafts/` inside the app data directory, owner-only permissions). Live-only meetings and meetings with archiving disabled leave no draft. Audio recordings and snapshot images are never implicitly saved into a draft.
 
+New transcript turns, notes, highlights and answers trigger checkpoints without pausing or opening another window. Changing retention updates the draft even during silence. A manual save clears the matching checkpoint. Later changes start a new checkpoint for the same meeting. The preview time marks the last successful write. Speech still being transcribed and changes still being written can be missing.
+
 After an unexpected exit, the next launch shows a recovery banner and a **Recoverable Drafts** card in Archive & Privacy so you can **Preview**, **Recover & save**, or **Discard** each draft. Recovery keeps the original meeting ID and timestamp, notes any gaps, never mirrors or uploads implicitly, and never restarts capture or runs a summary automatically. Normal save and discard delete stale checkpoints.
 
 **Pause** stops both inputs immediately. With transcript saving enabled, audio already collected can finish transcription using the configured speech service. You can resume without waiting. Late text stays in the original meeting in speech order and does not trigger a new automatic answer. Saving while paused waits up to eight seconds for pending speech. If a paused save times out, its copy is marked incomplete and a later save can include the remaining text.

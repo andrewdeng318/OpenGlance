@@ -109,7 +109,7 @@ Follow the [board](https://github.com/users/andrewdeng318/projects/5/views/1) fr
 
 [#85](https://github.com/andrewdeng318/OpenGlance/issues/85) · [Take private notes and mark moments](docs/guide.md#private-meeting-notes). Revisit a turn and choose personal additions to a local recap preview.
 
-[#83](https://github.com/andrewdeng318/OpenGlance/issues/83) · [Recover unfinished meeting drafts](docs/guide.md#recover-unfinished-drafts) after an unexpected exit with retention-scoped atomic checkpoints, gap indicators, and local-only preview/recover/discard controls.
+[#83](https://github.com/andrewdeng318/OpenGlance/issues/83) · [Recover unfinished meeting drafts](docs/guide.md#recover-unfinished-drafts) after an unexpected exit. Transcript turns, private notes and answers trigger local checkpoints as the meeting progresses. Preview the latest saved content and gaps before recovering or discarding a draft.
 
 [#82](https://github.com/andrewdeng318/OpenGlance/issues/82) · [Replay meeting audio](docs/guide.md#replay-meeting-audio) from a turn or recap citation. Keep a recording only when explicitly selected and delete it independently of the text.
 

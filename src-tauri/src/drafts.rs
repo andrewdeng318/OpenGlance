@@ -1,7 +1,7 @@
 use crate::{
     annotations, archive, context, series,
     state::{
-        AnswerRecord, AppState, ArchiveOutcome, ArchiveStatus, SessionPhase, SessionRecord,
+        AnswerRecord, AppState, ArchiveOutcome, ArchiveStatus, RuntimeInner, SessionPhase, SessionRecord,
         Settings, SnapshotArchiveMode, SnapshotRecord, TranscriptSegment, TranscriptionIssue,
     },
 };
@@ -166,14 +166,8 @@ fn snapshot_mode_rank(mode: &SnapshotArchiveMode) -> u8 {
     }
 }
 
-fn checkpoint_key(
-    session: &SessionRecord,
-    settings: &Settings,
-    series_link: Option<&(Uuid, String)>,
-    mounted_title: Option<&str>,
-    mounted_source_ids: &[String],
-    has_audio: bool,
-) -> String {
+pub(crate) fn checkpoint_key(session: &SessionRecord, guard: &RuntimeInner) -> String {
+    let settings = guard.live();
     let mut hasher = DefaultHasher::new();
     session.session_id.hash(&mut hasher);
     session.segments.len().hash(&mut hasher);
@@ -187,7 +181,13 @@ fn checkpoint_key(
         last.content.len().hash(&mut hasher);
         format!("{:?}", last.status).hash(&mut hasher);
     }
+    for answer in &session.answers {
+        answer.pinned.hash(&mut hasher);
+    }
     session.snapshots.len().hash(&mut hasher);
+    for snapshot in &session.snapshots {
+        std::mem::discriminant(&snapshot.status).hash(&mut hasher);
+    }
     session.annotations.len().hash(&mut hasher);
     session.speaker_names.len().hash(&mut hasher);
     session.speaker_names.iter().for_each(|(k, v)| {
@@ -200,10 +200,13 @@ fn checkpoint_key(
     format!("{:?}", settings.snapshot_archive_mode).hash(&mut hasher);
     settings.export_json.hash(&mut hasher);
     settings.export_markdown.hash(&mut hasher);
-    series_link.map(|(id, title)| (*id, title.as_str())).hash(&mut hasher);
-    mounted_title.hash(&mut hasher);
-    mounted_source_ids.hash(&mut hasher);
-    has_audio.hash(&mut hasher);
+    guard.series_link.hash(&mut hasher);
+    if let Some(mounted) = &guard.mounted_context {
+        mounted.title.hash(&mut hasher);
+        mounted.pack_id.hash(&mut hasher);
+        mounted.source_ids.hash(&mut hasher);
+    }
+    guard.playback.is_some().hash(&mut hasher);
     format!("{}:{:016x}", session.session_id, hasher.finish())
 }
 
@@ -230,7 +233,7 @@ pub fn checkpoint_in_dir(
         return Err("Invalid session ID.".into());
     }
     if !should_checkpoint(session, settings) {
-        let _ = remove_in_dir(dir, &session.session_id);
+        remove_in_dir(dir, &session.session_id)?;
         return Ok(false);
     }
 
@@ -294,7 +297,7 @@ pub fn checkpoint_in_dir(
         || !filtered.snapshots.is_empty()
         || !notes.is_empty();
     if !has_content {
-        let _ = remove_in_dir(dir, &session.session_id);
+        remove_in_dir(dir, &session.session_id)?;
         return Ok(false);
     }
 
@@ -416,15 +419,23 @@ pub fn recover_in_dir(
 }
 
 pub async fn maybe_checkpoint(app: &AppHandle, state: &Arc<AppState>) {
+    checkpoint_current(state, || drafts_dir(app)).await;
+}
+
+async fn checkpoint_current(state: &AppState, directory: impl FnOnce() -> Result<PathBuf, String>) {
     let _draft_guard = state.draft_lock.lock().await;
     let payload = {
         let guard = state.inner.lock().await;
         if !matches!(guard.session_phase, SessionPhase::Active | SessionPhase::Paused) {
             return;
         }
-        let Some(session) = guard.current_session.clone() else {
+        let Some(session) = guard.current_session.as_ref() else {
             return;
         };
+        let key = checkpoint_key(session, &guard);
+        if guard.last_draft_key.as_deref() == Some(key.as_str()) {
+            return;
+        }
         let settings = guard.live().clone();
         let series_link = guard.series_link.clone();
         let mounted_title = guard.mounted_context.as_ref().map(|m| m.title.clone());
@@ -440,20 +451,9 @@ pub async fn maybe_checkpoint(app: &AppHandle, state: &Arc<AppState>) {
             })
             .unwrap_or_default();
         let has_audio = guard.playback.is_some();
-        let key = checkpoint_key(
-            &session,
-            &settings,
-            series_link.as_ref(),
-            mounted_title.as_deref(),
-            &mounted_source_ids,
-            has_audio,
-        );
-        if guard.last_draft_key.as_deref() == Some(key.as_str()) {
-            return;
-        }
         (
             key,
-            session,
+            session.clone(),
             settings,
             series_link,
             mounted_title,
@@ -463,7 +463,7 @@ pub async fn maybe_checkpoint(app: &AppHandle, state: &Arc<AppState>) {
     };
     let (key, session, settings, series_link, mounted_title, mounted_source_ids, has_audio) =
         payload;
-    let Ok(dir) = drafts_dir(app) else {
+    let Ok(dir) = directory() else {
         return;
     };
     if checkpoint_in_dir(
@@ -715,6 +715,66 @@ mod tests {
         assert!(!checkpoint_in_dir(&drafts, &rec, &settings, None, None, &[], false, Utc::now()).unwrap());
         assert!(list_in_dir(&drafts, None).is_empty());
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn active_checkpoint_survives_exit_without_a_pause_or_end() {
+        const CHILD: &str = "OPENGLANCE_TEST_DRAFT_CHILD";
+        if let Some(root) = std::env::var_os(CHILD) {
+            let drafts = PathBuf::from(root).join("drafts");
+            let state = AppState::new(Settings::default());
+            let mut session = synthetic_session();
+            let answer = session.answers.pop().unwrap();
+            let id = session.session_id.clone();
+            {
+                let mut guard = state.inner.lock().await;
+                guard.session_phase = SessionPhase::Active;
+                guard.current_session = Some(session);
+            }
+            let directory = || Ok(drafts.clone());
+            checkpoint_current(&state, directory).await;
+            assert_eq!(preview_in_dir(&drafts, &id, None).unwrap().segments.len(), 1);
+
+            // A manual save removes the checkpoint. An unchanged refresh must leave it gone.
+            remove_in_dir(&drafts, &id).unwrap();
+            checkpoint_current(&state, directory).await;
+            assert!(list_in_dir(&drafts, None).is_empty());
+            state.inner.lock().await.current_session.as_mut().unwrap().answers.push(answer);
+            checkpoint_current(&state, directory).await;
+            state.inner.lock().await.current_session.as_mut().unwrap().answers[0].pinned = true;
+            checkpoint_current(&state, directory).await;
+            assert!(preview_in_dir(&drafts, &id, None).unwrap().answers[0].pinned);
+
+            state.inner.lock().await.settings.save_transcripts = false;
+            checkpoint_current(&state, directory).await;
+            // Exit the isolated test process without unwinding or ending the meeting.
+            std::process::exit(73);
+        }
+
+        let root = temp_root("process");
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "drafts::tests::active_checkpoint_survives_exit_without_a_pause_or_end"])
+            .env(CHILD, &root)
+            .status().unwrap();
+        assert_eq!(status.code(), Some(73));
+        let drafts = root.join("drafts");
+        let sessions = root.join("sessions");
+        fs::create_dir_all(&sessions).unwrap();
+        let found = list_in_dir(&drafts, None);
+        assert_eq!(found.len(), 1);
+        let id = &found[0].session_id;
+        let preview = preview_in_dir(&drafts, id, None).unwrap();
+        assert!(preview.segments.is_empty());
+        assert!(preview.summary.gaps.contains(&DraftGap::TranscriptsOmitted));
+        assert!(preview.answers[0].pinned);
+        let saved = recover_in_dir(&sessions, &drafts, id, &Settings::default(), None).unwrap();
+        assert_eq!(saved.status, ArchiveStatus::Saved);
+        let archive::SavedDetail::Json(record) = archive::read_session_in_dir(&sessions, id).unwrap()
+            else { panic!("expected restored record") };
+        assert!(record.segments.is_empty());
+        assert!(record.answers[0].pinned);
+        assert!(list_in_dir(&drafts, None).is_empty());
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
