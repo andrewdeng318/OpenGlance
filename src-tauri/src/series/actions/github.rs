@@ -378,18 +378,21 @@ mod tests {
                 series_id,
                 evidence_revision: data.revision,
                 revision: lib.revision,
-                change: Some(actions::Change::Put {
-                    id: None,
-                    fields: actions::Fields {
-                        title: "Prepare demo".into(),
-                        status: actions::Status::Blocked,
-                        owner: Some("Kai".into()),
-                        reason: Some("Private blocker".into()),
-                        due: None,
-                    },
-                    keys: [data.items[0].key.clone()].into(),
-                    repair_sources: false,
-                }),
+                change: Some(
+                    serde_json::from_value(json!({
+                        "kind": "put",
+                        "id": null,
+                        "fields": {
+                            "title": "Prepare demo",
+                            "status": "blocked",
+                            "owner": "Kai",
+                            "reason": "Private blocker",
+                            "due": null
+                        },
+                        "keys": [data.items[0].key]
+                    }))
+                    .unwrap(),
+                ),
             },
         )
         .unwrap();
@@ -519,6 +522,38 @@ mod tests {
             req.revision = board.revision.unwrap();
         }
         server.join().unwrap();
+
+        // The confirmed adoption uses the same local action command as the dialog.
+        let adopt = || Request {
+            series_id,
+            evidence_revision: req.evidence_revision.clone(),
+            revision: Some(req.revision),
+            change: Some(
+                serde_json::from_value(json!({
+                    "kind": "put",
+                    "id": action_id,
+                    "fields": {
+                        "title": "Prepare demo",
+                        "owner": "Kai",
+                        "due": null,
+                        "reason": null,
+                        "status": "closed"
+                    },
+                    "keys": [data.items[0].key]
+                }))
+                .unwrap(),
+            ),
+        };
+        let adopted = board(&dir, adopt()).unwrap();
+        assert!(matches!(board(&dir, adopt()), Err(reason) if reason == "stale"));
+        req.evidence_revision = adopted.evidence_revision;
+        let saved = req.read(&dir).unwrap();
+        let row = &saved.actions[&action_id];
+        assert!(row.fields.status == actions::Status::Closed);
+        assert!(row.fields.reason.is_none());
+        assert_eq!(row.github.as_ref().unwrap().number, Some(42));
+        assert_eq!(row.github.as_ref().unwrap().reference, reference);
+        assert_eq!(saved.closed_sources[&data.items[0].key], [session].into());
         fs::remove_dir_all(dir).unwrap();
     }
 }

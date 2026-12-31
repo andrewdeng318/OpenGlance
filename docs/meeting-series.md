@@ -71,7 +71,7 @@ Save the action and verify its sources. Select **GitHub** in the action footer. 
 
 Use a [fine-grained token](https://docs.github.com/en/rest/issues/issues) for just the intended repository. Creating requires Issues write access. Refresh needs Issues read access. The token is cleared after use and never stored with the project. Confirm once to create an issue on github.com. The link remains with the local action. Deleting a local record does not delete anything on GitHub.
 
-Refresh reads completion status only. A difference offers **Keep local** or **Adopt GitHub status**. Adopting updates only the local action, and closing a blocked action clears its local blocker. Refresh before adopting to check for recent changes. No background sync runs.
+Refresh reads completion status only. A difference offers **Keep local** or **Adopt GitHub status**. Adopting updates only the local action, and closing a blocked action clears its local blocker. The saved issue link stays in place. Adoption makes no further GitHub request. If the local action changed while the dialog was open, reload it before trying again. Refresh before adopting to check for recent changes. No background sync runs.
 
 If GitHub rejects creation or a connection cannot be established, the dialog keeps your destination and refreshes the preview. Check the saved details, correct the problem, enter the token again and confirm. OpenGlance never retries creation automatically.
 
