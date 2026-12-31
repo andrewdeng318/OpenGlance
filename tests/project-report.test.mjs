@@ -307,3 +307,36 @@ test('current presets show the next seven local days once in deadline order with
   assert.equal(preset(),null);
   assert.equal(projectReport('North',data,project('South').board,today,today,en,today,true),null);
 });
+
+test('owner totals count cited work once across meetings and keep overdue work within its status', () => {
+  const {data, board} = project('North');
+  const today = '2026-12-31';
+  const {job, done} = board.actions;
+  Object.assign(job, {owner:'Sam Lee', due:'2026-12-29', blockedOn:'2026-12-28'});
+  Object.assign(done, {owner:'SAM LEE', completedOn:today});
+  board.actions.later = {...job, title:'Send agenda', status:'open', owner:null, due:'2027-01-02',
+    keys:['later'], coveredSources:{later:['North1','North2']}};
+  const report = (tr=en) => projectReport('North',data,board,'2026-12-28',today,tr,today,true).text;
+  const [summary,details] = report().split('\n\nDecisions\n');
+  assert.match(summary,/Tracked actions by owner\n- Sam Lee · 1 blocked · 1 done · including 1 overdue\n- Owner unconfirmed · 1 open/);
+  assert.doesNotMatch(summary,/SAM LEE|South|North job|M4|North cost/);
+  assert.match(details,/North job · Sam Lee .*M2 · 2026-12-28, M3 · 2026-12-31/);
+  assert.match(details,/Send agenda · Owner unconfirmed/);
+  assert.match(report(zh=>zh),/按负责人汇总已跟踪待办\n- Sam Lee · 受阻 1 · 已完成 1 · 其中逾期 1\n- 负责人待确认 · 待跟进 1/);
+  assert.equal(projectReport('North',data,project('South').board,'2026-12-28',today,en,today,true),null);
+});
+
+test('owner totals use the report period and exclude conflicts and unverified work', () => {
+  const {data,board} = project('North');
+  const {job,done}=board.actions;
+  Object.assign(job,{title:'Pilot',owner:'Sam',due:'2026-12-28'});
+  Object.assign(done,{title:'Pilot',owner:'Rae',completedOn:'2026-12-31'});
+  const report = end => projectReport('North',data,board,'2026-12-28',end,en,'2027-01-05').text;
+  assert.doesNotMatch(report('2026-12-31'),/Tracked actions by owner/);
+  assert.match(report('2026-12-31'),/Conflicting updates\n- Pilot/);
+  done.title='Review';
+  assert.doesNotMatch(report('2026-12-29'),/Tracked actions by owner|Rae/);
+  assert.match(report('2026-12-31'),/Sam · 1 blocked\n- Rae · 1 done/);
+  job.needsRelink=true;
+  assert.doesNotMatch(report('2026-12-31'),/Tracked actions by owner/);
+});

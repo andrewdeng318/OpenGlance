@@ -30,6 +30,8 @@ Try a call with synthetic audio on a Mac. Can you record both sides without shar
 
 [#198](https://github.com/andrewdeng318/OpenGlance/issues/198) · [Draft a focused follow-up](docs/meeting-series.md#follow-up-with-one-owner) for one owner, meeting or filtered set of actions. [#203](https://github.com/andrewdeng318/OpenGlance/issues/203) narrows both the list and draft by deadline or missing dates. [#204](https://github.com/andrewdeng318/OpenGlance/issues/204) keeps action controls on visible results and preserves unsaved input while filtering. Project reports keep their full scope.
 
+[#206](https://github.com/andrewdeng318/OpenGlance/issues/206) · [Review work by owner](docs/meeting-series.md#project-reports) in a daily, weekly or custom report. Count each cited action line once and keep disputed work separate.
+
 [#192](https://github.com/andrewdeng318/OpenGlance/issues/192) · [See upcoming deliveries in reports](docs/meeting-series.md#project-reports). Today and This week include approved work due in the next seven days, with its owner and original citations. Custom dates keep their own scope.
 
 [#188](https://github.com/andrewdeng318/OpenGlance/issues/188) · [Report owner and deadline changes](docs/meeting-series.md#project-reports) between meetings, including cleared assignments. Keep the original meeting and turn citations.

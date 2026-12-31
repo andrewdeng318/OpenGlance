@@ -72,9 +72,11 @@ export function projectReport(title: string, data: Evidence, board: ActionBoard,
   function add(section: Section, text: string, refs: Ref[], due = '') {
     if (!refs.length) return;
     const key = section + ':' + normalize(text);
-    const line = lines.get(key) ?? {section, text, refs:new Set<string>(), due};
+    const existing = lines.get(key);
+    const line = existing ?? {section, text, refs:new Set<string>(), due};
     for (const ref of refs) { line.refs.add(ref.label); used.add(ref.id); }
     lines.set(key, line);
+    return !existing;
   }
 
   const items = briefItems(original, edition.comparisons);
@@ -114,6 +116,8 @@ export function projectReport(title: string, data: Evidence, board: ActionBoard,
 
   // Compare explicit values only for actions in this report. A missing value is not a disagreement.
   const status = {closed: tr('已完成','Done'), blocked: tr('受阻','Blocked'), open: tr('待跟进','Open')};
+  const byOwner = new Map<string, {name: string; open: number; blocked: number; closed: number; overdue: number}>();
+  let tracked = 0;
   const disputedTitles = new Set<string>();
   for (const [title, group] of groups) {
     const differs = (field: 'owner' | 'due' | 'status') =>
@@ -136,7 +140,16 @@ export function projectReport(title: string, data: Evidence, board: ActionBoard,
         action.status === 'blocked' && action.reason].filter(Boolean).join(' · ');
       const section = disputed ? 'conflicts' : action.status === 'closed' ? 'progress'
         : action.status === 'blocked' ? 'blockers' : soon ? 'upcoming' : 'next';
-      add(section, details, refs, action.due ?? undefined);
+      // Count the same rows the reader sees. Repeated citations and disputes add no work.
+      if (!add(section, details, refs, action.due ?? undefined) || disputed) continue;
+      const key = normalize(action.owner ?? '');
+      const totals = byOwner.get(key) ?? {
+        name:action.owner || tr('负责人待确认','Owner unconfirmed'), open:0, blocked:0, closed:0, overdue:0,
+      };
+      totals[action.status]++;
+      if (overdue) totals.overdue++;
+      byOwner.set(key, totals);
+      tracked++;
     }
   }
   // Only an approved comparison can bring an older alternative into this report.
@@ -179,6 +192,17 @@ export function projectReport(title: string, data: Evidence, board: ActionBoard,
   }
   if (!used.size) return null;
   const blocks = [tr('项目报告','Project report') + ' · ' + title + '\n' + start + ' – ' + end];
+  if (tracked > 1) {
+    const rows = [...byOwner.values()].sort((a,b) => b.blocked - a.blocked || b.overdue - a.overdue);
+    const breakdown = rows.map(({name, open, blocked, closed, overdue}) => [
+      '- ' + name,
+      blocked && tr(`受阻 ${blocked}`, `${blocked} blocked`),
+      open && tr(`待跟进 ${open}`, `${open} open`),
+      closed && tr(`已完成 ${closed}`, `${closed} done`),
+      overdue && tr(`其中逾期 ${overdue}`, `including ${overdue} overdue`),
+    ].filter(Boolean).join(' · '));
+    blocks.push([tr('按负责人汇总已跟踪待办','Tracked actions by owner'), ...breakdown].join('\n'));
+  }
   for (const section of Object.keys(sections) as Section[]) {
     const entries = [...lines.values()].filter(line => line.section === section);
     if (section === 'upcoming') {
