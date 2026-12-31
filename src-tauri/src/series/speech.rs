@@ -3,7 +3,8 @@ use super::{
     AppHandle, AppState, Arc, BTreeMap, BTreeSet, DateTime, Path, State, Utc, Uuid, WebviewWindow,
     archive, context, digest, load, visit,
 };
-use crate::state::{Settings, TranscriptSegment};
+use crate::{review::SavedMeeting, state::Settings};
+use chrono::{Datelike, Days, Local, NaiveDate};
 use serde::{Deserialize, Serialize};
 
 #[derive(Serialize)]
@@ -13,6 +14,7 @@ pub struct Hit {
     line: usize,
     digest: String,
     excerpt: String,
+    speaker: Option<String>,
     timestamp: DateTime<Utc>,
     markdown: bool,
 }
@@ -30,15 +32,15 @@ impl Quote {
         self,
         dir: &Path,
         session_id: &str,
-        turns: &[TranscriptSegment],
+        saved: &SavedMeeting,
     ) -> Result<(), String> {
         let id = Uuid::parse_str(session_id).map_err(|_| "stale")?;
-        let turn = self
+        let (started, turn, speaker) = self
             .line
             .checked_sub(1)
-            .and_then(|n| turns.get(n))
+            .and_then(|n| saved.spoken_turn(n))
             .ok_or("stale")?;
-        if digest(&(id, turn)) != self.digest
+        if digest(&(id, started, turn, speaker)) != self.digest
             || load(dir)?.members.get(&id) != Some(&self.series_id)
         {
             return Err("stale".into());
@@ -54,14 +56,72 @@ pub(crate) fn allowed(settings: &Settings) -> Result<(), String> {
     Ok(())
 }
 
+struct Filters<'a> {
+    dates: Option<std::ops::RangeInclusive<NaiveDate>>,
+    speaker: Option<&'a str>,
+    words: Vec<&'a str>,
+}
+
+fn filters(query: &str, today: NaiveDate) -> Result<Filters<'_>, String> {
+    let mut rest = query.trim();
+    let mut dates = None;
+    if let Some(("meeting" | "会议", value)) = rest.split_once([':', '：']) {
+        let (when, topic) = value
+            .trim_start()
+            .split_once(char::is_whitespace)
+            .unwrap_or((value.trim(), ""));
+        rest = topic.trim_start();
+        let day = |date| date..=date;
+        dates = Some(match when {
+            "today" | "今天" => day(today),
+            "yesterday" | "昨天" => day(today.pred_opt().ok_or("invalid")?),
+            "this-week" | "本周" | "last-week" | "上周" => {
+                let offset = today.weekday().num_days_from_monday() as u64
+                    + if matches!(when, "last-week" | "上周") {
+                        7
+                    } else {
+                        0
+                    };
+                let first = today.checked_sub_days(Days::new(offset)).ok_or("invalid")?;
+                first..=first.checked_add_days(Days::new(6)).ok_or("invalid")?
+            }
+            _ if when.len() == 10 => {
+                day(NaiveDate::parse_from_str(when, "%Y-%m-%d").map_err(|_| "invalid")?)
+            }
+            _ => return Err("invalid".into()),
+        });
+    }
+    let mut speaker = None;
+    if let Some(label) = rest.strip_prefix('@') {
+        let (name, topic) = label.split_once([':', '：']).unwrap_or((label, ""));
+        if name.trim().is_empty() {
+            return Err("invalid".into());
+        }
+        speaker = Some(name.trim());
+        rest = topic;
+    }
+    Ok(Filters {
+        dates,
+        speaker,
+        words: rest.split_whitespace().collect(),
+    })
+}
+
 fn excerpt(text: &str, words: &[&str]) -> Option<String> {
     let safe = context::redact_secrets(text.trim()).0;
-    let lower = safe.to_lowercase();
-    let first = lower.find(words[0])?;
-    if !words[1..].iter().all(|word| lower.contains(word)) {
+    if safe.is_empty() {
         return None;
     }
-    let offset = lower[..first].chars().count().saturating_sub(60);
+    let offset = if let Some((first, rest)) = words.split_first() {
+        let lower = safe.to_lowercase();
+        let start = lower.find(first)?;
+        if !rest.iter().all(|word| lower.contains(word)) {
+            return None;
+        }
+        lower[..start].chars().count().saturating_sub(60)
+    } else {
+        0
+    };
     let mut chars = safe.chars().skip(offset);
     let mut sample: String = chars.by_ref().take(220).collect();
     if offset > 0 {
@@ -84,7 +144,7 @@ fn search(
         return Err("invalid".into());
     }
     let normalized = query.to_lowercase();
-    let words: Vec<_> = normalized.split_whitespace().collect();
+    let filter = filters(&normalized, Local::now().date_naive())?;
     let lib = load(dir)?;
     let ids: BTreeSet<_> = lib
         .members
@@ -97,23 +157,43 @@ fn search(
     let mut by_meeting = BTreeMap::new();
     visit(dir, &ids, |id, started, ended, detail| {
         by_meeting.remove(&id);
-        if !ended {
+        if !ended
+            || filter
+                .dates
+                .as_ref()
+                .is_some_and(|days| !days.contains(&started.with_timezone(&Local).date_naive()))
+        {
             return;
         }
-        let (turns, markdown) = match detail {
-            archive::SavedDetail::Json(record) => (record.segments, false),
-            archive::SavedDetail::Markdown(raw) => (crate::chapters::markdown_turns(&raw), true),
+        let (turns, speakers, markdown) = match detail {
+            archive::SavedDetail::Json(record) => (record.segments, record.speaker_names, false),
+            archive::SavedDetail::Markdown(raw) => {
+                let parsed = crate::chapters::markdown_transcript(&raw);
+                (parsed.turns, parsed.speakers.into_iter().collect(), true)
+            }
         };
         let hits: Vec<_> = turns
             .iter()
             .enumerate()
             .rev()
             .filter_map(|(n, turn)| {
-                let excerpt = excerpt(&turn.text, &words)?;
+                // Only explicit labels count. A channel or a name in the text is not attribution.
+                let name = speakers.get(&turn.segment_id).map(String::as_str);
+                let speaker = name
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(|s| context::redact_secrets(s).0);
+                if let Some(expected) = filter.speaker
+                    && speaker.as_deref()?.to_lowercase() != expected
+                {
+                    return None;
+                }
+                let excerpt = excerpt(&turn.text, &filter.words)?;
                 Some(Hit {
                     session_id: id,
                     line: n + 1,
-                    digest: digest(&(id, turn)),
+                    digest: digest(&(id, started, turn, name)),
+                    speaker,
                     excerpt,
                     timestamp: turn.timestamp,
                     markdown,
@@ -163,7 +243,7 @@ pub async fn search_series_speech(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::{ModelMode, SessionRecord};
+    use crate::state::{ModelMode, SessionRecord, TranscriptSegment};
     use std::fs;
 
     #[test]
@@ -194,6 +274,9 @@ mod tests {
                     timestamp: record.started_at,
                 });
             }
+            record
+                .speaker_names
+                .insert(record.segments[1].segment_id.clone(), "Sam Lee".into());
             let id = Uuid::parse_str(&record.session_id).unwrap();
             library.members.insert(id, parent);
             if parent == project {
@@ -214,7 +297,24 @@ mod tests {
         let hits = search(&dir, project, &ids, "设备 replacement").unwrap();
         assert_eq!(hits.len(), 2);
         assert_eq!(hits.iter().filter(|h| h.markdown).count(), 1);
+        let day = hits[0].timestamp.with_timezone(&Local).date_naive();
+        assert_eq!(
+            search(&dir, project, &ids, &format!("会议：{day} @SAM Lee：设备"))
+                .unwrap()
+                .len(),
+            2
+        );
+        assert_eq!(search(&dir, project, &ids, "@sam lee").unwrap().len(), 2);
+        for term in [
+            "@Sam",
+            "@system_audio",
+            "@Sam Lee: Introduction",
+            "meeting:1999-05-01",
+        ] {
+            assert!(search(&dir, project, &ids, term).unwrap().is_empty());
+        }
         for hit in hits {
+            assert_eq!(hit.speaker.as_deref(), Some("Sam Lee"));
             assert!(ids.contains(&hit.session_id));
             assert_eq!(hit.line, 2);
             let id = hit.session_id.to_string();
@@ -224,16 +324,56 @@ mod tests {
                 line: hit.line,
                 digest: hit.digest.clone(),
             };
-            quote().verify(&dir, &id, saved.typed_turns()).unwrap();
-            let mut changed = saved.typed_turns().to_vec();
-            changed[1].text = "Revised".into();
-            assert!(quote().verify(&dir, &id, &changed).is_err());
+            quote().verify(&dir, &id, &saved).unwrap();
+            let (started, turn, name) = saved.spoken_turn(1).unwrap();
+            let mut changed = turn.clone();
+            changed.text = "Revised".into();
+            for stale in [
+                digest(&(hit.session_id, started, &changed, name)),
+                digest(&(hit.session_id, started, turn, "Sam Lee Jr")),
+                digest(&(
+                    hit.session_id,
+                    started + chrono::Duration::days(1),
+                    turn,
+                    name,
+                )),
+            ] {
+                assert!(
+                    Quote {
+                        digest: stale,
+                        ..quote()
+                    }
+                    .verify(&dir, &id, &saved)
+                    .is_err()
+                );
+            }
             library.members.insert(hit.session_id, other);
             super::super::save(&dir, &mut library).unwrap();
-            assert!(quote().verify(&dir, &id, saved.typed_turns()).is_err());
+            assert!(quote().verify(&dir, &id, &saved).is_err());
         }
         assert!(search(&dir, project, &ids, "设备").is_err());
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn filters_meetings_by_local_calendar_week_then_speaker_and_topic() {
+        let friday = NaiveDate::from_ymd_opt(2027, 1, 1).unwrap();
+        let last = filters("meeting:last-week @sam lee: pilot", friday).unwrap();
+        assert_eq!(last.speaker, Some("sam lee"));
+        assert_eq!(last.words, ["pilot"]);
+        assert_eq!(
+            last.dates.unwrap(),
+            friday - Days::new(11)..=friday - Days::new(5)
+        );
+        assert!(
+            filters("会议：本周 @李明", friday)
+                .unwrap()
+                .dates
+                .unwrap()
+                .contains(&friday)
+        );
+        assert!(filters("meeting:2027-02-29", friday).is_err());
+        assert!(filters("@: pilot", friday).is_err());
     }
 
     #[test]

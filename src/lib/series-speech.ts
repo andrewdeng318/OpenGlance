@@ -11,6 +11,7 @@ interface SpeechHit {
   line: number;
   digest: string;
   excerpt: string;
+  speaker: string | null;
   timestamp: string;
   markdown: boolean;
 }

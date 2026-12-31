@@ -1316,7 +1316,7 @@ async fn read_saved_session(
         let dir = archive::sessions_dir(&app)?;
         let saved = review::open(&dir, &session_id)?;
         if let Some(quote) = quote {
-            quote.verify(&dir, &session_id, saved.typed_turns())?;
+            quote.verify(&dir, &session_id, &saved)?;
         }
         Ok::<_, String>(saved)
     }).await.map_err(|err| err.to_string())??;

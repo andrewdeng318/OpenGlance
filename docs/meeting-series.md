@@ -75,7 +75,11 @@ Editing a linked pack excludes it from automatic selection until you compare the
 
 In **Search & ask**, enter `transcript:replacement devices` or `原话：替换设备` in the search field and press Enter. All words must occur in the same turn. Search covers completed meetings in this series, including ones without a recap. It reads saved JSON or OpenGlance Markdown transcripts locally and requires both **Save transcripts** and **Save answers**. It creates no index and keeps the excerpts out of model requests, briefs and answer history.
 
-The latest three matches per meeting appear first, up to 30 across the series. Select a meeting and turn number to open the source. When a local recording has a matching time marker, the player moves there without starting playback. If the meeting moved or the turn changed, reopen the series and search again. Clear the field to return to notes and files.
+To find what someone said, enter `transcript:@Sam Lee` or `原话：@李明`. Use the full saved name, including spaces. Matching ignores case. Add a colon and topic to narrow it down, as in `transcript:@Sam Lee: pilot`. A name mentioned in the text or shown only as a channel does not count. JSON speaker labels and Markdown names beside the time qualify.
+
+To search by date, put the meeting filter first. Try `transcript:meeting:2026-12-08`, `transcript:meeting:last-week @Sam Lee: pilot` or `原话：会议：上周 @李明：试点`. The filter uses the local day the meeting started. You can use `today`, `yesterday`, `this-week` or `last-week` (今天, 昨天, 本周 or 上周). Weeks run Monday through Sunday. Both the name and topic are optional with a date.
+
+The latest three matches per meeting appear first, up to 30 across the series. Select a meeting and turn number to open the source. When a local recording has a matching time marker, the player moves there without starting playback. If the meeting moved or its start time, speaker or cited turn changed, reopen the series and search again. Clear the field to return to notes and files.
 
 ### Compare meeting notes and files
 

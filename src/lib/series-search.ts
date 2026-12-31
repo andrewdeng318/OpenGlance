@@ -97,14 +97,16 @@ export function mountSearch(root: HTMLElement, { id, data, local, tr, names, hea
         const time = hit.markdown ? hit.timestamp.slice(11,19)+' UTC' : new Date(hit.timestamp).toLocaleTimeString('en-GB');
         return `<article><span>${esc(hit.excerpt)}</span>
           <div class="es-source"><button type="button" class="es-link" data-do="speech:${esc(hit.sessionId)}"
-            data-line="${hit.line}" data-digest="${esc(hit.digest)}">M${n+1} · ${name}${when && name !== when ? ' · '+when : ''} · T${hit.line} · ${esc(time)}</button></div></article>`;
-      }).join('') || `<p class="quiet">${tr('没有匹配的原话，请尝试其他关键词。','No matching speech. Try other words.')}</p>`;
+            data-line="${hit.line}" data-digest="${esc(hit.digest)}">M${n+1} · ${name}${when && name !== when ? ' · '+when : ''} · T${hit.line}${hit.speaker ? " · "+esc(hit.speaker) : ""} · ${esc(time)}</button></div></article>`;
+      }).join('') || `<p class="quiet">${tr('没有匹配的原话，请检查姓名、会议日期或关键词。','No matching speech. Check the full name, date or topic.')}</p>`;
       results.scrollTop = 0;
     } catch (error) {
       if (!current()) return;
       tools.textContent = String(error) === 'disabled'
         ? tr('原话搜索需要开启保存转写和保存回答。','Speech search requires saving transcripts and answers.')
-        : tr('无法读取本机转写，请重新打开系列。','Could not read transcripts. Reopen this series.');
+        : String(error) === 'invalid'
+          ? tr('请检查日期或姓名，例如 原话：会议：上周 @李明：试点','Check the date or name. Try transcript:meeting:last-week @Sam Lee: pilot')
+          : tr('无法读取本机转写，请重新打开系列。','Could not read transcripts. Reopen this series.');
     }
   }
 
@@ -143,8 +145,8 @@ export function mountSearch(root: HTMLElement, { id, data, local, tr, names, hea
       results.replaceChildren();
       tools.setAttribute('role', 'status');
       tools.textContent = words
-        ? tr('按回车搜索本系列原话，仅在本机查找，不发送给模型。','Press Enter to search this series on this device. Speech stays out of model requests.')
-        : tr('输入原话关键词，按回车搜索。','Enter spoken words, then press Enter.');
+        ? tr('回车在本机搜索，不发送给模型。可按日期和姓名筛选，如 原话：会议：上周 @李明：试点','Press Enter to search locally without a model. Try transcript:meeting:last-week @Sam Lee: pilot')
+        : tr('输入关键词、@姓名 或 会议：上周，按回车搜索。','Enter words, @Full Name or meeting:last-week and press Enter.');
       return;
     }
     tools.removeAttribute('role');

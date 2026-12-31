@@ -56,11 +56,23 @@ pub struct SavedMeeting {
 }
 
 impl SavedMeeting {
-    pub(crate) fn typed_turns(&self) -> &[crate::state::TranscriptSegment] {
-        match &self.detail {
-            SavedDetail::Json(record) => &record.segments,
-            SavedDetail::Markdown(_) => &self.markdown.turns,
-        }
+    pub(crate) fn spoken_turn(&self, index: usize) -> Option<(
+        chrono::DateTime<chrono::Utc>, &crate::state::TranscriptSegment, Option<&str>,
+    )> {
+        let (started, turn, speaker) = match &self.detail {
+            SavedDetail::Json(record) => {
+                record.ended_at?;
+                let turn = record.segments.get(index)?;
+                (record.started_at, turn, record.speaker_names.get(&turn.segment_id))
+            }
+            SavedDetail::Markdown(raw) => {
+                let summary = archive::parse_markdown_summary(raw)?;
+                summary.ended_at?;
+                let turn = self.markdown.turns.get(index)?;
+                (summary.started_at, turn, self.markdown.speakers.get(&turn.segment_id))
+            }
+        };
+        Some((started, turn, speaker.map(String::as_str)))
     }
 }
 
