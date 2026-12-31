@@ -1,5 +1,5 @@
 mod catch_up;
-mod lookup;
+pub(crate) mod lookup;
 pub(crate) mod live_cues;
 
 use crate::credentials::load_api_key_internal;

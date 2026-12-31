@@ -104,6 +104,12 @@ Closing a window hides it. Use the Dock icon to return to the meeting or prefere
 
 **Save** writes the current meeting and keeps it open. **Save & End** opens the saved record in Archive & Privacy. Use **Back to meetings** to reopen a different record. A failed local write leaves the meeting paused for retry.
 
+### Search this transcript
+
+In **Ask about this meeting**, select **Transcript only** or the option including the transcript. Enter `/recall pilot budget` or `/查发言 试点预算`. The search checks only this saved transcript and returns up to three excerpts. JSON results link to the original turn. OpenGlance Markdown results use the printed UTC time. Verify names and wording against the source.
+
+Enable both **Save transcripts** and **Save answers** to add the result to the local review. This command uses no model, even when the default destination is in the cloud. **Notes only** excludes the transcript. Use `/find` in a live meeting to search attached materials. Ordinary follow-up questions keep the selected model and confirmation settings.
+
 ## Recover unfinished drafts
 
 While a meeting is active or paused, OpenGlance atomically checkpoints only the content permitted by your retention controls into private local storage (`drafts/` inside the app data directory, owner-only permissions). Live-only meetings and meetings with archiving disabled leave no draft. Audio recordings and snapshot images are never implicitly saved into a draft.

@@ -4,12 +4,12 @@ use super::{AiRequestStatus, AnswerRecord, SessionPhase, Utc, Uuid};
 use crate::state::{Language, RuntimeInner, SessionRecord};
 
 #[derive(Debug, PartialEq)]
-pub(super) enum Query<'a> {
+pub(crate) enum Query<'a> {
     Materials(&'a str),
     Transcript(&'a str),
 }
 
-pub(super) fn topic(question: &str) -> Option<Query<'_>> {
+pub(crate) fn topic(question: &str) -> Option<Query<'_>> {
     let command = question.strip_prefix(['/', '／'])?;
     for (en, zh, from_call) in [("find", "查资料", false), ("recall", "查发言", true)] {
         let rest = if let Some(tail) = command.strip_prefix(zh) {

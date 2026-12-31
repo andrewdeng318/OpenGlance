@@ -261,6 +261,23 @@ test('leaving a review preserves the draft only for that revision and drops clou
   assert.equal(open().question, '');
 });
 
+test('saved lookup never grants cloud consent and normal questions still require it', async () => {
+  const { open, sent } = fixture();
+  const panel = open();
+  for (const question of ['/recall pilot', '／查发言：试点', '/find budget']) {
+    panel.question = question;
+    await panel.click('review-ask');
+    assert.equal(sent.at(-1)?.action.question, question);
+    assert.equal(sent.at(-1).cloudConfirmed, false);
+    assert.doesNotMatch(panel.html('en'), /id="review-confirm"/);
+  }
+  panel.question = 'What did we decide?';
+  await panel.click('review-ask');
+  assert.equal(sent.length, 3);
+  assert.match(panel.html('en'), /id="review-confirm"/);
+  await panel.click('review-cancel');
+});
+
 test('only nonempty rows from the matching transcript can become evidence links', () => {
   const { open, detail, settings } = fixture();
   detail.review.summary = '<img src=x> [T1] [T2] [T0] [T999]';

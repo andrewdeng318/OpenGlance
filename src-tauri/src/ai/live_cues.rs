@@ -182,7 +182,7 @@ pub(super) fn passages(mount: &MountedContext, topic: &str) -> Vec<String> {
     rank_passages(topic, rows)
 }
 
-pub(super) fn rank_passages<'a>(
+pub(crate) fn rank_passages<'a>(
     topic: &str,
     rows: impl Iterator<Item = (String, &'a str)>,
 ) -> Vec<String> {

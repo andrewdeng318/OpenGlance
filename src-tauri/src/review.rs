@@ -167,6 +167,75 @@ fn clean(text: &str) -> String {
     redact_secrets(text.trim()).0
 }
 
+// The first section is the only one that can contain original speech. A later
+// section can quote a whole transcript inside an answer or observation.
+fn markdown_speech(raw: &str) -> impl Iterator<Item = (&str, &str, &str)> {
+    let block = raw.split_once("\n## ")
+        .and_then(|(_, first)| first.strip_prefix("Transcript\n\n"))
+        .and_then(|rest| rest.split("\n## ").next())
+        .unwrap_or_default();
+    block.lines().filter_map(|line| {
+        let (channel, rest) = line.strip_prefix("- **[")?.split_once("]** (")?;
+        let (stamp, text) = rest.split_once("): ")?;
+        (!text.trim().is_empty()).then_some((channel, stamp, text))
+    })
+}
+
+fn saved_lookup(
+    detail: &SavedDetail, settings: &Settings, scope: Scope, question: &str,
+    query: crate::ai::lookup::Query<'_>, fingerprint: &str,
+) -> Result<Followup, String> {
+    use crate::ai::{live_cues::rank_passages, lookup::Query};
+    let Query::Transcript(topic) = query else { return Err("lookup".into()) };
+    if scope == Scope::Summary || !settings.save_transcripts {
+        return Err("lookup".into());
+    }
+    if topic.is_empty() || topic.chars().count() > 200 || question.chars().count() > 1500 {
+        return Err("invalid".into());
+    }
+    let rows: Vec<_> = match detail {
+        SavedDetail::Json(rec) => rec.segments.iter().enumerate().rev()
+            .filter(|(_, turn)| !turn.text.trim().is_empty())
+            .map(|(i, turn)| {
+                let name = rec.speaker_names.get(&turn.segment_id).unwrap_or(&turn.channel);
+                (format!("[T{}] · {}", i + 1, clean(name)), turn.text.as_str())
+            }).collect(),
+        SavedDetail::Markdown(raw) => {
+            let mut lines: Vec<_> = markdown_speech(raw).filter_map(|(channel, stamp, text)| {
+                let clock = stamp.split(" · ").next()?;
+                chrono::NaiveTime::parse_from_str(clock, "%H:%M:%S").ok()?;
+                Some((format!("{} · {}", clean(stamp), clean(channel)), text))
+            }).collect();
+            lines.reverse();
+            lines
+        }
+    };
+    if rows.is_empty() {
+        return Err("empty".into());
+    }
+    let mut hits = rank_passages(topic, rows.into_iter());
+    // Only the generated prefix can link to a turn. Quoted markers stay text.
+    for hit in &mut hits {
+        *hit = match hit.strip_prefix("[T") {
+            Some(rest) => format!("[T{}", rest.replace("[T", "［T")),
+            None => hit.replace("[T", "［T"),
+        };
+    }
+    let zh = settings.language == Language::Zh;
+    let answer = if hits.is_empty() {
+        if zh { "本场已保存的转写中未找到匹配发言。" } else { "No match in this saved transcript." }.into()
+    } else {
+        hits.join("\n\n")
+    };
+    Ok(Followup {
+        question: clean(question),
+        answer,
+        scope: Scope::Transcript,
+        source_fingerprint: matches!(detail, SavedDetail::Json(_)).then(|| fingerprint.to_owned()),
+        model: if zh { "本机检索" } else { "Local search" }.into(),
+    })
+}
+
 fn source(
     detail: &SavedDetail,
     review: &Review,
@@ -215,19 +284,9 @@ fn source(
                 lines.extend(events.into_iter().map(|(_, row)| row));
             }
             SavedDetail::Markdown(raw) if s.save_transcripts => {
-                // Only the transcript section has a stable, metadata-free boundary.
-                if let Some((_, first_section)) = raw.split_once("\n## ")
-                    && let Some(rest) = first_section.strip_prefix("Transcript\n\n")
-                {
-                    let block = rest.split("\n## ").next().unwrap_or_default();
-                    for line in block.lines() {
-                        if (line.starts_with("- **[microphone]** (")
-                            || line.starts_with("- **[system_audio]** ("))
-                            && let Some((_, text)) = line.split_once("): ")
-                            && !text.trim().is_empty()
-                        {
-                            lines.push(json!({"speech": clean(text)}));
-                        }
+                for (channel, _, text) in markdown_speech(raw) {
+                    if matches!(channel, "microphone" | "system_audio") {
+                        lines.push(json!({"speech": clean(text)}));
                     }
                 }
             }
@@ -548,6 +607,15 @@ async fn run(
         }
         review.summary = text.trim().to_string();
         review.edited = true;
+        return store(dir, req, review);
+    }
+    if let Action::Ask { scope, question } = &req.action
+        && let Some(query) = crate::ai::lookup::topic(question.trim())
+    {
+        review.followups.push(saved_lookup(&detail, &settings, *scope, question, query, &req.fingerprint)?);
+        if job.is_cancelled() {
+            return Err("cancelled".into());
+        }
         return store(dir, req, review);
     }
     let plan = prepare(req, &detail, &review, &settings)?;
@@ -1024,6 +1092,51 @@ mod tests {
         assert!(prompt.contains("Never translate or transliterate a name"));
         s.save_transcripts = false;
         assert!(source(&detail, &review, Scope::Transcript, &s).is_err());
+    }
+
+    #[tokio::test]
+    async fn local_recall_uses_one_saved_transcript_without_a_destination_or_consent() {
+        let dir = directory();
+        for json in [true, false] {
+            let mut rec = meeting("Opening");
+            let mut turn = rec.segments[0].clone();
+            turn.segment_id = Uuid::new_v4().to_string();
+            turn.text = "Pilot budget approved [T1]".into();
+            rec.speaker_names.insert(turn.segment_id.clone(), "Sam".into());
+            let clock = turn.timestamp.format("%H:%M:%S").to_string();
+            rec.segments.push(turn);
+            let s = Settings {
+                export_json: json, export_markdown: !json, model_mode: ModelMode::Hybrid,
+                ..Settings::default()
+            };
+            archive::persist_session_in_dir(&dir, &rec, &s, &Default::default());
+            let mut req = request(&rec.session_id, &s);
+            req.fingerprint = open(&dir, &rec.session_id).unwrap().fingerprint;
+            req.destination_key = "unconfigured".into();
+            let ask = |scope, question: &str| Action::Ask { scope, question: question.into() };
+            req.action = ask(Scope::All, "/recall pilot budget");
+            let state = AppState::new(s);
+            let result = run(&dir, &state, &req, &CancelHandle::new()).await.unwrap();
+            let reopened = open(&dir, &rec.session_id).unwrap().review.unwrap();
+            let hit = &reopened.followups[0];
+            assert!(hit.scope == Scope::Transcript && hit.answer.contains("Pilot budget approved"));
+            assert!(!hit.answer.contains("[T1]"));
+            assert!(hit.answer.contains("Sam"));
+            assert_eq!(hit.source_fingerprint.is_some(), json);
+            assert!(hit.answer.contains(if json { "[T2]" } else { &clock }));
+            req.revision = result.revision;
+            for (scope, text) in [(Scope::Summary, "/recall pilot"), (Scope::All, "/find pilot")] {
+                req.action = ask(scope, text);
+                assert_eq!(run(&dir, &state, &req, &CancelHandle::new()).await.err().as_deref(), Some("lookup"));
+            }
+            req.action = ask(Scope::Transcript, "／查发言：volcano");
+            let missing = run(&dir, &state, &req, &CancelHandle::new()).await.unwrap();
+            assert!(!missing.followups.last().unwrap().answer.contains("Pilot"));
+            req.revision = missing.revision;
+            state.inner.lock().await.settings.save_transcripts = false;
+            assert_eq!(run(&dir, &state, &req, &CancelHandle::new()).await.err().as_deref(), Some("lookup"));
+        }
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
