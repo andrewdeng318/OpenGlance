@@ -66,6 +66,26 @@ pub(crate) fn devices() -> Vec<AudioDeviceInfo> {
     out
 }
 
+// The WASAPI device comparison uses native endpoint IDs. Display names can collide.
+#[cfg(windows)]
+pub(crate) fn default_changed(opened: &cpal::Device, system: bool) -> bool {
+    use cpal::platform::DeviceInner::Wasapi;
+    let host = cpal::default_host();
+    let current = if system {
+        host.default_output_device()
+    } else {
+        host.default_input_device()
+    };
+    let Some(current) = current else { return true };
+    let (Wasapi(old), Wasapi(new)) = (opened.as_inner(), current.as_inner());
+    old != new
+}
+
+#[cfg(not(windows))]
+pub(crate) fn default_changed(opened: &cpal::Device, system: bool) -> bool {
+    !system && super::default_input_changed(opened)
+}
+
 pub(crate) fn open(
     system: bool,
     preferred: Option<&str>,

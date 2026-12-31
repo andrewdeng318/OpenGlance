@@ -6,8 +6,10 @@ This development target uses the existing OpenGlance desktop views. Start with a
 
 - In **Models & Audio**, select the microphone. Windows controls microphone access for desktop apps under **Settings → Privacy & security → Microphone**. OpenGlance cannot grant access or confirm it from a macOS permission badge.
 - System audio starts off. Select **WASAPI · system playback** and choose a playback device to include the mix from all apps on that output. **Enable for this meeting** uses the default output for just that session. A microphone-only meeting skips playback. A system-only meeting skips the microphone.
-- Get consent before capturing. Check the speech destination and level meters. Recording does not silently switch to the microphone if a playback device is missing. Pause and resume to reopen the default endpoint after a device change. Recheck named devices in settings if a route has disappeared.
+- Get consent before capturing. Check the speech destination and level meters. Recording does not silently switch to the microphone if a playback device is missing. If you select **System Default**, the active call follows changes to that Windows endpoint. The microphone and enabled playback stream follow their own defaults. A named device stays pinned.
 - API keys use Windows Credential Manager. Meeting records and optional audio stay under the app data directory. The configured speech and answer services still receive the material described by the selected mode.
+
+When you switch headsets, check both level meters. A switch can leave a brief gap. The app finishes the previous utterance before processing audio at the new rate. If the new endpoint cannot open after bounded retries, check Windows settings and pause and resume the meeting. Pausing or ending stops further retries.
 
 ## Voice notes and in-app dictation
 
@@ -38,8 +40,8 @@ node node_modules/@tauri-apps/cli/tauri.js build --ci --debug --no-sign --bundle
 
 CI installs the unsigned NSIS output from `src-tauri/target/debug/bundle/nsis/` in a temporary directory on a disposable Windows runner. It compares every installed executable byte with the development build after accounting for [Tauri’s NSIS bundle marker](https://github.com/tauri-apps/tauri/blob/dev/crates/tauri-bundler/src/bundle.rs). It then starts the installed CLI to verify that a missing project grant denies access. The job does not publish artifacts or start a recording.
 
-For acceptance, install in an isolated test profile, then record a fictional two-source call. Show and hide the overlay, pause for a distinct phrase, resume and save. Reopen after restart and check both speakers and the missing paused phrase. Try a microphone-only session with playback running, then a system-only session with microphone access off. Record results and Windows version in [#97](https://github.com/andrewdeng318/OpenGlance/issues/97) without personal data.
+For acceptance, install in an isolated test profile, then record a fictional two-source call. Show and hide the overlay, pause for a distinct phrase, resume and save. Reopen after restart and check both speakers and the missing paused phrase. Change the default microphone and output separately, keeping the other route active. Repeat with a named device and confirm it stays pinned. Try a microphone-only session with playback running, then a system-only session with microphone access off. Record results and Windows version in [#97](https://github.com/andrewdeng318/OpenGlance/issues/97) without personal data.
 
 ## Limits
 
-No local Unix socket grants for the brief CLI, macOS-only calendar, app reminders, single-window snapshots, Core ML speaker helper or automatic input switching. Overlay protection depends on the capture client. Keep sensitive windows out of shared content. The runner check does not establish audio routing or interactive desktop behavior on a user device.
+No local Unix socket grants for the brief CLI, macOS-only calendar, app reminders, single-window snapshots or Core ML speaker helper. Overlay protection depends on the capture client. Keep sensitive windows out of shared content. The runner check does not establish audio routing or interactive desktop behavior on a user device.

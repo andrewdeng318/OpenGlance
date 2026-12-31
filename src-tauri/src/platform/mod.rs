@@ -59,7 +59,7 @@ pub(crate) mod system_audio;
 #[cfg(target_os = "macos")]
 pub use macos::*;
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(windows, target_os = "macos")))]
 pub(crate) fn default_input_changed(_: &cpal::Device) -> bool {
     false
 }
