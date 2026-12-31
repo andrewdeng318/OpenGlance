@@ -18,7 +18,7 @@ pnpm install --frozen-lockfile
 node node_modules/@tauri-apps/cli/tauri.js build --ci --debug --no-sign --bundles nsis -- --locked
 ```
 
-CI installs the unsigned NSIS output from `src-tauri/target/debug/bundle/nsis/` in a temporary directory on a disposable Windows runner. It compares the installed executable with the build and starts the installed CLI to verify that a missing project grant denies access. The job does not publish artifacts or start a recording.
+CI installs the unsigned NSIS output from `src-tauri/target/debug/bundle/nsis/` in a temporary directory on a disposable Windows runner. It compares every installed executable byte with the development build after accounting for [Tauri’s NSIS bundle marker](https://github.com/tauri-apps/tauri/blob/dev/crates/tauri-bundler/src/bundle.rs). It then starts the installed CLI to verify that a missing project grant denies access. The job does not publish artifacts or start a recording.
 
 For acceptance, install in an isolated test profile, then record a fictional two-source call. Show and hide the overlay, pause for a distinct phrase, resume and save. Reopen after restart and check both speakers and the missing paused phrase. Try a microphone-only session with playback running, then a system-only session with microphone access off. Record results and Windows version in [#97](https://github.com/andrewdeng318/OpenGlance/issues/97) without personal data.
 

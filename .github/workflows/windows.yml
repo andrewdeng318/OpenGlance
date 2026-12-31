@@ -6,6 +6,7 @@ on:
     paths:
       - '.github/workflows/windows.yml'
       - 'src-tauri/**'
+      - 'scripts/check-windows-install.mjs'
       - 'src/**'
       - 'pnpm-lock.yaml'
       - 'package.json'
@@ -61,9 +62,8 @@ jobs:
           $setup = Start-Process -FilePath $installers[0].FullName -ArgumentList "/S /D=$destination" -Wait -PassThru
           if ($setup.ExitCode -ne 0) { throw "Installer exited with $($setup.ExitCode)" }
           $exe = Join-Path $destination 'openglance.exe'
-          if ((Get-FileHash $exe).Hash -ne (Get-FileHash "$build/openglance.exe").Hash) {
-            throw 'Installed executable differs from the build'
-          }
+          node scripts/check-windows-install.mjs "$build/openglance.exe" $exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           # Exercise the installed binary without opening a recording session.
           $err = Join-Path $env:RUNNER_TEMP 'brief.stderr'
           $env:OPENGLANCE_GRANT = ''
