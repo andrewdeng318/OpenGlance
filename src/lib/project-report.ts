@@ -51,9 +51,10 @@ export function projectReport(title: string, data: Evidence, board: ActionBoard,
     if (blocked && blocked > end) continue;
     const completed = action.status === 'closed' && action.completedOn;
     const due = action.status !== 'closed' && action.due && includesDay(action.due);
-    // Only a report ending today carries unresolved work past its original deadline.
-    const overdue = end === today && action.status !== 'closed' && !!action.due && action.due < today;
-    const carry = overdue || due || (blocked && includesDay(blocked));
+    // Carry dated blockers until resolved. Legacy entries still rely on meetings and deadlines.
+    const current = end === today;
+    const overdue = current && action.status !== 'closed' && !!action.due && action.due < today;
+    const carry = overdue || due || (blocked && (current || includesDay(blocked)));
     const refs = action.keys.flatMap(key => (action.coveredSources[key] ?? [])
       .filter(id => open.get(key)!.delete(id) && (completed ? includesDay(completed) : carry || inRange.has(id))));
     if (!refs.length) continue;

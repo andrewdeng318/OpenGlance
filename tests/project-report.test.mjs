@@ -140,3 +140,23 @@ test('current reports carry overdue commitments until resolved and preserve earl
   board.actions.later.needsRelink = true;
   assert.doesNotMatch(generate(today, today).text, /Overdue|Send agenda/);
 });
+
+test('active blockers stay in current reports until cleared, even without a deadline or a new meeting', () => {
+  const {data, board} = project('North');
+  const job = board.actions.job;
+  job.due = null;
+  job.blockedOn = '2026-12-30';
+  board.approved.deferred.job = ['North0', 'North2', 'North3'];
+  const current = '2027-01-06';
+  const report = (start, end = current) => projectReport('North',data,board,start,end,en,current);
+  const daily = report(current);
+  assert.ok(daily);
+  assert.match(daily.text, /Blockers\n- North job · Kai · Marked blocked 2026-12-30 · Waiting for samples \[M2 · 2026-12-28\]/);
+  assert.doesNotMatch(daily.text, /Overdue|North done|North later/);
+  assert.equal(report('2027-01-05','2027-01-05'), null);
+  job.due = '2027-01-10';
+  assert.equal(report('2027-01-04').text.match(/North job/g).length, 1);
+  job.status = 'open';
+  delete job.blockedOn;
+  assert.equal(report(current), null);
+});
