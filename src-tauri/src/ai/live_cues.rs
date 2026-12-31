@@ -417,9 +417,13 @@ fn scope_markers(text: &str, retention: bool, out: &mut BTreeSet<String>) {
     }
 }
 
+mod clock;
+
 fn extract_markers(text: &str) -> BTreeSet<String> {
     let lower = text.to_lowercase();
     let mut out = BTreeSet::new();
+
+    clock::collect(&lower, &mut out);
 
     // Canonicalize weekday and relative date phrases across English and Chinese.
     for (code, needles) in [
@@ -825,10 +829,10 @@ fn marker_conflict(call: &BTreeSet<String>, src: &BTreeSet<String>) -> bool {
         return false;
     }
     // Compare only like units. Different currencies do not imply a conflict.
-    for family in ["date:", "wd:", "rel:", "num:", "cny:", "pct:", "teams:", "retention:"] {
+    for family in ["date:", "wd:", "rel:", "num:", "cny:", "pct:", "teams:", "retention:", "clock:"] {
         let c_fam: BTreeSet<_> = call.iter().filter(|m| m.starts_with(family)).collect();
         let s_fam: BTreeSet<_> = src.iter().filter(|m| m.starts_with(family)).collect();
-        if matches!(family, "teams:" | "retention:") && (c_fam.len() != 1 || s_fam.len() != 1) {
+        if matches!(family, "teams:" | "retention:" | "clock:") && (c_fam.len() != 1 || s_fam.len() != 1) {
             continue;
         }
         if !c_fam.is_empty() && !s_fam.is_empty() && c_fam.is_disjoint(&s_fam) {
@@ -910,8 +914,14 @@ pub(crate) fn suggestions(
             }
             let change = proposed_change(&row.text);
             let claim = change.as_deref().unwrap_or(&row.text);
-            let call_terms = topic_terms(claim);
-            let call_markers = extract_markers(claim);
+            let call_terms = topic_terms(&clock::subject(claim));
+            let mut call_markers = extract_markers(claim);
+            // A time mentioned in passing is not a proposal to reschedule.
+            if change.is_none() && !proposes_move(&claim.to_lowercase())
+                && (negated_change(claim) || !CHANGE_TO.iter().any(|word| claim.contains(word)))
+            {
+                call_markers.retain(|m| !m.starts_with("clock:"));
+            }
 
             // 1. Possible contradiction against an approved decision line only.
             if !call_markers.is_empty() {
@@ -1247,7 +1257,7 @@ mod tests {
             pack_updated_at: "v1".into(),
             title: "Brief".into(),
             source_label: "text".into(),
-            content: "## Decisions\n- Launch on Friday [M1]\n- 数据保留30天 [M2]".into(),
+            content: "## Decisions\n- Launch on Friday [M1]\n- Demo on Friday at 14:00 [M3]\n- 评审定在下午两点 [M4]\n- 数据保留30天 [M2]".into(),
             estimated_tokens: 20,
             redacted_count: 0,
             allow_auto_answer: false,
@@ -1260,6 +1270,8 @@ mod tests {
             ("Move the launch from Friday to", "Monday", "[M1]"),
             ("Move the launch to", "Monday", "[M1]"),
             ("Can we move the launch from Friday", "to Monday morning?", "[M1]"),
+            ("Move the demo from 2 pm", "to 3 pm", "[M3]"),
+            ("评审从下午两点", "改到下午三点半", "[M4]"),
             ("数据保留从30天", "延长到90天", "[M2]"),
         ] {
             let rows = &mut guard.current_session.as_mut().unwrap().segments;
@@ -1300,6 +1312,14 @@ mod tests {
         rows[0].text = "Launch runs from Friday".into();
         rows[1].text = "to Monday".into();
         assert!(hints(&guard).is_empty());
+        for call in ["Move the demo to 2 pm", "Demo runs from 15:00 to 16:00",
+            "Move the demo to 3 pm or 4 pm", "培训改到下午三点", "The demo ended at 16:00",
+            "Move the training on Friday to 3 pm"] {
+            let rows = &mut guard.current_session.as_mut().unwrap().segments;
+            rows[0].text.clear();
+            rows[1].text = call.into();
+            assert!(hints(&guard).is_empty(), "{call}");
+        }
     }
 
     #[test]
@@ -1320,6 +1340,20 @@ mod tests {
             "上线窗口从1月12日到1月25日", "Change the slot from Friday to Monday or Tuesday"] {
             assert!(proposed_change(line).is_none());
         }
+    }
+
+    #[test]
+    fn compare_clock_changes_without_guessing_ranges_or_missing_periods() {
+        let approved = extract_markers("Demo on Friday at 14:00");
+        for time in ["3pm", "15:30", "上午九点", "下午三点半"] {
+            assert!(marker_conflict(&extract_markers(time), &approved), "{time}");
+        }
+        for time in ["2 pm", "下午两点", "14：00", "two", "2 pm to 4 pm", "上午九点或下午三点"] {
+            assert!(!marker_conflict(&extract_markers(time), &approved), "{time}");
+        }
+        assert_eq!(extract_markers("12:30 pm"), extract_markers("12:30"));
+        assert_eq!(extract_markers("12 am"), extract_markers("00:00"));
+        assert!(proposed_change("Move the demo from 2 pm to 3 pm or 4 pm").is_none());
     }
 
     #[test]

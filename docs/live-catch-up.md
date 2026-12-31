@@ -23,6 +23,8 @@ When someone proposes moving the launch from January 12 to January 25, the hint 
 
 The same check covers pilot size and data retention. If the brief approves two teams, “expand the pilot from two teams to three teams” asks you to verify the change. “数据保留从30天延长到90天” checks the proposed 90 days against the approved retention period. Day counts need a retention cue on both sides, so a delivery estimate alone does not count. Use digits for complex quantities. The matcher also recognizes common English and Chinese number words.
 
+If the approved demo is at 14:00, “move the demo from 2 pm to 3 pm” can flag the new start time even on the same day. For Chinese, try “评审从下午两点改到下午三点半”. Use a 24-hour clock or make the morning or afternoon explicit for both times. A single time can be compared with one scheduled time. Multiple alternatives and ranges need manual review. Times use the clock as spoken, without time zone conversion. Check both quotes before updating a calendar.
+
 For a short pause, “Move the launch from Friday” followed by “to Monday” can produce one hint. The same applies to “数据保留从30天” followed by “延长到90天”. Check both captions and the time range against the quoted decision. The transcript still contains two separate turns.
 
 Only adjacent captions on the same channel up to six seconds apart qualify. The app skips pairs with mismatched speaker labels or detected overlap. A shared channel alone cannot establish who spoke. The hint expires five minutes after the first caption. A time range alone does not select a new date. Ambiguous alternatives, longer interruptions and unsupported units can still hide a change.
