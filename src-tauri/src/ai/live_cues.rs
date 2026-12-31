@@ -213,18 +213,18 @@ pub(super) fn passages(mount: &MountedContext, topic: &str) -> Vec<String> {
 }
 
 // Keep source metadata separate until the display excerpt is chosen.
-pub(super) fn rank_passages<'a, T>(
+pub(super) fn rank_passages<T, S: AsRef<str>>(
     topic: &str,
-    rows: impl Iterator<Item = (T, &'a str)>,
+    rows: impl Iterator<Item = (T, S)>,
 ) -> Vec<(T, String)> {
     if topic.is_empty() {
-        return rows.take(3).map(|(source, line)| (source, clip(line))).collect();
+        return rows.take(3).map(|(source, line)| (source, clip(line.as_ref()))).collect();
     }
     let query = ExcerptTerms::from_text(topic);
     let literal = topic.to_lowercase();
     let mut ranked = Vec::new();
     for (reference, line) in rows {
-        let clean = crate::context::redact_secrets(line).0;
+        let clean = crate::context::redact_secrets(line.as_ref()).0;
         // Overlap windows so a term crossing the display boundary is still visible.
         let mut best = None;
         for (start, _) in clean.char_indices().step_by(160) {

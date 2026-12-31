@@ -169,7 +169,7 @@ fn clean(text: &str) -> String {
 
 // The first section is the only one that can contain original speech. A later
 // section can quote a whole transcript inside an answer or observation.
-fn markdown_speech(raw: &str) -> impl Iterator<Item = (&str, &str, &str)> {
+fn markdown_speech(raw: &str) -> impl Iterator<Item = (&str, &str, i64, &str)> {
     let block = raw.split_once("\n## ")
         .and_then(|(_, first)| first.strip_prefix("Transcript\n\n"))
         .and_then(|rest| rest.split("\n## ").next())
@@ -178,8 +178,9 @@ fn markdown_speech(raw: &str) -> impl Iterator<Item = (&str, &str, &str)> {
         let (channel, rest) = line.strip_prefix("- **[")?.split_once("]** (")?;
         let (stamp, text) = rest.split_once("): ")?;
         // Count the same timestamped rows as chapter navigation, before filtering model input.
-        chrono::NaiveTime::parse_from_str(stamp.split(" · ").next()?, "%H:%M:%S").ok()?;
-        (!text.trim().is_empty()).then_some((channel, stamp, text))
+        let time = chrono::NaiveTime::parse_from_str(stamp.split(" · ").next()?, "%H:%M:%S").ok()?;
+        let millis = (time - chrono::NaiveTime::MIN).num_milliseconds();
+        (!text.trim().is_empty()).then_some((channel, stamp, millis, text))
     })
 }
 
@@ -187,7 +188,7 @@ fn saved_lookup(
     detail: &SavedDetail, settings: &Settings, scope: Scope, question: &str,
     query: crate::ai::lookup::Query<'_>, fingerprint: &str,
 ) -> Result<Followup, String> {
-    use crate::ai::lookup::{Query, Speech, rank_speech};
+    use crate::ai::lookup::{Query, Speech, Turn, rank_speech};
     let Query::Transcript(topic, kind) = query else {
         return Err("lookup".into());
     };
@@ -203,13 +204,19 @@ fn saved_lookup(
             .map(|(i, turn)| {
                 let label = rec.speaker_names.get(&turn.segment_id).map(String::as_str);
                 let name = clean(label.unwrap_or(&turn.channel));
-                (label, format!("[T{}] · {name}", i + 1), turn.text.as_str())
+                Turn {
+                    label, channel: &turn.channel, millis: turn.timestamp.timestamp_millis(),
+                    reference: format!("[T{}] · {name}", i + 1), text: &turn.text,
+                }
             }).collect(),
         SavedDetail::Markdown(raw) => {
             let mut lines: Vec<_> = markdown_speech(raw).enumerate()
-                .map(|(i, (channel, stamp, text))| {
+                .map(|(i, (channel, stamp, millis, text))| {
                     let label = stamp.split_once(" · ").map(|(_, name)| name);
-                    (label, format!("[T{}] · {} · {}", i + 1, clean(stamp), clean(channel)), text)
+                    Turn {
+                        label, channel, millis, text,
+                        reference: format!("[T{}] · {} · {}", i + 1, clean(stamp), clean(channel)),
+                    }
                 }).collect();
             lines.reverse();
             lines
@@ -291,7 +298,7 @@ fn source(
                 lines.extend(events.into_iter().map(|(_, row)| row));
             }
             SavedDetail::Markdown(raw) if s.save_transcripts => {
-                for (index, (channel, _, text)) in markdown_speech(raw).enumerate() {
+                for (index, (channel, _, _, text)) in markdown_speech(raw).enumerate() {
                     if matches!(channel, "microphone" | "system_audio") {
                         lines.push(json!({"ref":format!("T{}", index + 1), "speech": clean(text)}));
                     }
@@ -1098,6 +1105,38 @@ mod tests {
         assert!(prompt.contains("Never translate or transliterate a name"));
         s.save_transcripts = false;
         assert!(source(&detail, &review, Scope::Transcript, &s).is_err());
+    }
+
+    #[tokio::test]
+    async fn split_question_lookup_keeps_three_saved_sources() {
+        let dir = directory();
+        for json in [true, false] {
+            let mut rec = meeting("什么时候");
+            let start = chrono::DateTime::from_timestamp(1_800_001_800, 0).unwrap();
+            rec.segments[0].timestamp = start;
+            rec.speaker_names.insert(rec.segments[0].segment_id.clone(), "Sam".into());
+            for (sec, name, text) in [(2, "Sam", "可以开始试点？"), (4, "Lee", "周五")] {
+                let mut turn = rec.segments[0].clone();
+                turn.segment_id = Uuid::new_v4().to_string();
+                turn.timestamp = start + chrono::Duration::seconds(sec);
+                turn.text = text.into();
+                rec.speaker_names.insert(turn.segment_id.clone(), name.into());
+                rec.segments.push(turn);
+            }
+            let s = Settings { export_json: json, export_markdown: !json, ..Settings::default() };
+            archive::persist_session_in_dir(&dir, &rec, &s, &Default::default());
+            let mut req = request(&rec.session_id, &s);
+            req.fingerprint = open(&dir, &rec.session_id).unwrap().fingerprint;
+            req.action = Action::Ask { scope: Scope::Transcript, question: "/查问答 @Sam：试点".into() };
+            let result = run(&dir, &AppState::new(s), &req, &CancelHandle::new()).await.unwrap();
+            let answer = &result.followups.last().unwrap().answer;
+            let quotes: Vec<_> = answer.split("\n\n").filter(|s| s.starts_with("[T")).collect();
+            assert_eq!(quotes.len(), 3, "{answer}");
+            for (i, text) in ["什么时候", "可以开始试点？", "周五"].iter().enumerate() {
+                assert!(quotes[i].starts_with(&format!("[T{}]", i + 1)) && quotes[i].ends_with(text));
+            }
+        }
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[tokio::test]

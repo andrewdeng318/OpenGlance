@@ -2,6 +2,7 @@
 use super::live_cues::{ReplyWindow, clip, has_reply, passages, rank_passages};
 use super::{AiRequestStatus, AnswerRecord, SessionPhase, Utc, Uuid};
 use crate::state::{Language, RuntimeInner, SessionRecord};
+use std::borrow::Cow;
 
 #[derive(Debug, PartialEq)]
 pub(crate) enum Query<'a> {
@@ -80,7 +81,7 @@ impl Speech {
             (Self::Risks, false) => {
                 Some("Possible risks or objections. Check whether later turns addressed them.")
             }
-            (Self::Replies, true) => Some("以下问答可能相关，请核对两条原话。"),
+            (Self::Replies, true) => Some("以下问答可能相关，请核对提问和回答的原话。"),
             (Self::Replies, false) => Some("Possible matches. Verify each question and reply."),
             (Self::WrapUp, true) => Some("请核对原话和后续变更。漏答判断最多跳过两句停顿语。"),
             (Self::WrapUp, false) => {
@@ -249,10 +250,42 @@ fn promise_clause(clause: &str) -> bool {
         .any(|w| rest.contains(w))
 }
 
+#[derive(Clone)]
+pub(crate) struct Turn<'a> {
+    pub label: Option<&'a str>,
+    pub channel: &'a str,
+    pub millis: i64,
+    pub reference: String,
+    pub text: &'a str,
+}
+
+impl Turn<'_> {
+    // Only a short, unfinished opener can extend the next caption. Never infer
+    // identity from a channel, the displayed reference or the spoken text.
+    fn opens(&self, next: &Turn<'_>) -> bool {
+        if !self.label.is_some_and(|name| !name.trim().is_empty())
+            || self.label != next.label
+            || self.channel != next.channel
+            || !(0..=6_000).contains(&(next.millis - self.millis))
+            || !next.text.trim_end().ends_with(['?', '？'])
+            || next.text.chars().nth(220).is_some()
+        {
+            return false;
+        }
+        let prefix = self.text.trim().trim_end_matches([',', '，', '…']).trim_end();
+        matches!(
+            prefix.to_ascii_lowercase().as_str(),
+            "how many" | "how much" | "how long" | "who will" | "who owns"
+                | "what date" | "when will" | "when can" | "can we" | "can you"
+                | "请问" | "什么时候" | "谁来" | "能不能" | "是否"
+        )
+    }
+}
+
 pub(crate) fn rank_speech<'a>(
     query: &str,
     kind: Speech,
-    rows: impl Iterator<Item = (Option<&'a str>, String, &'a str)> + Clone,
+    rows: impl Iterator<Item = Turn<'a>> + Clone,
     zh: bool,
 ) -> Vec<String> {
     if kind == Speech::Speakers {
@@ -281,7 +314,7 @@ pub(crate) fn rank_speech<'a>(
 // Rows arrive newest first. Continue counting the displayed speakers after reaching the limit.
 fn speaker_turns<'a>(
     query: &str,
-    rows: impl Iterator<Item = (Option<&'a str>, String, &'a str)>,
+    rows: impl Iterator<Item = Turn<'a>>,
     zh: bool,
 ) -> Vec<String> {
     const LIMIT: usize = 12;
@@ -289,7 +322,7 @@ fn speaker_turns<'a>(
     let mut groups: Vec<(&str, String, &str, usize)> = Vec::new();
     let mut unlabeled = 0;
     let mut limited = false;
-    for (label, reference, text) in rows {
+    for Turn { label, reference, text, .. } in rows {
         if !topic.is_empty() && !text.to_lowercase().contains(&topic) {
             continue;
         }
@@ -338,7 +371,7 @@ fn speaker_turns<'a>(
 fn rank_category<'a>(
     query: &str,
     kind: Speech,
-    rows: impl Iterator<Item = (Option<&'a str>, String, &'a str)>,
+    rows: impl Iterator<Item = Turn<'a>>,
     zh: bool,
 ) -> Vec<String> {
     let (speaker, topic) = match query.strip_prefix(['@', '＠']) {
@@ -354,7 +387,18 @@ fn rank_category<'a>(
     // Rows arrive newest first. A different speaker may have replied.
     let mut replies = ReplyWindow::default();
     let paired = matches!(kind, Speech::Replies | Speech::Unanswered);
-    let matches = rows.filter_map(|(label, reference, text)| {
+    let questions = kind == Speech::Questions || paired;
+    let mut rows = rows.peekable();
+    let turns = std::iter::from_fn(|| {
+        let row = rows.next()?;
+        let opener = if questions && rows.peek().is_some_and(|prior| prior.opens(&row)) {
+            rows.next()
+        } else {
+            None
+        };
+        Some((row, opener))
+    });
+    let matches = turns.filter_map(|(Turn { label, reference, text, .. }, opener)| {
         let reply = if paired {
             replies.observe(reference.clone(), text)
         } else {
@@ -365,8 +409,17 @@ fn rank_category<'a>(
         {
             return None;
         }
-        if (kind == Speech::Questions || paired)
-            && (!super::should_auto_answer(text) || super::small_talk(&super::question_key(text)))
+        let question = match &opener {
+            Some(first) => {
+                let prefix = super::question_key(first.text.trim_end_matches('…'));
+                let gap = if prefix.is_ascii() { " " } else { "" };
+                Cow::Owned(format!("{prefix}{gap}{}", text.trim()))
+            }
+            None => Cow::Borrowed(text),
+        };
+        if questions
+            && (!super::should_auto_answer(&question)
+                || super::small_talk(&super::question_key(&question)))
         {
             return None;
         }
@@ -376,20 +429,27 @@ fn rank_category<'a>(
         {
             return None;
         }
-        let reply = reply.filter(|(_, answer)| has_reply(text, answer));
+        let reply = reply.filter(|(_, answer)| has_reply(&question, answer));
         if paired && reply.is_some() != (kind == Speech::Replies) {
             return None;
         }
-        Some(((reference, reply), text))
+        Some(((reference, reply, opener, text), question))
     });
     let mut hits = Vec::new();
-    for ((reference, reply), text) in rank_passages(topic.trim(), matches) {
+    for ((mut reference, reply, opener, original), mut text) in rank_passages(topic.trim(), matches) {
+        // Rank the whole question once but keep every quote independently navigable.
+        if let Some(first) = opener {
+            let label = if zh { "问" } else { "Question" };
+            hits.push(format!("{} · {label}\n{}", first.reference, clip(first.text)));
+            text = clip(original);
+            reference.push_str(if zh { " · 接上句" } else { " · Continued" });
+        } else if reply.is_some() {
+            reference.push_str(if zh { " · 问" } else { " · Question" });
+        }
+        hits.push(format!("{reference}\n{text}"));
         if let Some((source, answer)) = reply {
-            let (q, a) = if zh { ("问", "答") } else { ("Question", "Reply") };
-            hits.push(format!("{reference} · {q}\n{text}"));
+            let a = if zh { "答" } else { "Reply" };
             hits.push(format!("{source} · {a}\n{}", clip(answer)));
-        } else {
-            hits.push(format!("{reference}\n{text}"));
         }
     }
     hits
@@ -417,7 +477,13 @@ fn spoken(session: &SessionRecord, topic: &str, kind: Speech, zh: bool) -> (Vec<
             elapsed / 60 % 60,
             elapsed % 60
         );
-        (label, reference, s.text.as_str())
+        Turn {
+            label,
+            reference,
+            text: &s.text,
+            channel: &s.channel,
+            millis: s.timestamp.timestamp_millis(),
+        }
     });
     (rank_speech(topic, kind, rows, zh), limited)
 }
@@ -609,11 +675,61 @@ mod tests {
     }
 
     #[test]
+    fn split_question_lookup_matches_one_exchange_and_respects_turn_boundaries() {
+        let mut call = SessionRecord::new(ModelMode::Local);
+        call.started_at = Utc::now() - chrono::Duration::minutes(1);
+        for (sec, name, line) in [
+            (1, "Sam", "How many,"),
+            (3, "Sam", "pilot seats are left?"),
+            (4, "Lee", "Let me check."),
+            (6, "Lee", "12"),
+        ] {
+            call.speaker_names.insert(sec.to_string(), name.into());
+            call.segments.push(TranscriptSegment {
+                timestamp: call.started_at + chrono::Duration::seconds(sec),
+                channel: "system_audio".into(),
+                text: line.into(),
+                segment_id: sec.to_string(),
+            });
+        }
+        let find = |call: &SessionRecord, kind| spoken(call, "@Sam: pilot", kind, false).0;
+        let pairs = find(&call, Speech::Replies);
+        assert_eq!(pairs.len(), 3, "{pairs:?}");
+        assert!(pairs[0].starts_with("00:00:01 · Sam") && pairs[0].ends_with("How many,"));
+        assert!(pairs[1].starts_with("00:00:03 · Sam") && pairs[1].ends_with("pilot seats are left?"));
+        assert!(pairs[2].starts_with("00:00:06 · Lee") && pairs[2].ends_with("12"));
+        assert_eq!(find(&call, Speech::Questions).len(), 2);
+        assert!(find(&call, Speech::Unanswered).is_empty());
+        assert!(find(&call, Speech::WrapUp).is_empty());
+
+        call.speaker_names.insert("1".into(), "Lee".into());
+        assert_eq!(find(&call, Speech::Questions).len(), 1);
+        assert!(find(&call, Speech::Replies).is_empty());
+        call.speaker_names.insert("1".into(), "Sam".into());
+        call.segments[0].channel = "mic".into();
+        assert!(find(&call, Speech::Replies).is_empty());
+        call.segments[0].channel = "system_audio".into();
+        call.segments[0].text = "How many?".into();
+        assert!(find(&call, Speech::Replies).is_empty());
+        call.segments[0].text = "How many".into();
+        for turn in &mut call.segments[1..] {
+            turn.timestamp += chrono::Duration::seconds(10);
+        }
+        assert_eq!(find(&call, Speech::Questions).len(), 1);
+    }
+
+    #[test]
     fn replies_stop_at_another_question_or_uncertain_turn() {
         for middle in ["When do we ship?", "I'm not sure.", "Let's discuss the budget."] {
             let rows = ["Friday.", middle, "When will we launch?"]
                 .into_iter()
-                .map(|line| (None, String::new(), line));
+                .map(|text| Turn {
+                    label: None,
+                    channel: "mic",
+                    millis: 0,
+                    reference: String::new(),
+                    text,
+                });
             let hits = rank_speech("", Speech::Replies, rows, false);
             assert!(!hits.iter().any(|hit| hit.contains("launch")));
         }

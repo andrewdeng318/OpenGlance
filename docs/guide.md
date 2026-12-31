@@ -122,6 +122,8 @@ Enter `/promises` or `/查承诺` for up to three possible commitments in the or
 
 Use `/replies` or `/查问答` to [find a question and its reply](live-catch-up.md#find-a-question-and-its-reply) in this saved transcript. Try `/replies @Sam Lee: pilot` to match the question by speaker and topic. Each likely pair has separate turn references for the question and answer. Verify both in the original meeting.
 
+A question can span two adjacent captions. For example, `/查问答 @Sam：试点` can show “什么时候”, “可以开始试点？” and the reply “周五” with three separate turn numbers. The same confirmed name and input must appear on both parts of the question within six seconds. The original transcript stays unchanged.
+
 Use `/unanswered` or `/查漏答` to [check for missed questions](live-catch-up.md#check-for-missed-questions) in this saved transcript. Try `/unanswered @Sam Lee: pilot` to narrow by questioner and topic. The next turn is checked for a direct reply after skipping up to two short pauses. Follow the original turn reference to verify later answers.
 
 Enter `/questions` or `/查问题` without a topic to review up to three recent questions from the same transcript. Use `/questions @Sam Lee: budget` or `/查问题 @李明：预算` to filter by confirmed speaker and topic. The local search uses punctuation and common question phrases. Check the following turns for an answer. The same [question search](live-catch-up.md#review-earlier-questions) works during a call.
