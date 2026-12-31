@@ -1206,9 +1206,16 @@ mod tests {
             assert!(!hit.answer.contains("[T5]") && !hit.answer.contains("approved"));
             assert!(hit.answer.contains("[T8]") && hit.answer.contains("担心来不及"));
             req.revision = wrap.revision;
+            req.action = ask(Scope::Transcript, "/发言人");
+            let speakers = run(&dir, &state, &req, &CancelHandle::new()).await.unwrap();
+            let hit = speakers.followups.last().unwrap();
+            assert!(hit.scope == Scope::Transcript && hit.answer.contains("Sam"));
+            assert!(hit.answer.contains("[T4]") && hit.answer.contains("我们决定周五上线"));
+            assert!(!hit.answer.contains("[T3]") && !hit.answer.contains("When will we launch?"));
+            req.revision = speakers.revision;
             for (scope, text) in [(Scope::Summary, "/recall pilot"), (Scope::All, "/find pilot"),
                 (Scope::Summary, "/questions"), (Scope::Summary, "/查漏答"), (Scope::Summary, "/查承诺"), (Scope::Summary, "/查决定"),
-                (Scope::Summary, "/wrapup"), (Scope::Summary, "/查问答"), (Scope::Summary, "/查风险")] {
+                (Scope::Summary, "/speakers"), (Scope::Summary, "/wrapup"), (Scope::Summary, "/查问答"), (Scope::Summary, "/查风险")] {
                 req.action = ask(scope, text);
                 assert_eq!(run(&dir, &state, &req, &CancelHandle::new()).await.err().as_deref(), Some("lookup"));
             }

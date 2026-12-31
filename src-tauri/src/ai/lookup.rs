@@ -12,6 +12,7 @@ pub(crate) enum Query<'a> {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Speech {
     Any,
+    Speakers,
     Questions,
     Replies,
     Unanswered,
@@ -26,6 +27,7 @@ pub(crate) fn topic(question: &str) -> Option<Query<'_>> {
     for (en, zh) in [
         ("find", "查资料"),
         ("recall", "查发言"),
+        ("speakers", "发言人"),
         ("questions", "查问题"),
         ("replies", "查问答"),
         ("unanswered", "查漏答"),
@@ -53,6 +55,7 @@ pub(crate) fn topic(question: &str) -> Option<Query<'_>> {
         let text = rest.trim_start_matches([':', '：']).trim();
         return Some(match en {
             "find" => Query::Materials(text),
+            "speakers" => Query::Transcript(text, Speech::Speakers),
             "wrapup" => Query::Transcript(text, Speech::WrapUp),
             "risks" => Query::Transcript(text, Speech::Risks),
             "questions" => Query::Transcript(text, Speech::Questions),
@@ -69,6 +72,10 @@ pub(crate) fn topic(question: &str) -> Option<Query<'_>> {
 impl Speech {
     pub(crate) fn notice(self, zh: bool) -> Option<&'static str> {
         match (self, zh) {
+            (Self::Speakers, true) => Some("按已确认的姓名统计匹配的转写条数，每人列出最后一条。"),
+            (Self::Speakers, false) => {
+                Some("Matching transcript turns per confirmed label, with the last match for each.")
+            }
             (Self::Risks, true) => Some("可能的风险或异议，请核对原话和后续进展。"),
             (Self::Risks, false) => {
                 Some("Possible risks or objections. Check whether later turns addressed them.")
@@ -248,6 +255,9 @@ pub(crate) fn rank_speech<'a>(
     rows: impl Iterator<Item = (Option<&'a str>, String, &'a str)> + Clone,
     zh: bool,
 ) -> Vec<String> {
+    if kind == Speech::Speakers {
+        return speaker_turns(query, rows, zh);
+    }
     if kind != Speech::WrapUp {
         return rank_category(query, kind, rows, zh);
     }
@@ -266,6 +276,61 @@ pub(crate) fn rank_speech<'a>(
         }
     }
     results
+}
+
+// Rows arrive newest first. Continue counting the displayed speakers after reaching the limit.
+fn speaker_turns<'a>(
+    query: &str,
+    rows: impl Iterator<Item = (Option<&'a str>, String, &'a str)>,
+    zh: bool,
+) -> Vec<String> {
+    const LIMIT: usize = 12;
+    let topic = query.trim().to_lowercase();
+    let mut groups: Vec<(&str, String, &str, usize)> = Vec::new();
+    let mut unlabeled = 0;
+    let mut limited = false;
+    for (label, reference, text) in rows {
+        if !topic.is_empty() && !text.to_lowercase().contains(&topic) {
+            continue;
+        }
+        let Some(name) = label.map(str::trim).filter(|name| !name.is_empty()) else {
+            unlabeled += 1;
+            continue;
+        };
+        if let Some(group) = groups.iter_mut().find(|group| group.0 == name) {
+            group.3 += 1;
+        } else if groups.len() < LIMIT {
+            groups.push((name, reference, text, 1));
+        } else {
+            limited = true;
+        }
+    }
+    let mut hits = Vec::new();
+    for (_, reference, text, count) in groups {
+        let unit = if zh {
+            "条"
+        } else if count == 1 {
+            "turn"
+        } else {
+            "turns"
+        };
+        hits.push(format!("{reference} · {count} {unit}\n{}", clip(text)));
+    }
+    if limited {
+        hits.push(if zh {
+            format!("仅显示最近匹配的 {LIMIT} 个姓名。")
+        } else {
+            format!("Showing the {LIMIT} most recent matching labels.")
+        });
+    }
+    if unlabeled > 0 {
+        hits.push(if zh {
+            format!("未确认姓名的转写条数：{unlabeled}")
+        } else {
+            format!("Unlabeled turns: {unlabeled}")
+        });
+    }
+    hits
 }
 
 // Keep the confirmed label separate from the display reference. A channel,
@@ -754,12 +819,30 @@ mod tests {
         assert!(
             wrap.content.contains("Who will approve") && !wrap.content.contains("试点什么时候")
         );
+        let query = "/speakers BUDGET";
+        let (_, people) = answer(&guard, query, topic(query).unwrap(), true).unwrap();
+        assert!(
+            people.quotes_transcript && people.content.contains("00:02:30 · Sam Lee · 2 turns")
+        );
+        assert!(people.content.contains("00:00:51 · Rae · 1 turn"));
+        assert!(people.content.contains("Unlabeled turns: 1"));
+        assert!(!people.content.contains("Who will") && !people.content.contains("system_audio"));
+        assert!(answer(&guard, query, topic(query).unwrap(), false).is_err());
+        let query = "／发言人：试点";
+        let (_, hits) = answer(&guard, query, topic(query).unwrap(), true).unwrap();
+        assert!(hits.content.contains("试点下周五") && hits.content.contains("试点什么时候"));
+        assert!(!hits.content.contains("整理试点反馈") && !hits.content.contains("budget"));
         let query = "/wrapup @Sam Lee: budget";
         let (_, scoped) = answer(&guard, query, topic(query).unwrap(), true).unwrap();
         assert!(
             scoped.content.contains("I’ll send") && scoped.content.contains("Who will approve")
         );
         assert!(!scoped.content.contains("Possible decisions") && !scoped.content.contains("反馈"));
+
+        guard.current_session = Some(SessionRecord::new(ModelMode::Cloud));
+        let query = "/speakers";
+        let (_, fresh) = answer(&guard, query, topic(query).unwrap(), true).unwrap();
+        assert!(!fresh.content.contains("Sam Lee") && !fresh.content.contains("Rae"));
     }
 
     #[tokio::test]

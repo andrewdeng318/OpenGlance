@@ -264,7 +264,7 @@ test('leaving a review preserves the draft only for that revision and drops clou
 test('saved lookup never grants cloud consent and normal questions still require it', async () => {
   const { open, sent } = fixture();
   const panel = open();
-  const commands = ['/recall pilot', '／查发言：试点', '/find budget', '/questions', '／查问题 预算', '/replies @Sam: pilot', '／查问答 预算', '/unanswered @Sam', '／查漏答 预算', '/promises @Sam', '／查承诺 预算', '/decisions @Sam', '／查决定 试点', '/查决策', '/risks @Sam: pilot', '／查风险 试点', '/wrapup @Sam: budget', '／收尾'];
+  const commands = ['/speakers budget', '／发言人 试点', '/recall pilot', '／查发言：试点', '/find budget', '/questions', '／查问题 预算', '/replies @Sam: pilot', '／查问答 预算', '/unanswered @Sam', '／查漏答 预算', '/promises @Sam', '／查承诺 预算', '/decisions @Sam', '／查决定 试点', '/查决策', '/risks @Sam: pilot', '／查风险 试点', '/wrapup @Sam: budget', '／收尾'];
   for (const question of commands) {
     panel.question = question;
     await panel.click('review-ask');

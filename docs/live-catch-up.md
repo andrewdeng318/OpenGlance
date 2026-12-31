@@ -43,6 +43,12 @@ Each time is a wall-clock offset from meeting start, including pauses. The label
 
 Results stay in the answer history during the meeting. Archiving or checkpointing a transcript lookup requires both transcript and answer saving, even if you pin it. Later reviews use the original speech under its own transcript setting and omit duplicate lookup quotes. Existing saved copies are unaffected by later changes to your settings.
 
+## Find who spoke about a topic
+
+With **Transcript** enabled, enter `/speakers` or `/发言人` during a call or while paused. Try `/speakers budget` or `/发言人 预算` to count only turns containing that phrase, ignoring case. The search runs locally on the latest 1,200 nonempty transcript turns. Each confirmed label has a count, a timestamp and a short quote from the last match. Use `/recall @Sam Lee: budget` to read more from that speaker.
+
+The list shows up to 12 labels in order of most recent match. Identical labels share a count. Unlabeled turns are counted separately. A channel, suggested identity or name mentioned in speech cannot establish who spoke. Counts depend on how speech was segmented and do not measure speaking time or indicate task ownership.
+
 ## Wrap up a call
 
 With **Transcript** enabled, type `/wrapup` or `/收尾` before ending a call or while paused. Review possible decisions, commitments, risks and questions that may still need an answer together. Each matching section includes up to three original excerpts with times and speakers or channels. Try `/wrapup @Sam Lee: budget` for one speaker and topic, or `/收尾 试点` for a topic alone.

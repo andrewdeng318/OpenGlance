@@ -108,6 +108,8 @@ Closing a window hides it. Use the Dock icon to return to the meeting or prefere
 
 ### Search this transcript
 
+Use `/speakers` or `/发言人 预算` to [find who spoke about a topic](live-catch-up.md#find-who-spoke-about-a-topic) without knowing a name first. Select a transcript scope. This checks the saved transcript in this meeting and shows each matching confirmed label with a turn count and the last matching reference. Check the numbered turn in JSON or the timestamped line in Markdown. Earlier searches, other meetings and model suggestions stay out.
+
 In **Ask about this meeting**, select **Transcript only** or the option including the transcript. Enter `/recall pilot budget` or `/查发言 试点预算`. The search checks only this saved transcript and returns up to three excerpts. JSON results link to the original turn. OpenGlance Markdown results include the printed UTC time and a reference such as [T2] for the second timestamped turn. The same numbering applies to new transcript-based answers and recaps. With topic chapters available, select a reference to jump to its line. Verify names and wording against the source.
 
 Use `/wrapup` or `/收尾` for a [local wrap-up](live-catch-up.md#wrap-up-a-call) with up to three excerpts each for decisions, commitments, risks and potentially unanswered questions. Try `/wrapup @Sam Lee: pilot` to narrow the results. Check the cited turns in the saved transcript. A later response may have answered a question.
