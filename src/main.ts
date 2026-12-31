@@ -2056,13 +2056,12 @@ function render(): void {
   const meeting = state.meeting;
   const notes = document.getElementById('personal-notes');
   const chapters = document.getElementById('meeting-chapters');
-  if (notes && meeting?.detail) {
-    void savedNotes(notes, meeting.id, meeting.detail.format === 'json' ? meeting.detail.data.segments : [],
-      state.draft.language === 'zh', state.snapshot?.sessionId === meeting.id);
-  }
-  if (chapters && meeting?.detail) {
-    void savedChapters(chapters, meeting.id, meeting.detail.format === 'json' ? meeting.detail.data.segments : meeting.detail.markdownTurns ?? [],
-      state.draft.language === 'zh', state.snapshot?.sessionId === meeting.id);
+  if (meeting?.detail) {
+    const turns = meeting.detail.format === 'json' ? meeting.detail.data.segments : meeting.detail.markdownTurns ?? [];
+    const zh = state.draft.language === 'zh';
+    const active = state.snapshot?.sessionId === meeting.id;
+    if (notes) void savedNotes(notes, meeting.id, turns, zh, active);
+    if (chapters) void savedChapters(chapters, meeting.id, turns, zh, active);
   }
   if (player && meeting?.detail?.format === 'json') {
     replay = playback(player, meeting.id, meeting.detail.data.segments, state.draft.language === 'zh');

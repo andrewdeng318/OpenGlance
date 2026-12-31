@@ -443,6 +443,9 @@ pub fn persist_session_in_dir(
 
     if settings.export_markdown {
         let md = render_markdown(&filtered, settings.save_transcripts, settings.save_answers);
+        if !settings.export_json {
+            crate::annotations::bind_markdown(&mut filtered, &md);
+        }
         let bytes = md.into_bytes();
         let name = format!("{stem}.md");
         let path = dir.join(&name);
@@ -482,7 +485,7 @@ pub fn persist_session_in_dir(
 
     // Keep the live session available for retry if its private attachment failed.
     if !session.annotations.is_empty()
-        && crate::annotations::save(dir, &session.session_id, &session.annotations).is_err()
+        && crate::annotations::save(dir, &session.session_id, &filtered.annotations).is_err()
     {
         let error = "Private notes could not be saved. Retry saving the meeting.".to_string();
         return (ArchiveOutcome {

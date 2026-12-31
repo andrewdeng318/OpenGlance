@@ -94,6 +94,37 @@ fn path(dir: &Path, id: &str) -> Result<PathBuf, String> {
     Ok(dir.join(format!("{uuid}.annotations")))
 }
 
+// Only bind the private copy at export. Matching by time would conflate simultaneous turns.
+pub(crate) fn bind_markdown(session: &mut SessionRecord, raw: &str) {
+    if session.annotations.is_empty() || session.segments.is_empty() {
+        return;
+    }
+    let saved = crate::chapters::markdown_turns(raw);
+    let source = session.segments.iter().filter_map(|turn| {
+        let line = turn.text.lines().next()?;
+        (!line.trim().is_empty()).then_some((&turn.segment_id, line))
+    });
+    // A malformed or ambiguous transcript must leave the notes time-only.
+    if source.clone().count() != saved.len()
+        || source
+            .clone()
+            .zip(&saved)
+            .any(|((_, line), turn)| line != turn.text)
+    {
+        return;
+    }
+    let links: std::collections::HashMap<_, _> = source
+        .zip(saved)
+        .map(|((id, _), turn)| (id, turn.segment_id))
+        .collect();
+    for note in &mut session.annotations {
+        note.segment_id = note
+            .segment_id
+            .as_ref()
+            .and_then(|id| links.get(id).cloned());
+    }
+}
+
 pub fn save(dir: &Path, id: &str, notes: &[Note]) -> Result<(), String> {
     let file = path(dir, id)?;
     if notes.is_empty() {
@@ -201,6 +232,58 @@ pub async fn meeting_annotations(
 mod tests {
     use super::*;
     use crate::state::{ArchiveStatus, ModelMode, Settings, TranscriptSegment};
+    #[test]
+    fn markdown_notes_follow_the_exact_saved_turn() {
+        let dir = std::env::temp_dir().join(format!("og-notes-{}", Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let mut settings = Settings {
+            save_transcripts: true,
+            export_json: false,
+            export_markdown: true,
+            ..Settings::default()
+        };
+        let mut rec = SessionRecord::new(ModelMode::Local);
+        for id in ["first", "second"] {
+            rec.segments.push(TranscriptSegment {
+                segment_id: id.into(),
+                text: "Same words".into(),
+                channel: "microphone".into(),
+                timestamp: rec.started_at,
+            });
+        }
+        append(
+            &mut rec,
+            "Private draft".into(),
+            false,
+            Some("first".into()),
+        )
+        .unwrap();
+        append(&mut rec, String::new(), true, Some("second".into())).unwrap();
+        let id = &rec.session_id;
+        archive::persist_session_in_dir(&dir, &rec, &settings, &Default::default());
+        let archive::SavedDetail::Markdown(raw) = archive::read_session_in_dir(&dir, id).unwrap()
+        else {
+            panic!("Expected a Markdown archive");
+        };
+        assert!(!raw.contains("Private draft"));
+        let turns = crate::chapters::markdown_turns(&raw);
+        let notes = read(&dir, id).unwrap();
+        assert_ne!(turns[0].segment_id, turns[1].segment_id);
+        for i in 0..2 {
+            assert_eq!(notes[i].segment_id.as_ref(), Some(&turns[i].segment_id));
+        }
+        assert_eq!(rec.annotations[1].segment_id.as_deref(), Some("second"));
+        let edited = crate::chapters::markdown_turns(&raw.replacen("Same words", "Edited", 1));
+        assert_ne!(notes[0].segment_id.as_ref(), Some(&edited[0].segment_id));
+        assert_eq!(notes[1].segment_id.as_ref(), Some(&edited[1].segment_id));
+
+        settings.save_transcripts = false;
+        archive::persist_session_in_dir(&dir, &rec, &settings, &Default::default());
+        let notes = read(&dir, id).unwrap();
+        assert_eq!(notes[1].segment_id.as_deref(), Some("second"));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn private_notes_stay_local_across_edits_and_deletion() {
         let dir = std::env::temp_dir().join(format!("og-notes-{}", Uuid::new_v4()));
