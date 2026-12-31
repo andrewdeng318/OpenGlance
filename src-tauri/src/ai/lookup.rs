@@ -259,7 +259,21 @@ pub(crate) struct Turn<'a> {
     pub text: &'a str,
 }
 
-impl Turn<'_> {
+impl<'a> Turn<'a> {
+    pub(super) fn live(
+        session: &'a SessionRecord,
+        segment: &'a crate::state::TranscriptSegment,
+        reference: String,
+    ) -> Self {
+        Self {
+            label: session.speaker_names.get(&segment.segment_id).map(String::as_str),
+            text: &segment.text,
+            channel: &segment.channel,
+            millis: segment.timestamp.timestamp_millis(),
+            reference,
+        }
+    }
+
     // Only a short, unfinished opener can extend the next caption. Never infer
     // identity from a channel, the displayed reference or the spoken text.
     fn opens(&self, next: &Turn<'_>) -> bool {
@@ -280,6 +294,32 @@ impl Turn<'_> {
                 | "请问" | "什么时候" | "谁来" | "能不能" | "是否"
         )
     }
+}
+
+// Both lookup and opt-in hints read newest first. Consume a recognized pair
+// once, keeping the originals separate from the text used for classification.
+pub(super) fn question_turns<'a>(
+    rows: impl Iterator<Item = Turn<'a>>,
+    join: bool,
+) -> impl Iterator<Item = (Turn<'a>, Option<Turn<'a>>, Cow<'a, str>)> {
+    let mut rows = rows.peekable();
+    std::iter::from_fn(move || {
+        let row = rows.next()?;
+        let opener = if join && rows.peek().is_some_and(|prior| prior.opens(&row)) {
+            rows.next()
+        } else {
+            None
+        };
+        let question = match &opener {
+            Some(first) => {
+                let prefix = super::question_key(first.text.trim_end().trim_end_matches('…'));
+                let gap = if prefix.is_ascii() { " " } else { "" };
+                Cow::Owned(format!("{prefix}{gap}{}", row.text.trim()))
+            }
+            None => Cow::Borrowed(row.text),
+        };
+        Some((row, opener, question))
+    })
 }
 
 pub(crate) fn rank_speech<'a>(
@@ -388,17 +428,8 @@ fn rank_category<'a>(
     let mut replies = ReplyWindow::default();
     let paired = matches!(kind, Speech::Replies | Speech::Unanswered);
     let questions = kind == Speech::Questions || paired;
-    let mut rows = rows.peekable();
-    let turns = std::iter::from_fn(|| {
-        let row = rows.next()?;
-        let opener = if questions && rows.peek().is_some_and(|prior| prior.opens(&row)) {
-            rows.next()
-        } else {
-            None
-        };
-        Some((row, opener))
-    });
-    let matches = turns.filter_map(|(Turn { label, reference, text, .. }, opener)| {
+    let matches = question_turns(rows, questions).filter_map(|(row, opener, question)| {
+        let Turn { label, reference, text, .. } = row;
         let reply = if paired {
             replies.observe(reference.clone(), text)
         } else {
@@ -409,14 +440,6 @@ fn rank_category<'a>(
         {
             return None;
         }
-        let question = match &opener {
-            Some(first) => {
-                let prefix = super::question_key(first.text.trim_end_matches('…'));
-                let gap = if prefix.is_ascii() { " " } else { "" };
-                Cow::Owned(format!("{prefix}{gap}{}", text.trim()))
-            }
-            None => Cow::Borrowed(text),
-        };
         if questions
             && (!super::should_auto_answer(&question)
                 || super::small_talk(&super::question_key(&question)))
@@ -469,21 +492,15 @@ fn spoken(session: &SessionRecord, topic: &str, kind: Speech, zh: bool) -> (Vec<
     let limited = turns.len() > CALL_TURNS;
     let rows = turns.iter().take(CALL_TURNS).map(|s| {
         let elapsed = (s.timestamp - session.started_at).num_seconds();
-        let label = session.speaker_names.get(&s.segment_id).map(String::as_str);
-        let name = crate::context::redact_secrets(label.unwrap_or(&s.channel)).0;
-        let reference = format!(
+        let mut row = Turn::live(session, s, String::new());
+        let name = crate::context::redact_secrets(row.label.unwrap_or(row.channel)).0;
+        row.reference = format!(
             "{:02}:{:02}:{:02} · {name}",
             elapsed / 3600,
             elapsed / 60 % 60,
             elapsed % 60
         );
-        Turn {
-            label,
-            reference,
-            text: &s.text,
-            channel: &s.channel,
-            millis: s.timestamp.timestamp_millis(),
-        }
+        row
     });
     (rank_speech(topic, kind, rows, zh), limited)
 }

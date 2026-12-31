@@ -32,7 +32,7 @@ Try a call with synthetic audio on a Mac. Can you record both sides without shar
 
 [#173](https://github.com/andrewdeng318/OpenGlance/issues/173) · [Find a question and its reply](docs/live-catch-up.md#find-a-question-and-its-reply) in a live or [saved meeting](docs/guide.md#search-this-transcript). Use `/replies` to check both sources, even across two brief pauses.
 
-[#185](https://github.com/andrewdeng318/OpenGlance/issues/185) · [Find a question split across captions](docs/live-catch-up.md#find-a-question-and-its-reply) in a call or [saved transcript](docs/guide.md#search-this-transcript). Check both parts and the likely reply at their original sources.
+[#185](https://github.com/andrewdeng318/OpenGlance/issues/185) · [Find a question split across captions](docs/live-catch-up.md#find-a-question-and-its-reply) in a call or [saved transcript](docs/guide.md#search-this-transcript). Check the two sources and the reply. The same reply clears the opt-in question hint.
 
 [#162](https://github.com/andrewdeng318/OpenGlance/issues/162) · [Check for missed questions](docs/live-catch-up.md#check-for-missed-questions) with `/unanswered` in a live or [saved meeting](docs/guide.md#search-this-transcript). The same reply check also filters opt-in question hints. Use `/questions` for the unfiltered search.
 

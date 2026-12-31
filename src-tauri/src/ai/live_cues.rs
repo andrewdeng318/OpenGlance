@@ -1041,19 +1041,31 @@ pub(crate) fn suggestions(
         }
 
         // 3. Open questions from the current call (skipping turns already flagged above).
+        let rows = recent.iter().map(|segment| {
+            let elapsed = (segment.timestamp - session.started_at).num_seconds().max(0);
+            let reference = format!("{:02}:{:02}", elapsed / 60, elapsed % 60);
+            super::lookup::Turn::live(session, segment, reference)
+        });
         let mut replies = ReplyWindow::default();
-        for row in &recent {
-            let reply = replies.observe((), &row.text);
-            let call_terms = topic_terms(&row.text);
-            let call_quote = clip(&row.text);
-            if flagged_quotes.contains(&call_quote.to_lowercase())
-                || !is_open_question(&row.text, &call_terms)
-                || reply.is_some_and(|(_, text)| has_reply(&row.text, text))
+        for (row, opener, question) in super::lookup::question_turns(rows, true) {
+            let reply = replies.observe((), row.text);
+            let call_terms = topic_terms(&question);
+            let flagged = |text: &str| flagged_quotes.contains(&clip(text).to_lowercase());
+            if flagged(row.text)
+                || opener.as_ref().is_some_and(|first| flagged(first.text))
+                || !is_open_question(&question, &call_terms)
+                || reply.is_some_and(|(_, text)| has_reply(&question, text))
             {
                 continue;
             }
-            let elapsed = (row.timestamp - session.started_at).num_seconds().max(0);
-            let call_ref = format!("{:02}:{:02}", elapsed / 60, elapsed % 60);
+            let (call_ref, call_quote, start) = match opener {
+                Some(first) => (
+                    format!("{} + {}", first.reference, row.reference),
+                    clip(&format!("{} {}", first.text.trim(), row.text.trim())),
+                    first.millis,
+                ),
+                None => (row.reference, clip(row.text), row.millis),
+            };
             let matched = project
                 .iter()
                 .filter_map(|p| {
@@ -1063,7 +1075,7 @@ pub(crate) fn suggestions(
                 .max_by_key(|(score, _)| *score)
                 .map(|(_, p)| p);
             let uncertain = matched.is_none();
-            let matched = matched.or_else(|| related_line(&row.text, &project, |_| true));
+            let matched = matched.or_else(|| related_line(&question, &project, |_| true));
             let id = fingerprint(&[
                 "open_question",
                 matched.map(|p| p.title.as_str()).unwrap_or(""),
@@ -1074,7 +1086,7 @@ pub(crate) fn suggestions(
                 &mut questions,
                 Suggestion {
                     id,
-                    expires_at: Some(row.timestamp.timestamp_millis() + 300_000),
+                    expires_at: Some(start + 300_000),
                     kind: SuggestionKind::OpenQuestion,
                     call_ref: Some(call_ref),
                     call_quote: Some(call_quote),
@@ -1319,6 +1331,40 @@ mod tests {
         assert!(!has_reply("Who approves the pilot?", "The pilot is approved."));
         assert!(!has_reply("When will we launch?", "Friday?"));
         assert!(!has_reply("How much is the budget?", "I'll check the budget on Friday."));
+    }
+
+    #[tokio::test]
+    async fn split_question_hint_clears_on_the_same_answer_as_lookup() {
+        let state = AppState::new(Settings::default());
+        let mut guard = state.inner.lock().await;
+        let mut session = SessionRecord::new(ModelMode::Local);
+        let start = session.started_at;
+        for (sec, name, text) in [
+            (1, "Sam", "How many,"),
+            (3, "Sam", "pilot seats are left?"),
+            (4, "Lee", "Let me check."),
+            (6, "Lee", "12"),
+        ] {
+            session.speaker_names.insert(sec.to_string(), name.into());
+            session.segments.push(TranscriptSegment {
+                timestamp: start + Duration::seconds(sec),
+                channel: "system_audio".into(),
+                text: text.into(),
+                segment_id: sec.to_string(),
+            });
+        }
+        guard.session_phase = SessionPhase::Active;
+        guard.current_session = Some(session);
+        let scope = QuestionScope::current(&guard);
+        let hints = |sec| {
+            suggestions(&guard, &scope, true, &HashSet::new(), start + Duration::seconds(sec)).unwrap()
+        };
+        assert!(hints(7).is_empty());
+        let pending = hints(5);
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].kind, SuggestionKind::OpenQuestion);
+        assert_eq!(pending[0].call_ref.as_deref(), Some("00:01 + 00:03"));
+        assert_eq!(pending[0].call_quote.as_deref(), Some("How many, pilot seats are left?"));
     }
 
     #[tokio::test]

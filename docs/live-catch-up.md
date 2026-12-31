@@ -83,7 +83,7 @@ The search uses the same local transcript window and saving rules as `/recall`. 
 
 With **Transcript** on, use `/replies` or `/查问答` to check up to three likely pairs in the current call. For example, `/replies @Sam Lee: pilot` can find “When does the pilot start?” and a teammate’s “Next Friday”, even though the reply does not repeat “pilot”. The name and topic apply to the question. Anyone can answer.
 
-If Sam says “How many” and then “pilot seats are left?”, `/replies pilot` can return both times and a teammate’s “12”. The search recognizes short openers such as “How many”, “Can we” and “什么时候” when the next caption ends in a question mark. Both captions must have the same confirmed name and audio input and be at most six seconds apart. Each part keeps its own wording and source. The question counts once in `/questions`, `/replies`, `/unanswered` and `/wrapup`.
+If Sam says “How many” and then “pilot seats are left?”, `/replies pilot` can return both times and a teammate’s “12”. The search recognizes short openers such as “How many”, “Can we” and “什么时候” when the next caption ends in a question mark. Both captions must have the same confirmed name and audio input and be at most six seconds apart. Each part keeps its own wording and source. The question counts once in `/questions`, `/replies`, `/unanswered` and `/wrapup`. With **Hints** on, a question split this way shows both times until a likely direct reply clears the prompt.
 
 Check the separate time and speaker on each excerpt. The [same local rules](#check-for-missed-questions) apply to live hints and wrap-up. A match does not establish agreement. No model is involved. The search uses the transcript window and retention settings of `/recall`.
 
