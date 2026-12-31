@@ -20,7 +20,9 @@ Try a call with synthetic audio on a Mac. Can you record both sides without shar
 
 [#86](https://github.com/andrewdeng318/OpenGlance/issues/86) · [Keep speaker labels through one meeting](docs/guide.md#live-speakers) on macOS 14 or later. Provisional numbers stay out of the archive until confirmed, and macOS 13 or a missing local model keeps the normal transcript. [#43](https://github.com/andrewdeng318/OpenGlance/issues/43) covers review on a shared input.
 
-[#167](https://github.com/andrewdeng318/OpenGlance/issues/167) · [Wrap up a call](docs/live-catch-up.md#wrap-up-a-call) or [check a saved meeting](docs/guide.md#search-this-transcript) with `/wrapup`. Review cited decisions, offers and possibly unanswered questions together on this device.
+[#176](https://github.com/andrewdeng318/OpenGlance/issues/176) · [Find risks and objections](docs/live-catch-up.md#find-risks-and-objections) in a live or [saved meeting](docs/guide.md#search-this-transcript). Use `/risks` to check a customer concern by speaker and topic even after a hint expires.
+
+[#167](https://github.com/andrewdeng318/OpenGlance/issues/167) · [Wrap up a call](docs/live-catch-up.md#wrap-up-a-call) or [check a saved meeting](docs/guide.md#search-this-transcript) with `/wrapup`. Review cited decisions, offers, risks and possibly unanswered questions together on this device.
 
 [#160](https://github.com/andrewdeng318/OpenGlance/issues/160) · [Check spoken decisions](docs/live-catch-up.md#check-spoken-decisions) in the current call or [a saved transcript](docs/guide.md#search-this-transcript). Use `/decisions` to check possible agreements by speaker or topic against the original words.
 

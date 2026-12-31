@@ -17,6 +17,7 @@ pub(crate) enum Speech {
     Unanswered,
     Promises,
     Decisions,
+    Risks,
     WrapUp,
 }
 
@@ -29,6 +30,7 @@ pub(crate) fn topic(question: &str) -> Option<Query<'_>> {
         ("replies", "查问答"),
         ("unanswered", "查漏答"),
         ("wrapup", "收尾"),
+        ("risks", "查风险"),
         ("promises", "查承诺"),
         ("decisions", "查决定"),
         ("decisions", "查决策"),
@@ -52,6 +54,7 @@ pub(crate) fn topic(question: &str) -> Option<Query<'_>> {
         return Some(match en {
             "find" => Query::Materials(text),
             "wrapup" => Query::Transcript(text, Speech::WrapUp),
+            "risks" => Query::Transcript(text, Speech::Risks),
             "questions" => Query::Transcript(text, Speech::Questions),
             "replies" => Query::Transcript(text, Speech::Replies),
             "unanswered" => Query::Transcript(text, Speech::Unanswered),
@@ -66,6 +69,10 @@ pub(crate) fn topic(question: &str) -> Option<Query<'_>> {
 impl Speech {
     pub(crate) fn notice(self, zh: bool) -> Option<&'static str> {
         match (self, zh) {
+            (Self::Risks, true) => Some("可能的风险或异议，请核对原话和后续进展。"),
+            (Self::Risks, false) => {
+                Some("Possible risks or objections. Check whether later turns addressed them.")
+            }
             (Self::Replies, true) => Some("以下问答可能相关，请核对两条原话。"),
             (Self::Replies, false) => Some("Possible matches. Verify each question and reply."),
             (Self::WrapUp, true) => Some("请核对原话和后续变更。漏答判断最多跳过两句停顿语。"),
@@ -249,6 +256,7 @@ pub(crate) fn rank_speech<'a>(
     for (category, en, cn) in [
         (Speech::Decisions, "Possible decisions", "可能的决定"),
         (Speech::Promises, "Possible commitments", "可能的承诺"),
+        (Speech::Risks, "Possible risks or objections", "可能的风险或异议"),
         (Speech::Unanswered, "Possibly unanswered", "可能漏答的问题"),
     ] {
         let hits = rank_category(query, category, rows.clone(), zh);
@@ -299,6 +307,7 @@ fn rank_category<'a>(
         }
         if (kind == Speech::Promises && !promise(text))
             || (kind == Speech::Decisions && !decision(text))
+            || (kind == Speech::Risks && !super::live_cues::spoken_risk(text))
         {
             return None;
         }
@@ -543,6 +552,52 @@ mod tests {
             let hits = rank_speech("", Speech::Replies, rows, false);
             assert!(!hits.iter().any(|hit| hit.contains("launch")));
         }
+    }
+
+    #[tokio::test]
+    async fn risks_recall_earlier_objections_even_when_live_hints_are_off() {
+        let state = AppState::new(Settings {
+            model_mode: ModelMode::Cloud,
+            language: Language::En,
+            ..Settings::default()
+        });
+        let mut guard = state.inner.lock().await;
+        let mut session = SessionRecord::new(ModelMode::Cloud);
+        session.started_at = Utc::now() - chrono::Duration::minutes(30);
+        for (sec, name, text) in [
+            (10, "Lee", "The pilot is too expensive."),
+            (20, "Sam", "试点排期来不及。"),
+            (30, "Sam", "No blockers for the pilot."),
+            (40, "Lee", "I can’t hear you."),
+            (50, "Sam", "没有风险。"),
+        ] {
+            session.speaker_names.insert(sec.to_string(), name.into());
+            session.segments.push(TranscriptSegment {
+                timestamp: session.started_at + chrono::Duration::seconds(sec),
+                channel: "system_audio".into(),
+                text: text.into(),
+                segment_id: sec.to_string(),
+            });
+        }
+        guard.current_session = Some(session);
+        guard.session_phase = SessionPhase::Active;
+        let query = "/risks";
+        let ask = |g: &mut RuntimeInner, include| {
+            try_reserve_request_locked(g, query, include, None, None, Instant::now())
+        };
+        assert!(matches!(ask(&mut guard, false), ReserveResult::ManualError(_)));
+        let ReserveResult::Local(_, hit) = ask(&mut guard, true) else {
+            panic!("risk lookup must stay local");
+        };
+        assert!(hit.quotes_transcript && hit.content.contains("00:00:10 · Lee"));
+        assert!(hit.content.contains("too expensive") && hit.content.contains("来不及"));
+        assert!(!hit.content.contains("blockers") && !hit.content.contains("hear you"));
+        assert!(!hit.content.contains("没有风险"));
+
+        guard.session_phase = SessionPhase::Paused;
+        let query = "／查风险 ＠Sam：试点";
+        let (_, hit) = answer(&guard, query, topic(query).unwrap(), true).unwrap();
+        assert!(hit.content.contains("00:00:20 · Sam") && !hit.content.contains("expensive"));
     }
 
     #[tokio::test]

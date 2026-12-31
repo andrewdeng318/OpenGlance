@@ -45,9 +45,15 @@ Results stay in the answer history during the meeting. Archiving or checkpointin
 
 ## Wrap up a call
 
-With **Transcript** enabled, type `/wrapup` or `/收尾` before ending a call or while paused. Review possible decisions, commitments and questions that may still need an answer together. Each matching section includes up to three original excerpts with times and speakers or channels. Try `/wrapup @Sam Lee: budget` for one speaker and topic, or `/收尾 试点` for a topic alone.
+With **Transcript** enabled, type `/wrapup` or `/收尾` before ending a call or while paused. Review possible decisions, commitments, risks and questions that may still need an answer together. Each matching section includes up to three original excerpts with times and speakers or channels. Try `/wrapup @Sam Lee: budget` for one speaker and topic, or `/收尾 试点` for a topic alone.
 
 This local check uses the same transcript window and saving rules as `/recall`. The [reply check](#check-for-missed-questions) skips up to two short pauses. Missing sections mean the rules found no matches. Verify the original statements and later changes. No model, attached documents or other meetings are involved. The check leaves the recap and action list unchanged.
+
+## Find risks and objections
+
+With **Transcript** on, type `/risks` or `/查风险` in an active or paused meeting. Try `/risks @Sam Lee: pilot` or `/查风险 @李明：试点` to check one confirmed speaker and topic. Each of up to three results gives the time, speaker or channel and original words. You can also [search the saved transcript](guide.md#search-this-transcript).
+
+The search uses the same English and Chinese cues as live hints, including “too expensive”, “blocked” and “来不及”. It skips common denials and audio checks. It works with hints off and can retrieve a statement after a hint expires. Like `/recall`, it only searches the current transcript window and runs without a model. The words may describe a concern that someone later addressed. Check the surrounding turns before acting. No tasks or project records change.
 
 ## Check spoken decisions
 

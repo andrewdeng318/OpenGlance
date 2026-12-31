@@ -600,7 +600,18 @@ fn extract_markers(text: &str) -> BTreeSet<String> {
 }
 
 fn is_objection(text: &str) -> bool {
-    let lower = text.to_lowercase();
+    if [
+        "no blocker", "no risk", "no concern", "no objection", "not blocked",
+        "unblocked", "not worried", "not concerned", "not too expensive",
+        "can't hear", "cannot hear", "can't see your screen", "cannot see your screen",
+        "没风险", "没有风险", "无风险", "没有顾虑", "没有障碍", "不用担心", "不担心",
+        "不反对", "没有受阻", "没有卡住", "没有超预算", "声音不行",
+    ]
+    .iter()
+    .any(|term| text.contains(term))
+    {
+        return false;
+    }
     [
         "concern",
         "worried",
@@ -620,6 +631,8 @@ fn is_objection(text: &str) -> bool {
         "too tight",
         "hesitat",
         "objection",
+        "i disagree",
+        "we disagree",
         "风险",
         "担心",
         "顾虑",
@@ -636,7 +649,17 @@ fn is_objection(text: &str) -> bool {
         "有点悬",
     ]
     .iter()
-    .any(|term| lower.contains(term))
+    .any(|term| text.contains(term))
+}
+
+pub(super) fn spoken_risk(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase().replace('’', "'");
+    // A reassurance can be followed by a separate concern in the same turn.
+    lower
+        .split(['.', '。', '!', '！', '?', '？', ';', '；', ',', '，'])
+        .flat_map(|part| part.split(" but "))
+        .flat_map(|part| part.split('但'))
+        .any(is_objection)
 }
 
 fn is_casual_check(lower: &str) -> bool {
@@ -982,7 +1005,7 @@ pub(crate) fn suggestions(
             }
 
             // 2. Objection or risk prompt, citing matching approved source or marking uncertainty.
-            if is_objection(&row.text) {
+            if spoken_risk(&row.text) {
                 let matched = project
                     .iter()
                     .filter_map(|p| {

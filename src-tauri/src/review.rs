@@ -1121,7 +1121,7 @@ mod tests {
             agreement.text = "我们决定周五上线。".into();
             rec.speaker_names.insert(agreement.segment_id.clone(), "Sam".into());
             rec.segments.push(agreement);
-            for text in ["试点预算是多少？", "稍等。", "试点预算定为五万元。[T1]"] {
+            for text in ["试点预算是多少？", "稍等。", "试点预算定为五万元。[T1]", "上线排期太紧，担心来不及。"] {
                 let mut turn = rec.segments[0].clone();
                 turn.segment_id = Uuid::new_v4().to_string();
                 turn.text = text.into();
@@ -1192,16 +1192,23 @@ mod tests {
             assert!(hit.scope == Scope::Transcript && hit.answer.contains("[T4]"));
             assert!(hit.answer.contains("我们决定周五上线") && !hit.answer.contains("我来整理"));
             req.revision = decisions.revision;
+            req.action = ask(Scope::All, "/risks 上线");
+            let risks = run(&dir, &state, &req, &CancelHandle::new()).await.unwrap();
+            let hit = risks.followups.last().unwrap();
+            assert!(hit.scope == Scope::Transcript && hit.answer.contains("[T8]"));
+            assert!(hit.answer.contains("担心来不及") && !hit.answer.contains("[T4]"));
+            req.revision = risks.revision;
             req.action = ask(Scope::All, "/收尾");
             let wrap = run(&dir, &state, &req, &CancelHandle::new()).await.unwrap();
             let hit = wrap.followups.last().unwrap();
             assert!(hit.scope == Scope::Transcript && hit.answer.contains("[T4]"));
             assert!(hit.answer.contains("[T3]") && hit.answer.contains("[T1]"));
             assert!(!hit.answer.contains("[T5]") && !hit.answer.contains("approved"));
+            assert!(hit.answer.contains("[T8]") && hit.answer.contains("担心来不及"));
             req.revision = wrap.revision;
             for (scope, text) in [(Scope::Summary, "/recall pilot"), (Scope::All, "/find pilot"),
                 (Scope::Summary, "/questions"), (Scope::Summary, "/查漏答"), (Scope::Summary, "/查承诺"), (Scope::Summary, "/查决定"),
-                (Scope::Summary, "/wrapup"), (Scope::Summary, "/查问答")] {
+                (Scope::Summary, "/wrapup"), (Scope::Summary, "/查问答"), (Scope::Summary, "/查风险")] {
                 req.action = ask(scope, text);
                 assert_eq!(run(&dir, &state, &req, &CancelHandle::new()).await.err().as_deref(), Some("lookup"));
             }
