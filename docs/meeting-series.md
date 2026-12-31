@@ -73,6 +73,8 @@ Use a [fine-grained token](https://docs.github.com/en/rest/issues/issues) for ju
 
 Refresh reads completion status only. A difference offers **Keep local** or **Adopt GitHub status**. Adopting updates only the local action, and closing a blocked action clears its local blocker. Refresh before adopting to check for recent changes. No background sync runs.
 
+If GitHub rejects creation or a connection cannot be established, the dialog keeps your destination and refreshes the preview. Check the saved details, correct the problem, enter the token again and confirm. OpenGlance never retries creation automatically.
+
 If the result is unknown, leave the number empty and select **Refresh status**. OpenGlance [searches issue bodies](https://docs.github.com/en/rest/search/search#search-issues-and-pull-requests) in the selected repository using the random reference. This read sends no action title or notes. The app requires one complete result and verifies the repository, issue URL and exact reference before linking. Indexing can take time. If the result is missing or ambiguous, the action stays pending. Refresh later or enter the verified issue number for a direct check. Do not recreate the action to retry.
 
 For Jira or Asana, a future connector would use the same reviewed action fields, provider-specific project and task identifiers, a scoped grant and a durable reference before sending. It must verify the destination and recover uncertain results before permitting another write. Neither provider is enabled.

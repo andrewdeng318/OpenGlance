@@ -167,6 +167,33 @@ impl SyncRequest {
             _ => Err("stale".into()),
         }
     }
+
+    fn finish(
+        &self,
+        dir: &Path,
+        link: Link,
+        outcome: Result<Link, String>,
+    ) -> Result<ResultView, String> {
+        let error = match outcome {
+            Ok(next) => {
+                self.persist(dir, Some(&link), Some(next))?;
+                None
+            }
+            Err(reason) => {
+                // Only a definite failure before creation allows another confirmed POST.
+                if matches!(self.operation, Operation::Create { .. })
+                    && matches!(reason.as_str(), "rejected" | "disconnected")
+                {
+                    self.persist(dir, Some(&link), None)?;
+                }
+                Some(reason)
+            }
+        };
+        Ok(ResultView {
+            board: self.read(dir)?,
+            error,
+        })
+    }
 }
 
 fn unique_match(search: &Value) -> Result<&Value, String> {
@@ -191,7 +218,7 @@ async fn send(
         .timeout(Duration::from_secs(8))
         .user_agent("OpenGlance")
         .build()
-        .map_err(|_| "network")?;
+        .map_err(|_| "disconnected")?;
     let path = format!("{api}/repos/{}/issues", link.repo);
     let (builder, expected, status) = match (&req.operation, payload) {
         (Operation::Create { .. }, Some(body)) => (client.post(path).json(&body), None, 201),
@@ -218,7 +245,13 @@ async fn send(
         .header("Accept", "application/vnd.github+json")
         .send()
         .await
-        .map_err(|_| "network")?;
+        .map_err(|error| {
+            if error.is_connect() {
+                "disconnected"
+            } else {
+                "network"
+            }
+        })?;
     match response.status().as_u16() {
         code if code == status => (),
         400 | 401 | 403 | 404 | 410 | 422 => return Err("rejected".into()),
@@ -286,25 +319,9 @@ pub async fn github_issue(
         }
         request.prepare(&dir)?
     };
-    let creating = payload.is_some();
     let outcome = send("https://api.github.com", &request, &link, payload).await;
     let _lock = state.archive_lock.lock().await;
-    let error = match outcome {
-        Ok(next) => {
-            request.persist(&dir, Some(&link), Some(next))?;
-            None
-        }
-        Err(reason) => {
-            if creating && reason == "rejected" {
-                request.persist(&dir, Some(&link), None)?;
-            }
-            Some(reason)
-        }
-    };
-    Ok(ResultView {
-        board: request.read(&dir)?,
-        error,
-    })
+    request.finish(&dir, link, outcome)
 }
 
 #[cfg(test)]
@@ -397,6 +414,13 @@ mod tests {
         if let Operation::Create { confirmed, .. } = &mut req.operation {
             *confirmed = true;
         }
+        for reason in ["disconnected", "rejected"] {
+            let (pending, _) = req.prepare(&dir).unwrap();
+            let result = req.finish(&dir, pending, Err(reason.into())).unwrap();
+            assert!(result.board.actions[&action_id].github.is_none());
+            assert!(req.prepare(&dir).is_err());
+            req.revision = result.board.revision.unwrap();
+        }
         let (pending, payload) = req.prepare(&dir).unwrap();
         req.revision = load(&dir).unwrap().revision.unwrap();
         assert!(req.prepare(&dir).is_err());
@@ -473,7 +497,11 @@ mod tests {
                 .unwrap();
             }
         });
-        assert!(send(&api, &req, &pending, payload).await.is_err());
+        let outcome = send(&api, &req, &pending, payload).await;
+        let result = req.finish(&dir, pending, outcome).unwrap();
+        assert_eq!(result.error.as_deref(), Some("network"));
+        assert!(result.board.actions[&action_id].github.is_some());
+        assert!(req.prepare(&dir).is_err());
         req.operation = Operation::Refresh { number: 42 };
         assert!(req.prepare(&dir).is_ok());
         for closed in [false, true] {
@@ -484,8 +512,7 @@ mod tests {
             };
             let (current, payload) = req.prepare(&dir).unwrap();
             let link = send(&api, &req, &current, payload).await.unwrap();
-            req.persist(&dir, Some(&current), Some(link)).unwrap();
-            let board = req.read(&dir).unwrap();
+            let board = req.finish(&dir, current, Ok(link)).unwrap().board;
             let row = &board.actions[&action_id];
             assert_eq!(row.github.as_ref().unwrap().closed, Some(closed));
             assert!(row.fields.status == actions::Status::Blocked);

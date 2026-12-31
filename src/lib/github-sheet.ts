@@ -5,7 +5,7 @@ import { seriesActions, type ActionBoard, type SeriesAction } from './series-act
 type Translate = (cn:string,en:string)=>string;
 
 export function githubSheet(pop: HTMLDialogElement, sheet: (title:string,body:string)=>void, tr:Translate,
-  seriesId:string, board:ActionBoard, row:SeriesAction, update:(board:ActionBoard)=>void) {
+  seriesId:string, board:ActionBoard, row:SeriesAction, update:(board:ActionBoard)=>void, destination = '') {
   const link = row.github;
   const reference = link?.reference ?? crypto.randomUUID();
   const body = `Owner: ${row.owner ?? '—'}\nDue: ${row.due ?? '—'}\nOpenGlance: ${reference}`;
@@ -18,13 +18,14 @@ export function githubSheet(pop: HTMLDialogElement, sheet: (title:string,body:st
     permission:tr('请输入精细授权令牌。','Enter a fine-grained personal access token.'),
     sensitive:tr('标题或负责人可能包含密钥，请先修改待办。','Remove possible credentials from the action before sharing.'),
     mismatch:tr('无法核对 Issue 与待办标记。','The issue did not match the saved reference.'),
+    disconnected:tr('未能连接 GitHub。请检查网络后重试。','Could not connect to GitHub. Check the connection and try again.'),
     network:tr('无法确认结果，请核实 GitHub 记录。','Result unknown. Check the issue on GitHub.'),
     unresolved:tr('暂未找到唯一匹配。稍后刷新，或输入已核实的 Issue 编号。','No unique match yet. Refresh later or enter a verified issue number.'),
     busy:tr('请等待其他导出完成。','Wait for the other export to finish.'),
   };
   sheet('GitHub Issue', `<div class="github-sheet">
     <label>${tr('目标仓库','Destination')} (owner/repo)
-      <input class="text-input" id="gh-repo" placeholder="owner/repo" value="${esc(link?.repo ?? '')}" ${link?'readonly':''}></label>
+      <input class="text-input" id="gh-repo" placeholder="owner/repo" value="${esc(link?.repo ?? destination)}" ${link?'readonly':''}></label>
     <label>${tr('已保存标题','Saved title')}<strong>${esc(row.title)}</strong></label>
     ${!link ? `<span>${tr('正文预览 · 仅发送标题、负责人、日期和随机标记，不包含转写或笔记。','Body preview · Only the title, owner, date and random reference are shared. No transcript or notes.')}</span>
       <pre>${esc(body)}</pre>` : url ? `
@@ -77,7 +78,8 @@ export function githubSheet(pop: HTMLDialogElement, sheet: (title:string,body:st
       update(result.board);
       if (!submit.isConnected || !pop.open) return;
       const current=result.board.actions[row.id];
-      if (current?.github) githubSheet(pop,sheet,tr,seriesId,result.board,{...row,...current},update);
+      // A rejected create also advances the revision when its pending link is removed.
+      if (current) githubSheet(pop,sheet,tr,seriesId,result.board,{...row,...current},update,request.repo);
       pop.querySelector<HTMLElement>('[role=alert]')!.textContent=result.error ? errors[result.error] ?? errors.network : '';
     } catch (error) {
       notice.textContent=errors[String(error)] ?? tr('待办或关联可能已变化，请重新打开系列。','Action or link may have changed. Reopen this series.');
