@@ -20,6 +20,8 @@ Try a call with synthetic audio on a Mac. Can you record both sides without shar
 
 [#86](https://github.com/andrewdeng318/OpenGlance/issues/86) · [Keep speaker labels through one meeting](docs/guide.md#live-speakers) on macOS 14 or later. Provisional numbers stay out of the archive until confirmed, and macOS 13 or a missing local model keeps the normal transcript. [#43](https://github.com/andrewdeng318/OpenGlance/issues/43) covers review on a shared input.
 
+[#155](https://github.com/andrewdeng318/OpenGlance/issues/155) · [Review earlier questions](docs/live-catch-up.md#review-earlier-questions) during the call or in [one saved transcript](docs/guide.md#search-this-transcript). Use `/questions` alone or narrow by speaker and topic. Check the original turns to see which questions still need an answer.
+
 [#150](https://github.com/andrewdeng318/OpenGlance/issues/150) · Filter [live](docs/live-catch-up.md#find-an-earlier-statement) and [saved](docs/guide.md#search-this-transcript) transcript searches by a confirmed speaker label. Review their last three statements or narrow by topic while keeping original references.
 
 [#141](https://github.com/andrewdeng318/OpenGlance/issues/141) · [Find an earlier statement](docs/live-catch-up.md#find-an-earlier-statement) with `/recall`. Compare matching turns with their offsets and confirmed speaker names or channels, using only the current call. [Search the saved transcript #144](docs/guide.md#search-this-transcript) from the same meeting’s review without sending text to a model. [#145](https://github.com/andrewdeng318/OpenGlance/issues/145) adds original turn numbers to Markdown search results, recaps and transcript-based answers.

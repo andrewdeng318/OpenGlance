@@ -188,11 +188,15 @@ fn saved_lookup(
     query: crate::ai::lookup::Query<'_>, fingerprint: &str,
 ) -> Result<Followup, String> {
     use crate::ai::lookup::{Query, rank_speech};
-    let Query::Transcript(topic) = query else { return Err("lookup".into()) };
+    let (topic, questions) = match query {
+        Query::Transcript(topic) => (topic, false),
+        Query::Questions(topic) => (topic, true),
+        Query::Materials(_) => return Err("lookup".into()),
+    };
     if scope == Scope::Summary || !settings.save_transcripts {
         return Err("lookup".into());
     }
-    if topic.is_empty() || topic.chars().count() > 200 || question.chars().count() > 1500 {
+    if (!questions && topic.is_empty()) || topic.chars().count() > 200 || question.chars().count() > 1500 {
         return Err("invalid".into());
     }
     let rows: Vec<_> = match detail {
@@ -216,7 +220,7 @@ fn saved_lookup(
     if rows.is_empty() {
         return Err("empty".into());
     }
-    let mut hits = rank_speech(topic, rows.into_iter());
+    let mut hits = rank_speech(topic, questions, rows.into_iter());
     // Only the generated prefix can link to a turn. Quoted markers stay text.
     for hit in &mut hits {
         *hit = match hit.strip_prefix("[T") {
@@ -1100,7 +1104,7 @@ mod tests {
     async fn local_recall_uses_one_saved_transcript_without_a_destination_or_consent() {
         let dir = directory();
         for json in [true, false] {
-            let mut rec = meeting("Opening");
+            let mut rec = meeting("When will we launch?");
             let mut turn = rec.segments[0].clone();
             turn.segment_id = Uuid::new_v4().to_string();
             turn.text = "Pilot budget approved [T1]".into();
@@ -1134,13 +1138,20 @@ mod tests {
             let by_name = run(&dir, &state, &req, &CancelHandle::new()).await.unwrap();
             let quote = &by_name.followups.last().unwrap().answer;
             assert!(quote.starts_with("[T2]") && quote.contains("Pilot budget approved"));
-            assert!(!quote.contains("Opening") && !quote.contains("[T1]"));
+            assert!(!quote.contains("When will we launch?") && !quote.contains("[T1]"));
             req.revision = by_name.revision;
             req.action = ask(Scope::Transcript, "/recall @Samantha: budget");
             let absent = run(&dir, &state, &req, &CancelHandle::new()).await.unwrap();
             assert!(!absent.followups.last().unwrap().answer.contains("Pilot"));
             req.revision = absent.revision;
-            for (scope, text) in [(Scope::Summary, "/recall pilot"), (Scope::All, "/find pilot")] {
+            req.action = ask(Scope::Transcript, "/查问题");
+            let questions = run(&dir, &state, &req, &CancelHandle::new()).await.unwrap();
+            let quote = &questions.followups.last().unwrap().answer;
+            assert!(quote.starts_with("[T1]") && quote.contains("When will we launch?"));
+            assert!(!quote.contains("approved"));
+            req.revision = questions.revision;
+            for (scope, text) in [(Scope::Summary, "/recall pilot"), (Scope::All, "/find pilot"),
+                (Scope::Summary, "/questions")] {
                 req.action = ask(scope, text);
                 assert_eq!(run(&dir, &state, &req, &CancelHandle::new()).await.err().as_deref(), Some("lookup"));
             }

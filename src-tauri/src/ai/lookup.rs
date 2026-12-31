@@ -7,11 +7,16 @@ use crate::state::{Language, RuntimeInner, SessionRecord};
 pub(crate) enum Query<'a> {
     Materials(&'a str),
     Transcript(&'a str),
+    Questions(&'a str),
 }
 
 pub(crate) fn topic(question: &str) -> Option<Query<'_>> {
     let command = question.strip_prefix(['/', '／'])?;
-    for (en, zh, from_call) in [("find", "查资料", false), ("recall", "查发言", true)] {
+    for (en, zh) in [
+        ("find", "查资料"),
+        ("recall", "查发言"),
+        ("questions", "查问题"),
+    ] {
         let rest = if let Some(tail) = command.strip_prefix(zh) {
             tail
         } else if command
@@ -20,18 +25,18 @@ pub(crate) fn topic(question: &str) -> Option<Query<'_>> {
         {
             let tail = &command[en.len()..];
             if tail.starts_with(|c: char| c.is_ascii_alphanumeric()) {
-                ""
-            } else {
-                tail
+                // Never turn a malformed local command into a model request.
+                return Some(Query::Transcript(""));
             }
+            tail
         } else {
             continue;
         };
         let text = rest.trim_start_matches([':', '：']).trim();
-        return Some(if from_call {
-            Query::Transcript(text)
-        } else {
-            Query::Materials(text)
+        return Some(match en {
+            "find" => Query::Materials(text),
+            "questions" => Query::Questions(text),
+            _ => Query::Transcript(text),
         });
     }
     None
@@ -41,18 +46,32 @@ pub(crate) fn topic(question: &str) -> Option<Query<'_>> {
 // provisional ID or mention in the spoken words cannot identify a speaker.
 pub(crate) fn rank_speech<'a>(
     query: &str,
+    questions: bool,
     rows: impl Iterator<Item = (Option<&'a str>, String, &'a str)>,
 ) -> Vec<String> {
-    let Some(filter) = query.strip_prefix(['@', '＠']) else {
-        return rank_passages(query, rows.map(|(_, reference, text)| (reference, text)));
+    let (speaker, topic) = match query.strip_prefix(['@', '＠']) {
+        Some(filter) => {
+            let (name, topic) = filter.split_once([':', '：']).unwrap_or((filter, ""));
+            if name.trim().is_empty() {
+                return Vec::new();
+            }
+            (Some(name.trim().to_lowercase()), topic)
+        }
+        None => (None, query),
     };
-    let (speaker, topic) = filter.split_once([':', '：']).unwrap_or((filter, ""));
-    let name = speaker.trim().to_lowercase();
-    if name.is_empty() {
-        return Vec::new();
-    }
     let matches = rows.filter_map(|(label, reference, text)| {
-        (label?.trim().to_lowercase() == name).then_some((reference, text))
+        if let Some(name) = &speaker
+            && label?.trim().to_lowercase() != *name
+        {
+            return None;
+        }
+        // These are question candidates. A later answer can still exist.
+        if questions
+            && (!super::should_auto_answer(text) || super::small_talk(&super::question_key(text)))
+        {
+            return None;
+        }
+        Some((reference, text))
     });
     if !topic.trim().is_empty() {
         return rank_passages(topic.trim(), matches);
@@ -65,7 +84,7 @@ pub(crate) fn rank_speech<'a>(
 
 const CALL_TURNS: usize = 1200;
 
-fn spoken(session: &SessionRecord, topic: &str) -> (Vec<String>, bool) {
+fn spoken(session: &SessionRecord, topic: &str, questions: bool) -> (Vec<String>, bool) {
     let now = Utc::now();
     let mut turns: Vec<_> = session
         .segments
@@ -87,7 +106,7 @@ fn spoken(session: &SessionRecord, topic: &str) -> (Vec<String>, bool) {
         );
         (label, reference, s.text.as_str())
     });
-    (rank_speech(topic, rows), limited)
+    (rank_speech(topic, questions, rows), limited)
 }
 
 pub(super) fn answer(
@@ -104,9 +123,10 @@ pub(super) fn answer(
         }
     };
     let topic = match query {
-        Query::Materials(t) | Query::Transcript(t) => t,
+        Query::Materials(t) | Query::Transcript(t) | Query::Questions(t) => t,
     };
-    if topic.is_empty() || topic.chars().count() > 200 {
+    let questions = matches!(query, Query::Questions(_));
+    if (!questions && topic.is_empty()) || topic.chars().count() > 200 {
         return Err(tr(
             "Enter a search topic of up to 200 characters.",
             "请输入最多 200 字的检索主题。",
@@ -148,14 +168,14 @@ pub(super) fn answer(
                 false,
             )
         }
-        Query::Transcript(_) => {
+        Query::Transcript(_) | Query::Questions(_) => {
             if !include_transcript {
                 return Err(tr(
                     "Enable Transcript to search this call.",
                     "请先勾选「附带转写」再查询本场发言。",
                 ));
             }
-            let (rows, limited) = spoken(session, topic);
+            let (rows, limited) = spoken(session, topic, questions);
             (
                 rows,
                 tr(
@@ -194,7 +214,7 @@ pub(super) fn answer(
             status: AiRequestStatus::Completed,
             error: None,
             pinned: false,
-            quotes_transcript: matches!(query, Query::Transcript(_)),
+            quotes_transcript: !matches!(query, Query::Materials(_)),
             context_pack_title: None,
             snapshot_id: None,
             snapshot_source_label: None,
@@ -213,6 +233,61 @@ mod tests {
         AppState, ContextPack, ModelMode, SessionRecord, Settings, TranscriptSegment,
     };
     use std::time::Instant;
+
+    #[tokio::test]
+    async fn questions_find_earlier_prompts_without_sending_or_guessing_answer_status() {
+        let state = AppState::new(Settings {
+            model_mode: ModelMode::Cloud,
+            language: Language::En,
+            ..Settings::default()
+        });
+        let mut guard = state.inner.lock().await;
+        let mut session = SessionRecord::new(ModelMode::Cloud);
+        session.started_at = Utc::now() - chrono::Duration::hours(2);
+        for (sec, text) in [
+            (45, "Who will approve the pilot budget?"),
+            (51, "The pilot budget is approved."),
+            (85, "试点什么时候开始？"),
+            (95, "How do we test the demo"),
+            (133, "Can you hear me?"),
+            (134, "听得到吗？"),
+        ] {
+            session.segments.push(TranscriptSegment {
+                timestamp: session.started_at + chrono::Duration::seconds(sec),
+                channel: "system_audio".into(),
+                text: text.into(),
+                segment_id: sec.to_string(),
+            });
+        }
+        session.speaker_names.insert("45".into(), "Sam Lee".into());
+        guard.current_session = Some(session);
+        guard.session_phase = SessionPhase::Paused;
+        let request = |guard: &mut RuntimeInner, q, include| {
+            try_reserve_request_locked(guard, q, include, None, None, Instant::now())
+        };
+        assert!(matches!(
+            request(&mut guard, "/questions", false),
+            ReserveResult::ManualError(_)
+        ));
+        let ReserveResult::Local(_, result) = request(&mut guard, "/questions", true) else {
+            panic!("expected a local transcript lookup");
+        };
+        assert!(result.quotes_transcript && result.content.contains("00:00:45 · Sam Lee"));
+        assert!(result.content.contains("How do we") && result.content.contains("试点什么时候"));
+        assert!(!result.content.contains("hear me") && !result.content.contains("听得到"));
+        assert!(!result.content.contains("is approved."));
+        for command in [
+            "／查问题 ＠Sam Lee：预算",
+            "/questions budget",
+            "/questions @Sam Lee",
+        ] {
+            let (_, hit) = answer(&guard, command, topic(command).unwrap(), true).unwrap();
+            assert!(
+                hit.content.contains("Who will approve") && !hit.content.contains("is approved.")
+            );
+            assert!(!hit.content.contains("demo") && !hit.content.contains("试点什么时候"));
+        }
+    }
 
     #[tokio::test]
     async fn recall_finds_an_early_turn_and_requires_transcript_retention_to_save_it() {
@@ -282,7 +357,7 @@ mod tests {
         }
         for filter in ["@Sam", "@system_audio: pilot", "@: pilot"] {
             assert!(
-                spoken(guard.current_session.as_ref().unwrap(), filter)
+                spoken(guard.current_session.as_ref().unwrap(), filter, false)
                     .0
                     .is_empty()
             );

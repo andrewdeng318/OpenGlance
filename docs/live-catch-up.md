@@ -41,6 +41,12 @@ Each time is a wall-clock offset from meeting start, including pauses. The label
 
 Results stay in the answer history during the meeting. Archiving or checkpointing a transcript lookup requires both transcript and answer saving, even if you pin it. Later reviews use the original speech under its own transcript setting and omit duplicate lookup quotes. Existing saved copies are unaffected by later changes to your settings.
 
+## Review earlier questions
+
+With **Transcript** on, enter `/questions` or `/查问题` to see the latest three likely questions in this call. Try `/questions budget` for a topic, `/questions @Sam Lee` for one confirmed speaker or `/查问题 @李明：预算` for both. Each result keeps the original wording, speaker or channel and time from meeting start.
+
+The search uses the same local transcript window and saving rules as `/recall`. It looks for question marks and common English and Chinese prompts and skips familiar audio checks. It can miss incomplete or unpunctuated questions. Read the following turns to check whether someone already answered. You can also [search a saved meeting](guide.md#search-this-transcript).
+
 ## Opt-in proactive hints
 
 Choose **Hints** in the shortcut bar to turn on quiet, per-meeting hints for possible contradictions against approved decision lines, objections or risks, and open questions. **Hints** starts turned off for every meeting and stays strictly local: it does not invoke a model, send outbound data, speak into the call, post messages, or modify the project brief.
