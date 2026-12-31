@@ -34,11 +34,14 @@ export function mountActions(root: HTMLElement, board: ActionBoard, opts: Option
   const matches = (r: SeriesAction, i:number) => !i || (r.status !== 'closed' &&
     [true,!r.owner,r.status==='blocked',r.overdue,r.refs.length>1][i]);
   const visibleRows = (results: SeriesAction[]) => results.filter(r=>matches(r,filter));
+  let dirty = false;
+  detail.oninput = () => { dirty = true; };
   function draw() {
     const results = searchActions(rows,query.value,now);
     root.querySelector('.task-filters')!.innerHTML = filters.map((label,i) => button('filter-'+i,
       label+' '+results.filter(r=>matches(r,i)).length, i===filter?'es-tag':'es-link')).join('');
     const visible = visibleRows(results);
+    detail.hidden = !!selected && !visible.some(row => row.id === selected?.id);
     list.innerHTML = Object.entries(labels).map(([key,label])=>{
       const group = visible.filter(r=>r.status===key);
       if (!group.length) return '';
@@ -51,8 +54,15 @@ export function mountActions(root: HTMLElement, board: ActionBoard, opts: Option
         ${r.reason?`<div class="warn">${esc(r.reason)}</div>`:''}
         ${r.needsRelink?`<div class="warn">${tr('请核对来源','Verify sources')}</div>`:''}</article>`).join('');
     }).join('') || `<p class="quiet">${rows.length?tr('没有匹配项。','No matches.'):tr('从纪要中选出待办。多次提及的同一件事只需跟进一次。','Pick related notes to track one commitment across meetings.')}</p>`;
+    return visible;
+  }
+  function applyFilters() {
+    const visible = draw();
+    // Keep an edited form mounted so removing the filter restores the user's input.
+    if (detail.hidden && !dirty && visible.length) edit(visible[0]);
   }
   function edit(row?:SeriesAction) {
+    dirty = false;
     selected = row;
     draw();
     const items = data.items.map((item,i)=>({ ...item, number:i+1 })).sort((a,b)=>
@@ -146,9 +156,9 @@ export function mountActions(root: HTMLElement, board: ActionBoard, opts: Option
     const key=(e.target as HTMLElement).closest<HTMLButtonElement>('[data-task]')?.dataset.task;
     if (key==='add') edit();
     if (key==='draft' || key==='report') void draft(key==='report');
-    if (key?.startsWith('filter-')) { filter=Number(key.slice(7)); draw(); }
+    if (key?.startsWith('filter-')) { filter=Number(key.slice(7)); applyFilters(); }
     if (key?.startsWith('pick-')) edit(rows.find(r=>r.id===key.slice(5)));
   };
-  query.oninput=draw;
+  query.oninput=applyFilters;
   edit(selected);
 }
