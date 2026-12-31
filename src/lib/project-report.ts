@@ -46,11 +46,12 @@ export function projectReport(title: string, data: Evidence, board: ActionBoard,
   const groups = new Map<string, {action: TrackedAction; refs: string[]}[]>();
   for (const action of Object.values(board.actions)) {
     if (action.needsRelink || !action.keys.every(key => open.has(key))) continue;
-    // A completion can happen on a day with no meeting. Keep the earlier approved citations
-    // and consume those mentions even when the completion belongs to another report.
+    // A deadline or completion can fall on a day with no meeting. Only unfinished
+    // actions carry forward to a deadline. Always consume the tracked mentions.
     const completed = action.status === 'closed' && action.completedOn;
+    const due = action.status !== 'closed' && action.due && includesDay(action.due);
     const refs = action.keys.flatMap(key => (action.coveredSources[key] ?? [])
-      .filter(id => open.get(key)!.delete(id) && (completed ? includesDay(completed) : inRange.has(id))));
+      .filter(id => open.get(key)!.delete(id) && (completed ? includesDay(completed) : due || inRange.has(id))));
     if (!refs.length) continue;
     const title = normalize(action.title);
     const group = groups.get(title) ?? [];

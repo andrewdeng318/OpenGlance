@@ -76,3 +76,23 @@ test('a completion on a day without meetings cites only prior approved mentions'
   delete board.actions.done.completedOn;
   assert.equal(day('2026-12-30'), null);
 });
+
+test('deadlines bring unresolved actions into a quiet day with their earlier citations', () => {
+  const {data, board} = project('North');
+  const due = '2026-12-30';
+  const {job, done} = board.actions;
+  job.due = done.due = due;
+  board.approved.deferred.job = ['North0'];
+  board.actions.later = {...job, title:'Send agenda', status:'open', keys:['later'],
+    coveredSources:{later:['North1']}};
+  const day = date => projectReport('North', data, board, date, date, en);
+  const report = day(due);
+  assert.ok(report);
+  assert.equal(report.count, 1);
+  assert.match(report.text, /Blockers\n- North job · Kai · 2026-12-30 · Waiting for samples \[M2 · 2026-12-28\]/);
+  assert.match(report.text, /Next steps\n- Send agenda · Kai · 2026-12-30 \[M2 · 2026-12-28\]/);
+  assert.doesNotMatch(report.text, /North done|North plan|M1|M3|M4/);
+  assert.equal(day('2026-12-29'), null);
+  const week = projectReport('North', data, board, '2026-12-28', due, en);
+  assert.equal(week.text.match(/North job/g).length, 1);
+});

@@ -117,7 +117,7 @@ A series stores its membership, names, optional meeting titles and review decisi
 
 ## Project reports
 
-Choose a series and open **Actions → Project report**. Choose today, Monday through today, or an inclusive custom date range. For decisions, blockers and next steps, dates use the meeting start in the local time zone. The draft cites meeting numbers and dates in the current series. Only approved notes can supply evidence. Unverified or deferred mentions stay out.
+Choose a series and open **Actions → Project report**. Choose today, Monday through today, or an inclusive custom date range. Meeting dates use the local time zone. Open and blocked actions also appear when their saved deadline falls in the selected range. A Friday task assigned on Monday appears in Friday’s report even without a Friday call. The citation still points to Monday. The weekly report lists the task once. Closed actions never carry forward on their due date alone. The draft cites meeting numbers and dates in the current series. Only approved notes can supply evidence. Unverified or deferred mentions stay out.
 
 The report shows decisions, completed commitments, blockers, next steps and disputed updates. For linked actions it shows the current saved status, owner and due date. Repeated mentions of a tracked commitment share a line. The report includes disputes marked in the approved brief. It also flags possible conflicts when same-title actions in the date range differ in status, named owner or explicit deadline. Review the cited versions before copying. A shared title can describe separate tasks. The report never merges or changes the underlying actions.
 
