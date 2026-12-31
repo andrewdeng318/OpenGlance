@@ -108,6 +108,8 @@ Closing a window hides it. Use the Dock icon to return to the meeting or prefere
 
 In **Ask about this meeting**, select **Transcript only** or the option including the transcript. Enter `/recall pilot budget` or `/查发言 试点预算`. The search checks only this saved transcript and returns up to three excerpts. JSON results link to the original turn. OpenGlance Markdown results include the printed UTC time and a reference such as [T2] for the second timestamped turn. The same numbering applies to new transcript-based answers and recaps. With topic chapters available, select a reference to jump to its line. Verify names and wording against the source.
 
+Search one speaker with `/recall @Sam Lee: budget` or `/查发言 @李明：预算`. Omit the colon and topic to see up to three of their last entries in transcript order. Use the full confirmed label, including spaces. This works with JSON speaker labels and with OpenGlance Markdown labels printed beside the time. An input channel alone does not identify a speaker. A missing label returns no matches. Original turn numbers stay the same.
+
 Enable both **Save transcripts** and **Save answers** to add the result to the local review. This command uses no model, even when the default destination is in the cloud. **Notes only** excludes the transcript. Use `/find` in a live meeting to search attached materials. Ordinary follow-up questions keep the selected model and confirmation settings.
 
 ## Recover unfinished drafts

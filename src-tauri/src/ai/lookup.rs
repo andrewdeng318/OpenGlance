@@ -37,6 +37,32 @@ pub(crate) fn topic(question: &str) -> Option<Query<'_>> {
     None
 }
 
+// Keep the confirmed label separate from the display reference. A channel,
+// provisional ID or mention in the spoken words cannot identify a speaker.
+pub(crate) fn rank_speech<'a>(
+    query: &str,
+    rows: impl Iterator<Item = (Option<&'a str>, String, &'a str)>,
+) -> Vec<String> {
+    let Some(filter) = query.strip_prefix(['@', '＠']) else {
+        return rank_passages(query, rows.map(|(_, reference, text)| (reference, text)));
+    };
+    let (speaker, topic) = filter.split_once([':', '：']).unwrap_or((filter, ""));
+    let name = speaker.trim().to_lowercase();
+    if name.is_empty() {
+        return Vec::new();
+    }
+    let matches = rows.filter_map(|(label, reference, text)| {
+        (label?.trim().to_lowercase() == name).then_some((reference, text))
+    });
+    if !topic.trim().is_empty() {
+        return rank_passages(topic.trim(), matches);
+    }
+    matches
+        .take(3)
+        .map(|(reference, text)| format!("{reference}\n{}", super::live_cues::clip(text)))
+        .collect()
+}
+
 const CALL_TURNS: usize = 1200;
 
 fn spoken(session: &SessionRecord, topic: &str) -> (Vec<String>, bool) {
@@ -51,20 +77,17 @@ fn spoken(session: &SessionRecord, topic: &str) -> (Vec<String>, bool) {
     let limited = turns.len() > CALL_TURNS;
     let rows = turns.into_iter().take(CALL_TURNS).map(|s| {
         let elapsed = (s.timestamp - session.started_at).num_seconds();
-        let speaker = session
-            .speaker_names
-            .get(&s.segment_id)
-            .unwrap_or(&s.channel);
-        let name = crate::context::redact_secrets(speaker).0;
+        let label = session.speaker_names.get(&s.segment_id).map(String::as_str);
+        let name = crate::context::redact_secrets(label.unwrap_or(&s.channel)).0;
         let reference = format!(
             "{:02}:{:02}:{:02} · {name}",
             elapsed / 3600,
             elapsed / 60 % 60,
             elapsed % 60
         );
-        (reference, s.text.as_str())
+        (label, reference, s.text.as_str())
     });
-    (rank_passages(topic, rows), limited)
+    (rank_speech(topic, rows), limited)
 }
 
 pub(super) fn answer(
@@ -246,6 +269,24 @@ mod tests {
         let (_, translated) = answer(&guard, zh, topic(zh).unwrap(), true).unwrap();
         assert!(translated.content.contains("provisional"));
 
+        let session = guard.current_session.as_mut().unwrap();
+        session.speaker_names.insert("45".into(), "Sam Lee".into());
+        for request in [
+            "/recall @sam lee: pilot budget",
+            "/查发言 ＠Sam Lee：试点预算",
+            "/recall @Sam Lee",
+        ] {
+            let (_, hit) = answer(&guard, request, topic(request).unwrap(), true).unwrap();
+            assert!(hit.quotes_transcript && hit.content.contains("00:00:45 · Sam Lee"));
+            assert!(hit.content.contains("provisional") && !hit.content.contains("training"));
+        }
+        for filter in ["@Sam", "@system_audio: pilot", "@: pilot"] {
+            assert!(
+                spoken(guard.current_session.as_ref().unwrap(), filter)
+                    .0
+                    .is_empty()
+            );
+        }
         let session = guard.current_session.as_mut().unwrap();
         session.answers.push(*record);
         let dir = std::env::temp_dir().join(format!("og-recall-{}", Uuid::new_v4()));

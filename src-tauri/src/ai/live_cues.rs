@@ -32,7 +32,7 @@ pub(crate) struct Suggestion {
     uncertain: bool,
 }
 
-fn clip(text: &str) -> String {
+pub(super) fn clip(text: &str) -> String {
     let clean = crate::context::redact_secrets(text.trim()).0;
     match clean.char_indices().nth(220) {
         Some((end, _)) => format!("{}…", &clean[..end]),

@@ -35,6 +35,8 @@ Turn on **Transcript** and type `/recall pilot budget` or `/查发言 试点预�
 
 The local search returns up to three matching excerpts from the latest 1,200 nonempty turns in this call. It reports when that limit applies. Exact wording takes priority, then shared words and English or Chinese topics. A newer turn wins a tie. Check the wording in the live transcript. The displayed text can reflect active glossary corrections. A missing result does not establish that nobody mentioned the topic.
 
+To narrow results to one confirmed label, type `/recall @Sam Lee: pilot budget` or `/查发言 @李明：试点预算`. Use `/recall @Sam Lee` for that speaker’s latest three turns in the search window. The full label must match, ignoring capitalization. A channel, a provisional number or a name mentioned by someone else cannot match on its own. Confirm or correct the label before searching. A name with a colon cannot be used as a filter.
+
 Each time is a wall-clock offset from meeting start, including pauses. The label uses the confirmed speaker name when available and the input channel otherwise. Provisional identities are excluded. The lookup reads no attached materials, prior answers, screenshots or earlier meetings. It does not start a model request.
 
 Results stay in the answer history during the meeting. Archiving or checkpointing a transcript lookup requires both transcript and answer saving, even if you pin it. Later reviews use the original speech under its own transcript setting and omit duplicate lookup quotes. Existing saved copies are unaffected by later changes to your settings.

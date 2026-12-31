@@ -187,7 +187,7 @@ fn saved_lookup(
     detail: &SavedDetail, settings: &Settings, scope: Scope, question: &str,
     query: crate::ai::lookup::Query<'_>, fingerprint: &str,
 ) -> Result<Followup, String> {
-    use crate::ai::{live_cues::rank_passages, lookup::Query};
+    use crate::ai::lookup::{Query, rank_speech};
     let Query::Transcript(topic) = query else { return Err("lookup".into()) };
     if scope == Scope::Summary || !settings.save_transcripts {
         return Err("lookup".into());
@@ -199,13 +199,15 @@ fn saved_lookup(
         SavedDetail::Json(rec) => rec.segments.iter().enumerate().rev()
             .filter(|(_, turn)| !turn.text.trim().is_empty())
             .map(|(i, turn)| {
-                let name = rec.speaker_names.get(&turn.segment_id).unwrap_or(&turn.channel);
-                (format!("[T{}] · {}", i + 1, clean(name)), turn.text.as_str())
+                let label = rec.speaker_names.get(&turn.segment_id).map(String::as_str);
+                let name = clean(label.unwrap_or(&turn.channel));
+                (label, format!("[T{}] · {name}", i + 1), turn.text.as_str())
             }).collect(),
         SavedDetail::Markdown(raw) => {
             let mut lines: Vec<_> = markdown_speech(raw).enumerate()
                 .map(|(i, (channel, stamp, text))| {
-                    (format!("[T{}] · {} · {}", i + 1, clean(stamp), clean(channel)), text)
+                    let label = stamp.split_once(" · ").map(|(_, name)| name);
+                    (label, format!("[T{}] · {} · {}", i + 1, clean(stamp), clean(channel)), text)
                 }).collect();
             lines.reverse();
             lines
@@ -214,7 +216,7 @@ fn saved_lookup(
     if rows.is_empty() {
         return Err("empty".into());
     }
-    let mut hits = rank_passages(topic, rows.into_iter());
+    let mut hits = rank_speech(topic, rows.into_iter());
     // Only the generated prefix can link to a turn. Quoted markers stay text.
     for hit in &mut hits {
         *hit = match hit.strip_prefix("[T") {
@@ -1128,6 +1130,16 @@ mod tests {
                 assert!(hit.answer.contains(&clock));
             }
             req.revision = result.revision;
+            req.action = ask(Scope::Transcript, "/查发言 @Sam：预算");
+            let by_name = run(&dir, &state, &req, &CancelHandle::new()).await.unwrap();
+            let quote = &by_name.followups.last().unwrap().answer;
+            assert!(quote.starts_with("[T2]") && quote.contains("Pilot budget approved"));
+            assert!(!quote.contains("Opening") && !quote.contains("[T1]"));
+            req.revision = by_name.revision;
+            req.action = ask(Scope::Transcript, "/recall @Samantha: budget");
+            let absent = run(&dir, &state, &req, &CancelHandle::new()).await.unwrap();
+            assert!(!absent.followups.last().unwrap().answer.contains("Pilot"));
+            req.revision = absent.revision;
             for (scope, text) in [(Scope::Summary, "/recall pilot"), (Scope::All, "/find pilot")] {
                 req.action = ask(scope, text);
                 assert_eq!(run(&dir, &state, &req, &CancelHandle::new()).await.err().as_deref(), Some("lookup"));
