@@ -1,3 +1,4 @@
+import { searchActions } from './action-search';
 import { reportSheet } from './report-sheet';
 import { esc } from './dom';
 import type { Evidence } from './series-api';
@@ -32,12 +33,12 @@ export function mountActions(root: HTMLElement, board: ActionBoard, opts: Option
   const query = root.querySelector<HTMLInputElement>('[type=search]')!;
   const matches = (r: SeriesAction, i:number) => !i || (r.status !== 'closed' &&
     [true,!r.owner,r.status==='blocked',r.overdue,r.refs.length>1][i]);
+  const visibleRows = (results: SeriesAction[]) => results.filter(r=>matches(r,filter));
   function draw() {
+    const results = searchActions(rows,query.value);
     root.querySelector('.task-filters')!.innerHTML = filters.map((label,i) => button('filter-'+i,
-      label+' '+rows.filter(r=>matches(r,i)).length, i===filter?'es-tag':'es-link')).join('');
-    const term = query.value.trim().toLowerCase();
-    const visible = rows.filter(r=>matches(r,filter) &&
-      [r.title,r.owner,...r.refs.map(ref=>'M'+ref.number)].some(v=>v?.toLowerCase().includes(term)));
+      label+' '+results.filter(r=>matches(r,i)).length, i===filter?'es-tag':'es-link')).join('');
+    const visible = visibleRows(results);
     list.innerHTML = Object.entries(labels).map(([key,label])=>{
       const group = visible.filter(r=>r.status===key);
       if (!group.length) return '';
@@ -131,10 +132,11 @@ export function mountActions(root: HTMLElement, board: ActionBoard, opts: Option
       <textarea class="text-input" readonly rows="12" aria-label="${tr('跟进草稿','Draft')}"></textarea>
       ${button('select',tr('选中全文','Select all'))}`);
     const text=pop.querySelector('textarea')!;
+    const selection = visibleRows(searchActions(rows,query.value));
     const checks=Array.from(pop.querySelectorAll<HTMLInputElement>('input'));
     const refresh=()=>{
       const [blocked,open,flagMissingOwners,overdueOnly]=checks.map(c=>c.checked);
-      text.value=actionDraft(title,rows,{blocked,open,flagMissingOwners,overdueOnly},zh)||tr('暂无可跟进的待办。','No matching open actions.');
+      text.value=actionDraft(title,selection,{blocked,open,flagMissingOwners,overdueOnly},zh)||tr('暂无可跟进的待办。','No matching open actions.');
     };
     checks.forEach(c=>c.onchange=refresh);
     pop.querySelector<HTMLButtonElement>('[data-task=select]')!.onclick=()=>text.select();
