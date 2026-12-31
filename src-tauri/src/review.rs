@@ -1166,6 +1166,26 @@ mod tests {
     }
 
     #[test]
+    fn confirmed_names_are_stable_across_reads_and_renames_invalidate_the_source() {
+        let mut record = meeting("Pilot approved.");
+        record.segments.clear();
+        for index in 0..6 {
+            let mut turn = meeting("Pilot approved.").segments.remove(0);
+            turn.segment_id = format!("turn-{index}");
+            record.speaker_names.insert(turn.segment_id.clone(), format!("Speaker {index}"));
+            record.segments.push(turn);
+        }
+        let detail = SavedDetail::Json(record.clone());
+        let saved = serde_json::to_string(&record).unwrap();
+        let reopened = serde_json::from_str(&saved).unwrap();
+        let first = fingerprint(&detail).unwrap();
+        assert_eq!(first, fingerprint(&SavedDetail::Json(reopened)).unwrap());
+        assert!(saved.find("turn-0").unwrap() < saved.find("turn-5").unwrap());
+        record.speaker_names.insert("turn-2".into(), "Renamed".into());
+        assert_ne!(first, fingerprint(&SavedDetail::Json(record)).unwrap());
+    }
+
+    #[test]
     fn markdown_excludes_metadata_snapshot_files_and_answers() {
         let detail=SavedDetail::Markdown("# OpenGlance Session secret-id\n## Transcript\n\n- **[import]** (01:00:13): local only\n- **[microphone]** (invalid): invalid\n- **[system_audio]** (01:00:15 · Speaker 2): test content\n\n## Snapshots\n\n- Image: hidden.png\n\n## Answers\n\nprivate".into());
         assert_eq!(

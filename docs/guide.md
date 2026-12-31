@@ -100,6 +100,8 @@ Sending a question manually clears pending fragments and starts the same cooldow
 
 ## Meeting review
 
+Reopening a JSON meeting preserves confirmed speaker labels in a consistent order. A changed name or transcript still requires a fresh review. If a review from an older version reports a source change, inspect the saved transcript before refreshing the notes. OpenGlance does not rewrite previous recordings or approve old citations automatically.
+
 Closing a window hides it. Use the Dock icon to return to the meeting or preferences. During an active or paused meeting, Command-Q restores the interactive overlay. Press Escape to cancel, save and end to review the local record, or confirm discard twice. OpenGlance stays open for review. Quit again when the meeting is closed.
 
 **Save** writes the current meeting and keeps it open. **Save & End** opens the saved record in Archive & Privacy. Use **Back to meetings** to reopen a different record. A failed local write leaves the meeting paused for retry.

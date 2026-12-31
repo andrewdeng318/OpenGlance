@@ -24,6 +24,8 @@ Try a call with synthetic audio on a Mac. Can you record both sides without shar
 
 [#150](https://github.com/andrewdeng318/OpenGlance/issues/150) · Filter [live](docs/live-catch-up.md#find-an-earlier-statement) and [saved](docs/guide.md#search-this-transcript) transcript searches by a confirmed speaker label. Review their last three statements or narrow by topic while keeping original references.
 
+[#158](https://github.com/andrewdeng318/OpenGlance/issues/158) · Keep [saved meeting reviews](docs/guide.md#meeting-review) stable across reads when multiple turns have confirmed speaker labels. Changed labels still invalidate the source.
+
 [#141](https://github.com/andrewdeng318/OpenGlance/issues/141) · [Find an earlier statement](docs/live-catch-up.md#find-an-earlier-statement) with `/recall`. Compare matching turns with their offsets and confirmed speaker names or channels, using only the current call. [Search the saved transcript #144](docs/guide.md#search-this-transcript) from the same meeting’s review without sending text to a model. [#145](https://github.com/andrewdeng318/OpenGlance/issues/145) adds original turn numbers to Markdown search results, recaps and transcript-based answers.
 
 [#140](https://github.com/andrewdeng318/OpenGlance/issues/140) · [Search attached materials during a call](docs/live-catch-up.md#search-attached-materials) with `/find`. Compare up to three local excerpts with their titles and line numbers, even when the transcript is off.
