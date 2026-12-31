@@ -537,18 +537,31 @@ pub struct SessionRecord {
     pub ended_at: Option<DateTime<Utc>>,
     pub mode: ModelMode,
     pub segments: Vec<TranscriptSegment>,
+    // Saved merges redirect old turn IDs without exposing which turns have private attachments.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub merged_turns: std::collections::BTreeMap<String, String>,
     pub answers: Vec<AnswerRecord>,
     #[serde(default)]
     pub snapshots: Vec<SnapshotRecord>,
 }
 
 impl SessionRecord {
+    pub(crate) fn resolve_turn(&self, id: &mut String) {
+        if let Some(target) = self.merged_turns.get(id)
+            && !self.segments.iter().any(|s| s.segment_id == *id)
+            && self.segments.iter().any(|s| &s.segment_id == target)
+        {
+            id.clone_from(target);
+        }
+    }
+
     pub fn new(mode: ModelMode) -> Self {
         Self {
             speaker_names: HashMap::new(),
             live_speakers: Default::default(),
             annotations: Vec::new(),
             original_speech: HashMap::new(),
+            merged_turns: Default::default(),
             schema_version: SCHEMA_VERSION,
             session_id: Uuid::new_v4().to_string(),
             template: None,

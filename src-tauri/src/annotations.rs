@@ -24,6 +24,14 @@ pub struct Note {
     included: bool,
 }
 
+pub(crate) fn move_turn(notes: &mut [Note], removed: &str, kept: &str) {
+    for note in notes {
+        if note.segment_id.as_deref() == Some(removed) {
+            note.segment_id = Some(kept.to_owned());
+        }
+    }
+}
+
 fn validate(text: &str, star: bool) -> Result<(), String> {
     if (!star && text.trim().is_empty())
         || text.chars().count() > 1000
@@ -231,7 +239,12 @@ pub async fn meeting_annotations(
     let dir = archive::sessions_dir(&app)?;
     let mut notes = read(&dir, &session_id)?;
     if edit.is_some() || !notes.is_empty() {
-        archive::read_session_in_dir(&dir, &session_id).map_err(|_| "stale")?;
+        let detail = archive::read_session_in_dir(&dir, &session_id).map_err(|_| "stale")?;
+        if let archive::SavedDetail::Json(record) = detail {
+            for id in notes.iter_mut().filter_map(|note| note.segment_id.as_mut()) {
+                record.resolve_turn(id);
+            }
+        }
     }
     if let Some(edit) = edit {
         edit_note(&mut notes, edit)?;
@@ -244,6 +257,35 @@ pub async fn meeting_annotations(
 mod tests {
     use super::*;
     use crate::state::{ArchiveStatus, ModelMode, Settings, TranscriptSegment};
+    #[test]
+    fn live_merge_keeps_exact_links_for_markdown_and_json() {
+        let mut rec = SessionRecord::new(ModelMode::Local);
+        for id in ["first", "second", "third"] {
+            rec.segments.push(TranscriptSegment {
+                segment_id: id.into(),
+                text: "Same words".into(),
+                channel: "microphone".into(),
+                timestamp: rec.started_at,
+            });
+        }
+        append(&mut rec, "Private".into(), false, Some("first".into())).unwrap();
+        append(&mut rec, String::new(), true, Some("third".into())).unwrap();
+        crate::speakers::merge_previous(&mut rec, "third").unwrap();
+        assert_eq!(rec.annotations[1].segment_id.as_deref(), Some("second"));
+        assert_eq!(rec.annotations[0].segment_id.as_deref(), Some("first"));
+
+        let dir = std::env::temp_dir().join(format!("og-merge-{}", Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let settings = Settings { export_json: false, export_markdown: true, ..Settings::default() };
+        archive::persist_session_in_dir(&dir, &rec, &settings, &Default::default());
+        let archive::SavedDetail::Markdown(raw) = archive::read_session_in_dir(&dir, &rec.session_id).unwrap()
+            else { panic!("expected Markdown") };
+        let turns = crate::chapters::markdown_turns(&raw);
+        assert!(starred_turns(&dir, &rec.session_id).unwrap().contains(&turns[1].segment_id));
+        assert!(!raw.contains("Private"));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn markdown_notes_follow_the_exact_saved_turn() {
         let dir = std::env::temp_dir().join(format!("og-notes-{}", Uuid::new_v4()));

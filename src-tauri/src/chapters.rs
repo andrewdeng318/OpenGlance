@@ -429,6 +429,20 @@ fn check_retention(settings: &Settings, edit: &ChapterEdit) -> Result<(), String
     }
 }
 
+fn resolve_links(record: &crate::state::SessionRecord, chapters: &mut [Chapter], stars: &mut BTreeSet<String>) {
+    if record.merged_turns.is_empty() {
+        return;
+    }
+    for chapter in chapters {
+        record.resolve_turn(&mut chapter.start_segment_id);
+        record.resolve_turn(&mut chapter.end_segment_id);
+    }
+    for mut id in std::mem::take(stars) {
+        record.resolve_turn(&mut id);
+        stars.insert(id);
+    }
+}
+
 #[tauri::command]
 pub async fn meeting_chapters(
     app: AppHandle,
@@ -454,17 +468,20 @@ pub async fn meeting_chapters(
     let mut chapters = read(&dir, &session_id)?;
     if edit.is_some() || !chapters.is_empty() {
         let detail = archive::read_session_in_dir(&dir, &session_id).map_err(|_| "stale")?;
+        let mut stars = if matches!(edit, Some(ChapterEdit::Generate)) {
+            crate::annotations::starred_turns(&dir, &session_id)?
+        } else {
+            BTreeSet::new()
+        };
+        if let SavedDetail::Json(record) = &detail {
+            resolve_links(record, &mut chapters, &mut stars);
+        }
         let Some(edit) = edit else {
             return Ok(chapters);
         };
         let segments = match detail {
             SavedDetail::Json(record) => record.segments,
             SavedDetail::Markdown(raw) => markdown_turns(&raw),
-        };
-        let stars = if matches!(edit, ChapterEdit::Generate) {
-            crate::annotations::starred_turns(&dir, &session_id)?
-        } else {
-            BTreeSet::new()
         };
         apply_edit(&mut chapters, &segments, &stars, edit)?;
         save(&dir, &session_id, &chapters)?;
@@ -599,6 +616,22 @@ mod tests {
         assert!(chapters.len() >= 3 && chapters.len() <= TARGET_BUCKETS);
         assert_eq!(chapters.first().unwrap().start_segment_id, "t0");
         assert_eq!(chapters.last().unwrap().end_segment_id, "t11");
+    }
+
+    #[test]
+    fn saved_chapter_and_star_follow_the_merged_turn_without_regenerating_text() {
+        let mut rec = sample_record();
+        let mut chapters = generate_from_segments(&rec.segments, &BTreeSet::new());
+        let original = chapters[1].clone();
+        let mut stars = BTreeSet::from(["s3".to_owned(), "s2".to_owned()]);
+        crate::speakers::merge_previous(&mut rec, "s3").unwrap();
+        rec.merged_turns.insert("s3".into(), "s2".into());
+        resolve_links(&rec, &mut chapters, &mut stars);
+        assert_eq!(chapters[1].start_segment_id, "s2");
+        assert_eq!(chapters[1].end_segment_id, original.end_segment_id);
+        assert_eq!(chapters[1].title, original.title);
+        assert_eq!(chapters[1].summary, original.summary);
+        assert_eq!(stars, BTreeSet::from(["s2".to_owned()]));
     }
 
     #[test]

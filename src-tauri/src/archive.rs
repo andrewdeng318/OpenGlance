@@ -279,6 +279,7 @@ pub fn persist_session_in_dir(
     if !settings.save_transcripts {
         filtered.segments.clear();
         filtered.speaker_names.clear();
+        filtered.merged_turns.clear();
         filtered.transcription_issue = None;
     } else {
         for segment in &mut filtered.segments {

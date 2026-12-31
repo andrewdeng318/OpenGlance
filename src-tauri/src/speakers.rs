@@ -476,6 +476,7 @@ pub fn merge_previous(record: &mut SessionRecord, id: &str) -> Result<String, St
     if let (Some(left), Some(right)) = (prev_raw, next_raw) {
         record.original_speech.insert(prev_id.clone(), join_text(&left, &right));
     }
+    crate::annotations::move_turn(&mut record.annotations, &removed.segment_id, &prev_id);
     record.speaker_names.remove(&removed.segment_id);
     record.live_speakers.hints.remove(&removed.segment_id);
     record.live_speakers.overlaps.remove(&removed.segment_id);
@@ -485,7 +486,7 @@ pub fn merge_previous(record: &mut SessionRecord, id: &str) -> Result<String, St
     Ok(prev_id)
 }
 
-fn apply_edit(record: &mut SessionRecord, action: SpeakerEdit) -> Result<SpeakerEditResult, String> {
+fn apply_edit(record: &mut SessionRecord, action: SpeakerEdit, saved: bool) -> Result<SpeakerEditResult, String> {
     match action {
         SpeakerEdit::Confirm { segment_id } => {
             let changed = confirm_turn(record, &segment_id)?;
@@ -505,6 +506,15 @@ fn apply_edit(record: &mut SessionRecord, action: SpeakerEdit) -> Result<Speaker
         }
         SpeakerEdit::MergePrevious { segment_id } => {
             let kept_id = merge_previous(record, &segment_id)?;
+            if saved {
+                // Commit redirects with the transcript. Keep chains one hop long.
+                for target in record.merged_turns.values_mut() {
+                    if target == &segment_id {
+                        target.clone_from(&kept_id);
+                    }
+                }
+                record.merged_turns.insert(segment_id, kept_id.clone());
+            }
             Ok(SpeakerEditResult { changed: 1, segment_id: Some(kept_id), record: None, markdown_error: None })
         }
     }
@@ -607,7 +617,7 @@ pub async fn edit_speaker(
         let dir = crate::archive::sessions_dir(&app)?;
         let mut result = SpeakerEditResult { changed: 0, segment_id: None, record: None, markdown_error: None };
         let (record, markdown_error) = crate::archive::update_saved_session_in_dir(&dir, &session_id, |rec| {
-            result = apply_edit(rec, action)?;
+            result = apply_edit(rec, action, true)?;
             Ok(())
         })?;
         result.record = Some(record);
@@ -623,7 +633,7 @@ pub async fn edit_speaker(
         .as_mut()
         .filter(|s| s.session_id == session_id)
         .ok_or("stale")?;
-    let result = apply_edit(rec, action)?;
+    let result = apply_edit(rec, action, false)?;
     drop(guard);
     crate::broadcast_snapshot(&app, state.inner());
     Ok(result)
@@ -688,6 +698,34 @@ mod tests {
         assert!(rec.live_speakers.overlaps.contains("t5"));
         let json = serde_json::to_string(&rec).unwrap();
         assert!(!json.contains("overlaps") && !json.contains("slots") && !json.contains("worker"));
+    }
+
+    #[test]
+    fn saved_merges_redirect_private_links_without_exporting_notes() {
+        let mut rec = SessionRecord::new(ModelMode::Local);
+        for id in ["first", "second", "third", "fourth"] {
+            rec.segments.push(TranscriptSegment {
+                segment_id: id.into(), text: "Same words".into(),
+                channel: "microphone".into(), timestamp: rec.started_at,
+            });
+        }
+        assert!(serde_json::to_value(&rec).unwrap().get("mergedTurns").is_none());
+        for id in ["fourth", "third"] {
+            apply_edit(&mut rec, SpeakerEdit::MergePrevious { segment_id: id.into() }, true).unwrap();
+        }
+        rec.annotations.push(serde_json::from_value(json!({
+            "id": Uuid::new_v4(), "at": rec.started_at, "segmentId": "fourth",
+            "text": "Personal note", "star": true, "included": false
+        })).unwrap());
+        let raw = serde_json::to_string(&rec).unwrap();
+        assert!(!raw.contains("Personal note"));
+        let reopened: SessionRecord = serde_json::from_str(&raw).unwrap();
+        for (id, expected) in [("fourth", "second"), ("third", "second"), ("first", "first"), ("missing", "missing")] {
+            let mut target = id.to_owned();
+            reopened.resolve_turn(&mut target);
+            assert_eq!(target, expected);
+        }
+        assert_eq!(reopened.segments.len(), 2);
     }
 
     #[test]
