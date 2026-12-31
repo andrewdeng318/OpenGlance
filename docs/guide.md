@@ -172,7 +172,7 @@ Project questions use a local model only. Without a valid local model you can se
 
 ## Import a recording
 
-In **Archive & Privacy**, choose **Import audio** while no meeting is running. Select a WAV, M4A, MP3, AIFF, CAF or FLAC file up to two hours and 1 GB. The app decodes audio in memory. Check the displayed local service and speech model before choosing **Transcribe**. The service must accept OpenAI-compatible audio requests. Check its own forwarding and retention settings.
+In **Archive & Privacy**, choose **Import audio** while no meeting is running. Select a WAV, M4A, MP3, AIFF, CAF or FLAC file up to two hours and 1 GB. The app decodes audio in memory. See [Windows codec support](windows.md#import-a-recording) for the preview build. Check the displayed local service and speech model before choosing **Transcribe**. The service must accept OpenAI-compatible audio requests. Check its own forwarding and retention settings.
 
 The standard path sends 25-second chunks. **Group speakers** sends the whole recording in one request and requires a local service supporting `diarized_json`. Play up to 15 seconds from a segment, enter a name, then optionally apply it to that group. Check individual turns for mistakes. Group numbers have meaning only within a single transcription.
 

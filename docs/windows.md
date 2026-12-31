@@ -13,6 +13,12 @@ This development target uses the existing OpenGlance desktop views. Start with a
 
 Choose **Record** in [Voice notes](guide.md#voice-notes) or use [dictation](guide.md#dictate-a-question) in the composer. These actions use local speech. Neither turns on system playback. If the meeting already uses the microphone, dictation diverts the question from that stream. Otherwise, a new request uses the selected input. For an unavailable microphone, check the device and [Windows desktop microphone access](https://support.microsoft.com/en-us/windows/privacy/turn-on-app-permissions-for-your-microphone-in-windows). OpenGlance cannot change the Windows privacy setting.
 
+## Import a recording
+
+Open **Archive & Privacy → Import audio** outside a meeting. Choose a local WAV, AIFF, CAF, M4A, MP3 or FLAC file. The Windows reader uses [Symphonia](https://crates.io/crates/symphonia) to decode common PCM, AAC, ALAC, MP3 and FLAC audio. Container support depends on the codec. Use an unprotected PCM WAV if a file cannot be read. Files are limited to 1 GiB and two hours. The decoder accepts one to eight channels at a fixed sample rate between 8 and 384 kHz.
+
+The reader mixes channels to mono and converts to 16 kHz in memory. It leaves the original untouched and starts neither capture nor transcription. Check the local speech destination, then [transcribe and review the recording](guide.md#import-a-recording). Saving another pass creates a separate record. The Windows job checks a generated stereo WAV and the saved revision workflow. The interactive picker and a live speech service still need release verification.
+
 ## Build and verify
 
 Use a Windows x64 development machine with the Tauri prerequisites, WebView2, stable Rust, Node 24 and pnpm 11.0.3. Run in Git Bash from the repository root.
@@ -28,4 +34,4 @@ For acceptance, install in an isolated test profile, then record a fictional two
 
 ## Limits
 
-No local Unix socket grants for the brief CLI, macOS-only calendar, app reminders, single-window snapshots, linked file notes, Core ML speaker helper, local media import or automatic input switching. Overlay protection depends on the capture client. Keep sensitive windows out of shared content. The runner check does not establish audio routing or interactive desktop behavior on a user device.
+No local Unix socket grants for the brief CLI, macOS-only calendar, app reminders, single-window snapshots, linked file notes, Core ML speaker helper or automatic input switching. Overlay protection depends on the capture client. Keep sensitive windows out of shared content. The runner check does not establish audio routing or interactive desktop behavior on a user device.

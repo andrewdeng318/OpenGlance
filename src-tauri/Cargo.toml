@@ -31,6 +31,13 @@ url = "2"
 chrono = { version = "0.4", features = ["serde"] }
 uuid = { version = "1", features = ["v4", "serde"] }
 
+[target.'cfg(windows)'.dependencies]
+symphonia = { version = "0.5.5", default-features = false, features = ["aac", "aiff", "alac", "caf", "flac", "isomp4", "mp3", "pcm", "wav"] }
+
+# Exercise the Windows file reader with synthetic audio on the macOS test runner too.
+[target.'cfg(not(windows))'.dev-dependencies]
+symphonia = { version = "0.5.5", default-features = false, features = ["aac", "aiff", "alac", "caf", "flac", "isomp4", "mp3", "pcm", "wav"] }
+
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
 objc2-foundation = "0.3"
