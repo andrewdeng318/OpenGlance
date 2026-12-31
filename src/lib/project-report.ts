@@ -118,12 +118,39 @@ export function projectReport(title: string, data: Evidence, board: ActionBoard,
       add(disputed ? 'conflicts' : section, details, refs);
     }
   }
+  // Only an approved comparison can bring an older alternative into this report.
+  const disagreements = new Map(items.filter(item => edition.labels[item.key] === 'conflicting')
+    .map(item => [item.key, item]));
+  const pairs = new Map<string, Set<string>>();
+  for (const [key, choice] of Object.entries(edition.comparisons ?? {})) {
+    if (choice.mode !== 'disputed') continue;
+    const left = disagreements.get(choice.primary), right = disagreements.get(key);
+    if (!left || !right || !left.sources.some(id => dates.has(id)) || !right.sources.some(id => dates.has(id))) continue;
+    if (![...left.sources, ...right.sources].some(id => inRange.has(id))) continue;
+    const group = pairs.get(choice.primary) ?? new Set([choice.primary]);
+    group.add(key);
+    pairs.set(choice.primary, group);
+  }
+  // The series orders meetings by start time. Item source IDs may arrive in any order.
+  const latestFirst = [...dates.keys()].reverse();
+  let number = 0;
+  for (const group of pairs.values()) {
+    const prefix = tr('分歧 ', 'Dispute ') + (++number) + ' · ';
+    for (const key of group) {
+      const item = disagreements.get(key)!;
+      const ids = item.sources.filter(id => inRange.has(id));
+      const context = ids.length ? '' : tr('此前记录 · ', 'Earlier context · ');
+      if (!ids.length) ids.push(latestFirst.find(id => item.sources.includes(id))!);
+      add('conflicts', prefix + context + wording(item.text), ids.map(id => citation(key, id)));
+      disagreements.delete(key);
+    }
+  }
   for (const item of items) {
     const label = edition.labels[item.key];
     const text = wording(item.text);
     const refs = item.sources.filter(id => inRange.has(id)).map(id => citation(item.key, id));
     if (label === 'current') add('decisions', text, refs);
-    if (label === 'conflicting') add('conflicts', text, refs);
+    if (disagreements.has(item.key)) add('conflicts', text, refs);
     if (label === 'open') {
       const remaining = [...open.get(item.key)!].filter(id => inRange.has(id) && edition.openSources[item.key]?.includes(id));
       add(disputedTitles.has(normalize(text)) ? 'conflicts' : 'next', text, remaining.map(id => citation(item.key, id)));

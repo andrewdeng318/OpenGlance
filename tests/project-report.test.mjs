@@ -216,3 +216,38 @@ test('a merged decision cites the turn from each approved source, never the defe
   board.approved.deferred.other = ['North2'];
   assert.doesNotMatch(report(),/T17|M3 · 2026-12-31 · T6/);
 });
+
+test('a reviewed dispute brings its earlier alternative into the report with dated sources', () => {
+  const {data,board} = project('North');
+  const items = [
+    ['first', 'Invite eight people [T4]', ['North0','North1']],
+    ['other', 'Use the west entrance [T2]', ['North0']],
+    ['latest', 'Invite twelve people [T7]', ['North2']],
+    ['future', 'Invite twenty people [T8]', ['North3']],
+  ];
+  data.items = items.map(([key,text,sources]) => ({key,text,sources,heading:'Pilot'}));
+  board.actions = {};
+  const approved = board.approved;
+  approved.labels = Object.fromEntries(data.items.map(i=>[i.key,'conflicting']));
+  approved.comparisons = {
+    latest:{primary:'first',mode:'disputed'}, future:{primary:'first',mode:'disputed'},
+    other:{primary:'first',mode:'separate'},
+  };
+  const report = (day, start=day) => projectReport('North',data,board,start,day,en);
+  const daily = report('2026-12-31');
+  const [rest, conflicts] = daily.text.split('Conflicting updates');
+  assert.doesNotMatch(rest, /Invite/);
+  assert.match(conflicts, /Invite twelve people \[M3 · 2026-12-31 · T7\]/);
+  assert.match(conflicts, /Earlier context · Invite eight people \[M2 · 2026-12-28 · T4\]/);
+  assert.doesNotMatch(conflicts, /entrance|twenty|M1|M4/);
+  assert.equal(daily.count, 2);
+  assert.equal(report('2026-12-30'), null);
+  const week = report('2026-12-31','2026-12-28').text;
+  assert.equal(week.match(/Invite eight/g).length,1);
+  assert.doesNotMatch(week, /Earlier context|M1|M4/);
+  assert.doesNotMatch(report('2026-12-28').text,/twelve|twenty/);
+  approved.deferred.first = ['North1'];
+  assert.match(report('2026-12-31').text,/M1 · 2026-12-27 · T4/);
+  data.sources[0].status = 'stale';
+  assert.doesNotMatch(report('2026-12-31').text,/eight|M1|M2/);
+});
