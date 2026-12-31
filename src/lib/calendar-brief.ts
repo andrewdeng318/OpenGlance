@@ -47,7 +47,9 @@ export function removeAgendaDraftItem(items: AgendaDraftItem[], id: string): Age
 export function remainingAgenda(brief: CalendarBriefData | null, items: AgendaDraftItem[]): Agenda | undefined {
   if (!brief) return undefined;
   const allowed = new Set(brief.rows.map(row => row.key));
-  const keys = [...new Set(items.flatMap(item => (item.key && allowed.has(item.key) && item.text.trim() ? [item.key] : [])))];
+  const kept = new Set(items.filter(item => item.text.trim()).map(item => item.key));
+  const keys = brief.agenda.flatMap(entry => kept.has(entry.key) ? entry.keys ?? [entry.key] : [])
+    .filter(key => allowed.has(key));
   return keys.length ? { version: brief.version, keys } : undefined;
 }
 
@@ -86,6 +88,27 @@ export function calendarBrief(data: Evidence, tr: Translate, now = new Date()) {
   const suggestedNotes = new Set<string>();
   const separate = new Set(Object.entries(approved.comparisons ?? {}).flatMap(([key, choice]) =>
     choice.mode === 'merged' ? [] : [key, choice.primary]));
+
+  // Combine only visible alternatives explicitly linked to a visible primary.
+  const disputes = new Map<string, typeof rows>();
+  for (const row of rows) {
+    if (row.label !== 'conflicting') continue;
+    const choice = approved.comparisons?.[row.key];
+    const id = choice?.mode === 'disputed' ? choice.primary : row.key;
+    const group = disputes.get(id) ?? [];
+    group.push(row);
+    disputes.set(id, group);
+  }
+  const combined = new Map<string, { keys: string[]; text: string }>();
+  const resolve = tr('澄清分歧', 'Resolve disagreement');
+  for (const [id, group] of disputes) {
+    if (group.length < 2 || !group.some(item => item.key === id)) continue;
+    const text = `${resolve}: ${group.map(item => item.text).join(' / ')}`;
+    if (text.length > MAX_AGENDA_TEXT) continue;
+    const topic = { keys: group.map(item => item.key), text };
+    for (const key of topic.keys) combined.set(key, topic);
+  }
+
   const agenda = rows.flatMap(row => {
     if (row.label === 'retired') return [];
     const task = row.label === 'open' ? linked.get(row.key) : undefined;
@@ -108,14 +131,17 @@ export function calendarBrief(data: Evidence, tr: Translate, now = new Date()) {
     }
     const priority = row.label === 'conflicting' ? 0 : blocked ? 1 : overdue ? 2 :
       row.label === 'open' ? 3 : 4;
-    const prompt = row.label === 'conflicting' ? tr('澄清分歧', 'Resolve disagreement')
+    const topic = combined.get(row.key);
+    if (topic && topic.keys[0] !== row.key) return [];
+    const prompt = row.label === 'conflicting' ? resolve
       : blocked ? tr('解决阻塞', 'Unblock')
       : overdue ? tr('跟进逾期事项', 'Follow up on overdue work')
       : task?.owner ? tr('核对进度', 'Check progress')
       : row.label === 'open' ? tr('核对进度和负责人', 'Check progress and ownership')
       : tr('复核决定', 'Review decision');
-    return [{priority, due: task?.due ?? '9999-12-31', key: row.key, text: `${prompt}: ${row.text}`}];
+    return [{priority, due: task?.due ?? '9999-12-31', key: row.key,
+      keys: topic?.keys, text: topic?.text ?? `${prompt}: ${row.text}`}];
   }).sort((a,b) => a.priority - b.priority || a.due.localeCompare(b.due))
-    .slice(0, 3).map(({key, text}) => ({key, text}));
+    .slice(0, 3).map(({key, keys, text}) => ({key, keys, text}));
   return { version: approved.version, rows, agenda };
 }

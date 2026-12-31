@@ -162,3 +162,31 @@ test('repeated recap references leave space for other agenda topics without hidi
   approved.labels.c = 'check';
   assert.deepEqual(calendarBrief({items,sources,approved},en).agenda.map(item=>item.key),['e','d','b']);
 });
+
+test('one reviewed disagreement keeps both sources and leaves room for blockers and overdue work', () => {
+  const ids = ['loan','price','first','latest'];
+  const sources = ids.map((sessionId,i) => ({sessionId,startedAt:'2026-12-'+(20+i)+'T09:00:00',status:'ready'}));
+  const items = ids.map((key,i) => ({key,sources:[key],text:[
+    'Borrow a device','Review the price','Invite eight [T2]','Invite twelve [T7]',
+  ][i]}));
+  const approved = {version:'brief',sourceIds:ids,labels:{first:'conflicting',latest:'conflicting',loan:'open',price:'open'},
+    openSources:{loan:['loan'],price:['price']},comparisons:{latest:{primary:'first',mode:'disputed'}},
+    calendarActions:[{keys:['loan'],status:'blocked',reason:'Waiting for a device'},
+      {keys:['price'],status:'open',due:'2026-12-24'}]};
+  const preview = () => calendarBrief({items,sources,approved}, (_,english)=>english, new Date(2026,11,31));
+  const brief = preview();
+  assert.deepEqual(brief.agenda.map(i=>i.key), ['latest','loan','price']);
+  assert.match(brief.agenda[0].text,/Invite twelve \[T7\].*Invite eight \[T2\]/);
+  assert.deepEqual(brief.rows.map(row=>row.key), ['latest','first','price','loan']);
+  const drafts = createAgendaDraft(brief);
+  const reworded = updateAgendaDraftItem(drafts,drafts[0].id,'Private discussion');
+  assert.deepEqual(remainingAgenda(brief,reworded), {version:'brief',keys:['latest','first','loan','price']});
+  for (const shortened of [removeAgendaDraftItem(drafts,drafts[0].id),updateAgendaDraftItem(drafts,drafts[0].id,' ')]) {
+    assert.deepEqual(remainingAgenda(brief,shortened), {version:'brief',keys:['loan','price']});
+  }
+  approved.comparisons.latest.mode = 'separate';
+  assert.deepEqual(preview().agenda.map(i=>i.key), ['latest','first','loan']);
+  approved.comparisons.latest.mode = 'disputed';
+  items[2].text = 'Long proposal '.repeat(16);
+  assert.deepEqual(preview().agenda.map(i=>i.key), ['latest','first','loan']);
+});

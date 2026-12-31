@@ -34,7 +34,9 @@ Suggestions use shared wording or matching quantity patterns. If you choose **Or
 
 For a recurring event, a past meeting with the same title can suggest its linked project. For example, if you saved “Delivery review” under North, the next “Delivery review” can suggest North even when the invite does not name it. If two customers use that title, both projects appear. Choose one to preview its brief. If the project list or assignments change before the preview loads, check the refreshed choices and select again.
 
-If several recaps repeat an untracked commitment or current decision with different transcript numbers, only the most recent matching note gets an agenda suggestion. All dated notes remain available in the preview. Disputes, items explicitly kept separate and distinct tracked tasks keep their own suggestions within the three-topic limit. Removing a suggestion leaves the evidence unchanged.
+If several recaps repeat an untracked commitment or current decision with different transcript numbers, only the most recent matching note gets an agenda suggestion. All dated notes remain available in the preview. Unrelated disagreements, items explicitly kept separate and distinct tracked tasks keep their own suggestions within the three-topic limit. Removing a suggestion leaves the evidence unchanged.
+
+If you marked two proposals as one disagreement in the approved brief, the agenda shows both under one topic, newest first. Each proposal keeps its own dated source. If the full topic would exceed 200 characters, the proposals stay separate. Keeping or rewording the joint suggestion carries both originals into meeting preparation. Clearing or removing it drops both from the suggested agenda.
 
 Use the source calendar to distinguish similar invitations. If the time, title, source calendar and service are identical but the links differ, direct joining is disabled. Check the organizer and join from the original invitation in Calendar.
 
