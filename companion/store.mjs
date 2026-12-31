@@ -91,6 +91,10 @@ export function openStore(path) {
     const access = owner ? 'owner' : get('SELECT role FROM members WHERE note=? AND account=?', id, account)?.role;
     if (!note || !access) unavailable();
     if (note.text === null) throw new Fault(410, 'deleted');
+    if (op === 'received') {
+      requireValue(revision === note.revision, 409, 'conflict');
+      return synced({ id, revision });
+    }
     if (op === 'pull' || op === 'inspect') {
       const result = { account, ...note, role: access };
       if (owner) result.members = all('SELECT account,role FROM members WHERE note=? ORDER BY account', id);

@@ -11,7 +11,7 @@ This optional command-line preview runs independently of the desktop app. It has
 
 Each copy gets a new identifier. The server keeps the kind, owner, revision, modification time, role grants, device labels and last successful transfers. It does not receive the original meeting or project ID, file path, other review fields, local access grant, raw audio, screenshots or API credentials. The device token authenticates requests. Common credential patterns in text are blocked, but private facts can still occur in summaries. Review all text and recipients before confirming.
 
-Use a trusted operator. TLS protects transfer and the server can read stored text. This preview does not provide end-to-end encryption. Protect the database, backups and local JSON files with private directories and encrypted storage. Anyone holding a device token can act as that account until revoked. Revocation blocks future service access. Previously downloaded copies remain on recipients' devices.
+Use a trusted operator. TLS protects transfer and the server can read stored text. This preview does not provide end-to-end encryption. Protect the database, backups and local working files with private directories and encrypted storage. Anyone holding a device token can act as that account until revoked. Revocation blocks future service access. Previously downloaded copies remain on recipients' devices.
 
 ## Run a private test endpoint
 
@@ -46,6 +46,24 @@ node client.mjs devices
 
 To work offline, edit only the `text` value of a pulled JSON file. Push that file when ready. After each successful write, pull the latest revision into a fresh file before the next edit. Never change revision numbers manually. A conflict preserves both copies. Pull into a separate file, compare and combine the texts yourself, then preview the merged version and confirm. If a response is lost, inspect the ID and remote text before retrying. A repeated creation cannot overwrite an existing copy with that ID.
 
+## Work in Markdown
+
+For a reusable working copy, choose a new `.md` file on a private local volume that supports hard links. Use the same copy ID on each device. Close the editor before syncing. No directory scan, polling or automatic transfer takes place.
+
+```sh
+node client.mjs checkout "$ID" "$NOTE.md"
+# Edit the Markdown file offline.
+node client.mjs sync "$NOTE.md"
+node client.mjs sync "$NOTE.md" --confirm="$CODE"
+```
+
+On macOS, use **Materials → Add source → Choose note** in the desired series to [review the Markdown](../docs/project-sources.md#obsidian-and-markdown). After a download, use **Check for updates** there to compare and approve it. Sync never updates an approved desktop snapshot by itself. Treat incoming text and links as untrusted.
+
+- If only one version changed, review the direction, local and incoming text, account and audience. Confirm to apply. A current copy needs no confirmation. The device timestamp updates after a successful sync, including a check with identical text.
+- If both changed, compare the two versions. Edit the local copy to combine them if needed. Run `sync "$NOTE.md" --keep-local` to preview an upload or `sync "$NOTE.md" --take-remote` to preview a download. Repeat with the same option and the displayed confirmation code. A changed version or grant invalidates the preview. Viewers cannot upload.
+- Keep the hidden sibling directory (for example `.Plan.md.sync`) with the file. It holds the origin, account, owner, ID, revision, content digest and any displaced versions. The returned `backup` path identifies the saved copy. No device token is saved. If interrupted, preserve the directory and working file, check out a fresh copy under a new name and compare before continuing.
+- Revocation or server deletion stops sync. It does not erase downloaded files, backups or approved desktop snapshots. Revoke the project source separately and remove local copies when no longer needed.
+
 ## Control access
 
 All commands below preview first. Repeat with the displayed `--confirm` value to apply. Confirm on a private terminal. Membership changes advance the revision, so older previews cannot silently send an update to a new audience.
@@ -62,4 +80,4 @@ A viewer can read one project copy and subsequent updates. An editor can also ch
 
 ## Check the workflow
 
-Run `node --test tests/selected-sync.test.mjs` from the repository root with OpenSSL available. The tests use disposable accounts, a temporary database and a loopback HTTPS listener. They cover the selected summary, conflicts, deletion, device revocation, project isolation, viewer and editor behavior and removed access. Native desktop controls, remote deployment and a physical two-device trial are outside this milestone.
+Run `node --test tests/selected-sync.test.mjs` from the repository root with OpenSSL available. The tests use disposable accounts, a temporary database and a loopback HTTPS listener. They cover the selected summary, Markdown checkouts, both conflict resolutions, deletion, device revocation, project isolation, viewer and editor behavior and removed access. Native desktop controls, remote deployment and a physical two-device trial are outside this milestone.

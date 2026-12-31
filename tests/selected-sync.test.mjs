@@ -104,3 +104,58 @@ test('only the reviewed project is visible, with viewer, editor and revocation e
   await assert.rejects(partner.call({ op:'pull', id }), /unavailable/);
   await assert.rejects(partner.call({ ...edit, revision:5 }), /unavailable/);
 });
+
+test('two devices edit linked Markdown offline, review both versions and preserve displaced text', async t => {
+  const { file, desktop, laptop } = await setup(t);
+  const note = brief('# April plan');
+  const { id } = await desktop.call({ op: 'push', ...note });
+  const a = file('Home.md'), b = file('Away.md');
+  await run(desktop, ['checkout', id, a]);
+  await run(laptop, ['checkout', id, b]);
+  assert.equal(readFileSync(b, 'utf8'), note.text);
+  assert.equal((await run(laptop, ['sync', b])).direction, 'current');
+
+  writeFileSync(b, '# May plan');
+  const { confirm: stale } = await run(laptop, ['sync', b]);
+  writeFileSync(b, '# June plan');
+  assert.equal((await run(laptop, ['sync', b], stale)).preview.local, '# June plan');
+  assert.equal((await confirm(laptop, 'sync', b)).revision, 2);
+  const download = await confirm(desktop, 'sync', a);
+  assert.equal(readFileSync(download.backup, 'utf8'), note.text);
+  assert.equal(readFileSync(a, 'utf8'), '# June plan');
+
+  writeFileSync(a, '# July plan');
+  writeFileSync(b, '# August plan');
+  await confirm(desktop, 'sync', a);
+  const { conflict } = await run(laptop, ['sync', b]);
+  assert.equal(conflict.local, '# August plan');
+  assert.equal(conflict.incoming, '# July plan');
+  const upload = await confirm(laptop, 'sync', b, '--keep-local');
+  assert.equal(readFileSync(upload.backup, 'utf8'), '# July plan');
+  assert.equal((await desktop.call({ op:'inspect', id })).text, '# August plan');
+
+  writeFileSync(a, '# September plan');
+  const saved = await confirm(desktop, 'sync', a, '--take-remote');
+  assert.equal(readFileSync(saved.backup, 'utf8'), '# September plan');
+  assert.equal(readFileSync(a, 'utf8'), '# August plan');
+  await confirm(desktop, 'delete', id);
+  await assert.rejects(run(laptop, ['sync', b]), /deleted/);
+  assert.equal(readFileSync(b, 'utf8'), '# August plan');
+});
+
+test('role changes invalidate a Markdown upload before any local edits leave the device', async t => {
+  const { file, desktop, partner } = await setup(t);
+  const note = brief('Review');
+  const { id } = await desktop.call({ op: 'push', ...note });
+  await confirm(desktop, 'share', id, 'river', 'editor');
+  const copy = file('Schedule.md');
+  await run(partner, ['checkout', id, copy]);
+  writeFileSync(copy, 'Local edits');
+  const { confirm: code } = await run(partner, ['sync', copy]);
+  await confirm(desktop, 'share', id, 'river', 'viewer');
+  await assert.rejects(run(partner, ['sync', copy], code), /forbidden/);
+  await confirm(desktop, 'share', id, 'river', 'remove');
+  await assert.rejects(run(partner, ['sync', copy], code), /unavailable/);
+  assert.equal(readFileSync(copy, 'utf8'), 'Local edits');
+  assert.equal((await desktop.call({ op:'inspect', id })).text, note.text);
+});

@@ -2,6 +2,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { request } from 'node:https';
+import { checkout, sync } from './markdown.mjs';
 import { checkedText, Fault } from './store.mjs';
 
 function check(ok, code = 'invalid') {
@@ -57,6 +58,12 @@ export function connect(endpoint, token, ca) {
 export async function run(client, args, confirmation) {
   const [op, target, member, role] = args;
   const { origin, call } = client;
+  const approve = preview => {
+    const code = createHash('sha256').update(JSON.stringify(preview)).digest('hex').slice(0, 20);
+    return confirmation === code ? null : { preview, confirm: code };
+  };
+  if (op === 'checkout') return checkout(client, target, member);
+  if (op === 'sync') return sync(client, target, member, approve);
   if (op === 'list' || op === 'devices') return call({ op });
   if (op === 'pull') {
     check(member, 'choose-new-local-file');
@@ -99,9 +106,7 @@ export async function run(client, args, confirmation) {
     }
     Object.assign(preview, body, { kind, text, members });
   }
-  const code = createHash('sha256').update(JSON.stringify(preview)).digest('hex').slice(0, 20);
-  if (confirmation !== code) return { preview, confirm: code };
-  return call(body);
+  return approve(preview) ?? call(body);
 }
 
 if (import.meta.main) {
