@@ -6,7 +6,20 @@ import { ICON } from './icons';
 import { seriesApi } from './series-api';
 import { materialSize } from './material-selection';
 import { prepareBrief, type SeriesChoice } from './meeting-brief';
-import { projectMatch } from './project-match';
+import {
+  addAgendaDraftItem,
+  calendarBrief,
+  createAgendaDraft,
+  matchReason,
+  MAX_AGENDA_ITEMS,
+  MAX_AGENDA_TEXT,
+  remainingAgenda,
+  removeAgendaDraftItem,
+  updateAgendaDraftItem,
+  type AgendaDraftItem,
+  type CalendarBriefData,
+} from './calendar-brief';
+import { projectCandidates } from './project-match';
 import type { Agenda } from './series-api';
 import type { MeetingTemplate, MeetingStart, ContextPack } from './types';
 
@@ -68,7 +81,7 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
   let docs: ContextPack[] = [];
   let series: SeriesChoice | undefined;
   let pending: (() => SeriesChoice | undefined) | undefined;
-  let suggested: ReturnType<typeof projectMatch>;
+  let suggested: ReturnType<typeof projectCandidates> = [];
   let draftTitle = '';
   const linkOnly = tr('仅关联，不带入内容','Link only, no context');
   const seriesLabel = tr('会议系列','Meeting series');
@@ -190,27 +203,64 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
   type Invitation = Awaited<ReturnType<typeof api.calendarEvents>>[number];
   let invitations: Invitation[] = [];
   let selected: Invitation | undefined;
+  let calendarProjects: Record<string, string> = {};
+  const dismissedEvents = new Set<string>();
+  let briefEvent: Invitation | undefined;
+  let briefProjectId: string | null = null;
+  let briefRevision: string | null = null;
+  let briefData: CalendarBriefData | null = null;
+  let briefAgenda: AgendaDraftItem[] = [];
+  let briefAgendaSeq = 0;
+  let briefDraftInput = '';
+  let briefLoading = false;
+  let briefError = '';
+  let briefGen = 0;
   const calendarTitle = tr('日历会议','Calendar');
+  const formatEventTime = (seconds:number) => new Date(seconds*1000).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'});
+  const formatSourceDate = (iso:string) => new Date(iso).toLocaleDateString(tr('zh-CN','en'), {year:'numeric',month:'2-digit',day:'2-digit'});
+  function initials(name: string) {
+    const parts = name.trim().split(/\s+/).filter(Boolean);
+    if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
+    return Array.from(name.trim()).slice(0, 2).join('').toUpperCase();
+  }
+  function attendeeChips(event: Invitation) {
+    if (!event.attendees.length && !event.attendeeCount) return '';
+    const extra = Math.max(0, event.attendeeCount - event.attendees.length);
+    return `<div class="cb-attendees" title="${esc(tr('仅本机显示，不会发送给模型','Local display only, never sent to models'))}">
+      <span class="cb-att-label">${tr('受邀人','Attendees')}</span>
+      ${event.attendees.map(name=>`<span class="cb-att"><span class="cb-av" aria-hidden="true">${esc(initials(name))}</span>${esc(name)}</span>`).join('')}
+      ${extra>0?`<span class="cb-att cb-att-more">+${extra}</span>`:''}
+      <span class="cb-local-note">${tr('仅本机','Local only')}</span>
+    </div>`;
+  }
   function renderInvitations(projects: Record<string,string>) {
-    const time = (seconds:number) => new Date(seconds*1000).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'});
-    const matches = selected && projectMatch(selected.title,projects);
+    const time = formatEventTime;
+    const matches = selected ? projectCandidates(selected.title,projects) : [];
     const source = (item:Invitation) => esc((item.calendar || calendarTitle) + ' · #' + item.id.slice(0,6));
     const label = (item:Invitation) => item.title || tr('无标题','Untitled');
     const visible = (item:Invitation) => [item.calendar || calendarTitle, label(item), item.host,
       time(item.start), time(item.end)].join('\n').normalize('NFKC').replace(/\s+/g,' ').trim();
     const ambiguous = selected && invitations.some(item => item.id !== selected!.id && visible(item) === visible(selected!));
     const overlap = selected && invitations.some(item=>item!==selected && item.start<selected!.end && item.end>selected!.start);
+    const dismissed = selected ? dismissedEvents.has(selected.id) : false;
+    const matchSummary = matches.length === 1
+      ? `${esc(matches[0].name)} <span class="prep-tag">${esc(matchReason(matches[0].exact, tr))}</span>`
+      : matches.length > 1
+      ? `<span class="cb-warn">${tr(`匹配到 ${matches.length} 个项目，请明确选择`,`${matches.length} matching projects — choose one`)}</span>`
+      : tr('请手动选择','Choose manually');
     sheet(calendarTitle, `<p>${tr('进行中及未来两小时 · 仅本次读取，不自动录音','In progress and next two hours · One read, no auto-recording')}</p>
       <div class="invites">${invitations.map((item,i)=>`<button data-do="event-${i}" aria-pressed="${item===selected}">
         <strong>${esc(label(item))}<small>${source(item)}</small></strong>
         <span>${time(item.start)} – ${time(item.end)}</span></button>`).join('') || tr('暂无日程。','No upcoming events.')}</div>
       ${selected?`${overlap?`<p class="flag">${tr('日程重叠，仅处理所选的一场。','Events overlap. Only the selected meeting will be used.')}</p>`:''}
+        ${dismissed?`<p class="flag">${tr('已忽略本次简报建议，未关联项目或附加内容。','Brief dismissed for this event. No project attached.')}</p>`:''}
         <div class="row">${tr('来源日历','Calendar source')}<strong>${source(selected)}</strong></div>
+        ${attendeeChips(selected)}
         ${ambiguous?`<p class="flag">${tr('同一日历内有无法区分的邀请。请在日历中核对组织者后从原邀请加入。','These invitations look identical. Check the organizer and join from the original invitation in Calendar.')}</p>`:''}
         <div class="row">${tr('会议链接','Meeting link')}<strong>${selected.host?esc(selected.host):tr('无支持的链接','No supported link')}</strong></div>
-        <div class="row">${tr('建议项目','Suggested project')}<strong>${matches?esc(matches.name):tr('请手动选择','Choose manually')}</strong></div>
+        <div class="row">${tr('建议项目','Suggested project')}<strong>${matchSummary}</strong></div>
         <p>${ephemeral?tr('仅会中模式不挂载项目。','Live-only mode cannot attach a project.'):
-        tr('准备会议会带入标题，选定项目前可修改。录音需另行开始。','Prepare copies the title for review. Select a project and start recording separately.')}</p>
+        tr('准备会议会打开会前简报预览，未选定项目前不会自动关联。录音需另行开始。','Prepare opens a brief preview. No project is attached until you choose one, and recording starts separately.')}</p>
         <div class="actions">${button('join-event',tr('打开会议链接','Open meeting link'),'outline',!selected.host || !!ambiguous)}
           ${button('prepare-event',tr('准备会议','Prepare meeting'),'solid',ephemeral)}</div>`:
         invitations.length?`<p>${tr('请选择一场会议。','Select one meeting.')}</p>`:''}
@@ -224,6 +274,216 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
       };
     });
   }
+  function resetBriefState() {
+    briefEvent = undefined;
+    briefProjectId = null;
+    briefRevision = null;
+    briefData = null;
+    briefAgenda = [];
+    briefDraftInput = '';
+    briefLoading = false;
+    briefError = '';
+    briefGen++;
+  }
+  async function inspectBriefSource(projectId: string, sessionId: string, expectedRevision: string | null, expectedVersion: string) {
+    const step = briefGen;
+    const detail = document.createElement('dialog');
+    detail.setAttribute('aria-label', tr('来源纪要','Source notes'));
+    detail.innerHTML = `<h2>${esc(tr('来源纪要','Source notes'))}</h2>
+      <p>${tr('原纪要 · 仅供核对，不会额外带入','Source notes for review only. No additional context.')}</p>
+      <div role="status">${tr('正在核对…','Checking…')}</div>
+      <div class="actions"><button class="outline" type="button">${tr('返回简报','Back to brief')}</button></div>`;
+    pop.append(detail);
+    detail.addEventListener('close', () => detail.remove(), { once: true });
+    detail.querySelector('button')!.onclick = () => detail.close();
+    detail.showModal();
+    const result = detail.querySelector<HTMLElement>('[role=status]')!;
+    try {
+      const checked = await seriesApi.preparation(projectId, undefined, undefined, sessionId);
+      if (!detail.open || step !== briefGen) return;
+      const excerpt = checked.items.filter(item => item.sources.includes(sessionId));
+      if ((expectedRevision && checked.revision !== expectedRevision) ||
+          checked.approved?.version !== expectedVersion || !excerpt.length) {
+        throw new Error('stale');
+      }
+      result.innerHTML = `<ul>${excerpt.map(item => `<li>${item.heading ? esc(item.heading) + ' · ' : ''}${esc(item.text)}</li>`).join('')}</ul>`;
+    } catch {
+      result.textContent = tr('无法核对当前版本，请重新选择项目。','Cannot verify this version. Select the project again.');
+    }
+  }
+  async function selectBriefProject(projectId: string) {
+    if (!briefEvent || briefProjectId === projectId) return;
+    const step = ++briefGen;
+    briefProjectId = projectId;
+    briefRevision = null;
+    briefData = null;
+    briefAgenda = [];
+    briefDraftInput = '';
+    briefError = '';
+    briefLoading = s.saveAnswers;
+    renderCalendarBrief();
+    if (!s.saveAnswers) return;
+    try {
+      const data = await seriesApi.preparation(projectId);
+      if (step !== briefGen || !pop.open || !briefEvent) return;
+      briefRevision = data.revision;
+      briefData = calendarBrief(data, tr);
+      briefAgenda = createAgendaDraft(briefData);
+    } catch {
+      if (step !== briefGen) return;
+      briefError = tr('无法读取该项目的简报依据，请稍后重试或选择其他项目。','Unable to load approved evidence for this project. Try again or choose another project.');
+    } finally {
+      if (step === briefGen) {
+        briefLoading = false;
+        if (pop.open && briefEvent) renderCalendarBrief();
+      }
+    }
+  }
+  function renderCalendarBrief() {
+    if (!briefEvent) return;
+    const event = briefEvent;
+    const candidates = projectCandidates(event.title, calendarProjects);
+    const ambiguous = candidates.length > 1;
+    const selectedCandidate = candidates.find(item => item.id === briefProjectId);
+    const pillText = selectedCandidate
+      ? tr('预览中 · 未关联日程','Preview · not attached')
+      : tr('未自动关联','Not auto-attached');
+    const matchHeader = ambiguous
+      ? tr(`匹配到 ${candidates.length} 个项目，请明确选择`,`${candidates.length} matching projects — choose one`)
+      : candidates.length === 1
+      ? tr('匹配到 1 个候选项目（未自动关联）','1 matching project (not attached)')
+      : tr('未找到匹配项目','No matching project found');
+    const rowHtml = (row: CalendarBriefData['rows'][number]) => {
+      const badge = row.label === 'conflicting'
+        ? `<span class="prep-tag cb-tag-warn">${tr('待澄清分歧','Disagreement')}</span>`
+        : row.label === 'retired'
+        ? `<span class="prep-tag cb-tag-muted">${tr('较上版已关闭','Closed')}</span>`
+        : '';
+      const change = row.change ? `<span class="prep-tag">${esc(row.change)}</span>` : '';
+      const citeBtn = (src: { sessionId: string; startedAt: string }) =>
+        `<button type="button" data-src-session="${esc(src.sessionId)}">${esc(formatSourceDate(src.startedAt))}</button>`;
+      return `<li class="cb-item">
+        <div class="cb-item-text"><span class="cb-dot cb-dot-${row.label}" aria-hidden="true"></span><span>${badge}${change}${esc(row.text)}</span></div>
+        <div class="prep-links">${row.sources.slice(0, 2).map(citeBtn).join('')}
+          ${row.sources.length > 2 ? `<details><summary>${tr('更早依据','Earlier')} · ${row.sources.length - 2}</summary><span class="prep-links">${row.sources.slice(2).map(citeBtn).join('')}</span></details>` : ''}
+        </div>
+      </li>`;
+    };
+    const decisions = briefData ? briefData.rows.filter(row => row.label === 'current' || row.label === 'retired') : [];
+    const commitments = briefData ? briefData.rows.filter(row => row.label === 'conflicting' || row.label === 'open') : [];
+    const leftHtml = briefLoading
+      ? `<div class="cb-empty">${tr('正在读取已确认的会议依据…','Loading approved evidence…')}</div>`
+      : briefError
+      ? `<div class="cb-empty" role="alert">${esc(briefError)}</div>`
+      : !briefData
+      ? `<div class="cb-empty"><strong>${!s.saveAnswers ? tr('保存回答已关闭','Saving answers is off') : tr('暂无带日期的已确认决策或承诺','No dated approved decisions or commitments')}</strong>
+          <p>${!s.saveAnswers ? tr('当前设置不会读取历史简报，你仍可在右侧起草私人议程。','Historical briefs are unavailable under current settings. You can still draft a private agenda.')
+            : tr('未找到该项目的带日期已确认纪要。你仍可在右侧起草仅自己可见的私人议程。','No dated approved notes were found for this project. You can still draft a private agenda.')}</p></div>`
+      : `<div class="cb-col">
+          ${decisions.length ? `<section class="prep-card"><h3>${tr('决定与变化','Decisions & changes')} · ${decisions.length}</h3><ul class="cb-list">${decisions.map(rowHtml).join('')}</ul></section>` : ''}
+          ${commitments.length ? `<section class="prep-card"><h3>${tr('待完成承诺与分歧','Commitments & disagreements')} · ${commitments.length}</h3><ul class="cb-list">${commitments.map(rowHtml).join('')}</ul></section>` : ''}
+        </div>`;
+    const agendaHtml = `<section class="prep-card cb-agenda">
+      <div class="cb-panel-head"><h3>${tr('建议议程','Suggested agenda')} · ${briefAgenda.length}</h3>
+        <span class="cb-private">${tr('私密 · 不附加','Private · not attached')}</span></div>
+      ${briefAgenda.length
+        ? `<ul class="cb-agenda-list" aria-label="${esc(tr('可编辑建议议程','Editable suggested agenda'))}">
+            ${briefAgenda.map((item, idx) => `<li class="cb-agenda-row">
+              <span class="cb-idx">${idx + 1}</span>
+              <input type="text" data-agenda-id="${esc(item.id)}" maxlength="${MAX_AGENDA_TEXT}" value="${esc(item.text)}" aria-label="${esc(tr(`第 ${idx + 1} 条议程`,`Agenda item ${idx + 1}`))}">
+              <button type="button" class="cb-del" data-agenda-del="${esc(item.id)}" aria-label="${esc(tr(`移除第 ${idx + 1} 条议程`,`Dismiss agenda item ${idx + 1}`))}">×</button>
+            </li>`).join('')}
+          </ul>`
+        : `<p class="sub">${tr('暂无建议议程，可在下方添加仅自己可见的私人议程。','No suggested agenda items. Add a private line below if needed.')}</p>`}
+      <div class="cb-agenda-add">
+        <input type="text" id="cb-new-agenda" maxlength="${MAX_AGENDA_TEXT}" value="${esc(briefDraftInput)}" placeholder="${esc(tr('添加新的私人议程…','Add a private agenda item…'))}" aria-label="${esc(tr('新增议程内容','New agenda item'))}" ${briefAgenda.length >= MAX_AGENDA_ITEMS ? 'disabled' : ''}>
+        <button type="button" class="outline" id="cb-add-btn" ${briefAgenda.length >= MAX_AGENDA_ITEMS ? 'disabled' : ''}>${tr('添加','Add')}</button>
+      </div>
+      <p class="cb-note">${tr('编辑仅保留在当前预览会话，不附加至日程、不修改原简报、不发送给模型。','Edits stay in this preview session only. Never attached, saved to the brief, or sent to models.')}</p>
+    </section>`;
+    const matchHtml = `<div class="cb-match">
+      <div class="cb-match-head"><strong>${esc(matchHeader)}</strong>
+        <span class="sub">${tr('仅本机标题匹配，不自动挂载','Local title match only, never auto-attached')}</span></div>
+      ${candidates.length
+        ? `<div class="cb-cards ${ambiguous ? 'is-multi' : ''}" role="radiogroup" aria-label="${esc(matchHeader)}">
+            ${candidates.map(item => `<button type="button" class="cb-card" role="radio" aria-checked="${briefProjectId === item.id}" data-brief-project="${esc(item.id)}">
+              <strong>${esc(item.name)}</strong>
+              <span class="prep-tag">${esc(matchReason(item.exact, tr))}</span>
+            </button>`).join('')}
+          </div>`
+        : `<p class="sub">${tr('可点击下方“其他项目”手动关联，或直接返回日历。','Use Other project below to choose manually, or return to Calendar.')}</p>`}
+    </div>`;
+    const bodyHtml = `<div id="calendar-brief">
+      <div class="cb-meta">
+        <span>${esc(formatEventTime(event.start))} – ${esc(formatEventTime(event.end))} · ${esc(event.calendar || calendarTitle)}</span>
+        <span class="cb-pill ${selectedCandidate ? 'is-preview' : ''}">${esc(pillText)}</span>
+      </div>
+      ${attendeeChips(event)}
+      ${matchHtml}
+      ${selectedCandidate
+        ? `<div class="cb-grid">${leftHtml}${agendaHtml}</div>`
+        : `<div class="cb-empty"><strong>${ambiguous ? tr('请先明确选择一个项目以预览简报','Choose one project to preview its brief') : tr('尚未选择预览项目','No project selected')}</strong>
+            <p>${ambiguous
+              ? tr('多个项目匹配此日程标题。为避免混淆，系统不会自动关联或预览任何项目。','Multiple projects match this event title. Nothing is attached or previewed until you pick one.')
+              : tr('点击上方候选项目后，可查看带日期的已确认决策、待办承诺与可编辑的私人议程。','Select a candidate above to inspect dated decisions, open commitments, and an editable private agenda.')}</p></div>`}
+      <div class="cb-footer">
+        <span class="sub">${tr('不会自动加入、上传或录制 · 议程私密不附加','Never auto-joins, uploads or records · Private agenda')}</span>
+        <div class="actions">
+          ${button('dismiss-brief',tr('忽略','Dismiss'),'link')}
+          ${button('back-calendar',tr('返回日历','Back to calendar'),'outline')}
+          ${button('brief-other',tr('其他项目','Other project'),'outline')}
+          ${button('brief-prepare',tr('准备会议','Prepare meeting'),'solid',!selectedCandidate || briefLoading || ephemeral)}
+        </div>
+      </div>
+    </div>`;
+    sheet(esc(event.title || tr('无标题','Untitled')), bodyHtml);
+    const container = pop.querySelector<HTMLElement>('#calendar-brief')!;
+    container.querySelectorAll<HTMLButtonElement>('[data-brief-project]').forEach(el => {
+      el.onclick = e => {
+        e.stopPropagation();
+        void selectBriefProject(el.dataset.briefProject!);
+      };
+    });
+    container.querySelectorAll<HTMLButtonElement>('[data-src-session]').forEach(el => {
+      el.onclick = e => {
+        e.stopPropagation();
+        if (!briefProjectId || !briefData) return;
+        void inspectBriefSource(briefProjectId, el.dataset.srcSession!, briefRevision, briefData.version);
+      };
+    });
+    container.querySelectorAll<HTMLInputElement>('[data-agenda-id]').forEach(input => {
+      input.oninput = () => {
+        briefAgenda = updateAgendaDraftItem(briefAgenda, input.dataset.agendaId!, input.value);
+      };
+    });
+    container.querySelectorAll<HTMLButtonElement>('[data-agenda-del]').forEach(btn => {
+      btn.onclick = e => {
+        e.stopPropagation();
+        briefAgenda = removeAgendaDraftItem(briefAgenda, btn.dataset.agendaDel!);
+        renderCalendarBrief();
+      };
+    });
+    const newInput = container.querySelector<HTMLInputElement>('#cb-new-agenda');
+    const addBtn = container.querySelector<HTMLButtonElement>('#cb-add-btn');
+    const addLine = () => {
+      if (!newInput) return;
+      const next = addAgendaDraftItem(briefAgenda, newInput.value, `custom-${++briefAgendaSeq}`);
+      if (next === briefAgenda) return;
+      briefAgenda = next;
+      briefDraftInput = '';
+      renderCalendarBrief();
+      pop.querySelector<HTMLInputElement>('#cb-new-agenda')?.focus();
+    };
+    if (newInput) {
+      newInput.oninput = () => { briefDraftInput = newInput.value; };
+      newInput.onkeydown = e => {
+        if (e.key === 'Enter') { e.preventDefault(); addLine(); }
+      };
+    }
+    if (addBtn) {
+      addBtn.onclick = e => { e.stopPropagation(); addLine(); };
+    }
+  }
   async function calendarAction(openId?: string) {
     busy=true;
     pop.inert=true;
@@ -236,7 +496,8 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
       invitations=events;
       selected=events.length===1 ? events[0] : undefined;
       const book=await seriesApi.book().catch(()=>null);
-      renderInvitations(book?.series ?? {});
+      calendarProjects = book?.series ?? {};
+      renderInvitations(calendarProjects);
     } catch (error) {
       selected=undefined; invitations=[];
       sheet(calendarTitle,`<p role="alert">${String(error)==='access'?
@@ -246,7 +507,7 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
         ${button('series',tr('手动输入标题','Enter title manually'),'link',ephemeral)}`);
     } finally { busy=false; pop.inert=false; }
   }
-  pop.addEventListener('close',()=>{invitations=[];selected=undefined;});
+  pop.addEventListener('close',()=>{invitations=[];selected=undefined;calendarProjects={};resetBriefState();});
   async function pickSeries(id?: string, focusId?: string | Agenda, matchName?: string) {
     if(busy)return;
     busy=true;
@@ -259,7 +520,7 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
     if (!dialog.open) return;
     if (!id) {
       draftTitle=series?.title ?? '';
-      suggested=undefined;
+      suggested=[];
       sheet(seriesLabel, `<p>${tr('只关联一个系列。切换系列会清空已选资料。','Choose one series. Switching clears selected materials.')}</p>
         <label class="field">${tr('本场标题（可选）','Meeting title (optional)')}
           <input id="match-title" type="text" maxlength="120" autocomplete="off" value="${esc(draftTitle)}"
@@ -272,16 +533,27 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
       const hint=pop.querySelector<HTMLElement>('#match')!;
       input.oninput=()=>{
         draftTitle=input.value;
-        suggested=projectMatch(draftTitle,book.series);
-        hint.innerHTML=suggested?`<strong>${esc(suggested.name)}</strong>
-          <p>${tr('标题包含此项目名。选择后可预览，确认前不会挂载资料。','The title contains this project name. Review the brief before attaching anything.')}</p>
-          <div class="actions">${button('dismiss-match',tr('忽略','Dismiss'),'link')}
-            ${button('use-match',tr('采用此项目','Use project'),'solid')}</div>`:'';
+        suggested=projectCandidates(draftTitle,book.series);
+        if (!suggested.length) { hint.replaceChildren(); return; }
+        if (suggested.length === 1) {
+          const hit = suggested[0];
+          hint.innerHTML=`<strong>${esc(hit.name)}</strong> <span class="prep-tag">${esc(matchReason(hit.exact, tr))}</span>
+            <p>${tr('选择后可预览，确认前不会挂载资料。','Review the brief before attaching anything.')}</p>
+            <div class="actions">${button('dismiss-match',tr('忽略','Dismiss'),'link')}
+              ${button('use-match-0',tr('采用此项目','Use project'),'solid')}</div>`;
+          return;
+        }
+        hint.innerHTML=`<strong>${esc(tr(`匹配到 ${suggested.length} 个项目，请明确选择`,`${suggested.length} matching projects — choose one`))}</strong>
+          <p>${tr('为避免误关联，不会自动选择。请核对后选择要预览的项目。','Nothing is auto-selected. Choose one project to preview.')}</p>
+          <div class="match-list">${suggested.map((hit, idx)=>`<div class="row">
+            <span><strong>${esc(hit.name)}</strong> <span class="prep-tag">${esc(matchReason(hit.exact, tr))}</span></span>
+            ${button('use-match-'+idx,tr('选择','Select'),'outline')}</div>`).join('')}</div>
+          <div class="actions">${button('dismiss-match',tr('忽略','Dismiss'),'link')}</div>`;
       };
       return;
     }
     if (!book.series[id] || (matchName && (book.series[id]!==matchName ||
-      projectMatch(draftTitle,book.series)?.id!==id))) throw new Error('stale');
+      !projectCandidates(draftTitle,book.series).some(c=>c.id===id)))) throw new Error('stale');
     const data = s.saveAnswers ? await seriesApi.preparation(id) : null;
     if ((await seriesApi.book()).revision !== book.revision) throw new Error('stale');
     if (!dialog.open) return;
@@ -374,11 +646,42 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
       case 'join-event': if(selected?.host) await calendarAction(selected.id);return;
       case 'prepare-event': {
         if(!selected || ephemeral)return;
-        const title=selected.title;
+        resetBriefState();
+        briefEvent=selected;
+        renderCalendarBrief();
+        return;
+      }
+      case 'back-calendar': {
+        resetBriefState();
+        renderInvitations(calendarProjects);
+        return;
+      }
+      case 'dismiss-brief': {
+        if (briefEvent) dismissedEvents.add(briefEvent.id);
+        resetBriefState();
+        renderInvitations(calendarProjects);
+        return;
+      }
+      case 'brief-other': {
+        const title = briefEvent?.title ?? '';
+        resetBriefState();
         selected=undefined; invitations=[];
         await pickSeries();
         const input=pop.querySelector<HTMLInputElement>('#match-title');
         if(input){input.value=title;input.dispatchEvent(new Event('input'));input.focus();}
+        return;
+      }
+      case 'brief-prepare': {
+        if (!briefEvent || !briefProjectId || briefLoading || ephemeral) return;
+        const chosenId = briefProjectId;
+        const chosenName = calendarProjects[chosenId];
+        const scoped = remainingAgenda(briefData, briefAgenda);
+        const title = briefEvent.title;
+        resetBriefState();
+        selected = undefined;
+        invitations = [];
+        draftTitle = title;
+        await pickSeries(chosenId, scoped, chosenName);
         return;
       }
       case 'exit': dialog.close();return;
@@ -397,11 +700,8 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
       case 'manual':case 'enable':case 'reset': manual=key==='manual';enableSystem=key==='enable';break;
       case 'private':case 'notes':ephemeral=key==='private';if(ephemeral && series){series=undefined;docs=[];}break;
       case 'series':await pickSeries();return;
-      case 'use-match':
-        if(suggested)await pickSeries(suggested.id,undefined,suggested.name);
-        return;
       case 'dismiss-match':
-        suggested=undefined;
+        suggested=[];
         pop.querySelector('#match')?.replaceChildren();
         pop.querySelector<HTMLInputElement>('#match-title')?.focus();
         return;
@@ -445,7 +745,14 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
         }
         await begin(request());return;
       case 'confirm':await begin(request(true));return;
-      default:if(key.startsWith('link-'))await pickSeries(key.slice(5));return;
+      default:
+        if(key.startsWith('use-match-')) {
+          const choice = suggested[Number(key.slice(10))];
+          if(choice) await pickSeries(choice.id,undefined,choice.name);
+          return;
+        }
+        if(key.startsWith('link-')) await pickSeries(key.slice(5));
+        return;
     }
     render();
   }

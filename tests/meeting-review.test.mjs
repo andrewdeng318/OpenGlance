@@ -49,7 +49,7 @@ test('provider changes keep custom IDs separate and project lookup never selects
 });
 
 test('meeting titles suggest one literal project without guessing between customers', () => {
-  const { projectMatch } = load('project-match');
+  const { projectMatch, projectCandidates } = load('project-match');
   const projects = {a:'North', b:'北辰', c:'AC+'};
   assert.equal(projectMatch('ＮＯＲＴＨ review',projects)?.id, 'a');
   assert.equal(projectMatch('北辰第二次项目跟进',projects)?.id, 'b');
@@ -58,6 +58,11 @@ test('meeting titles suggest one literal project without guessing between custom
   assert.equal(projectMatch('North 和北辰',projects), undefined);
   assert.equal(projectMatch('North', {...projects,d:'north'}), undefined);
   assert.equal(projectMatch('',projects), undefined);
+  const matches = projectCandidates('North 和北辰', projects);
+  assert.equal(matches.length, 2);
+  assert.equal(matches[0].exact, false);
+  assert.equal(projectCandidates(' ＮＯＲＴＨ ', projects)[0].exact, true);
+  assert.equal(projectCandidates('Northeast', projects).length, 0);
 });
 
 test('brief review keeps the last decision when a conflict is declined and excludes unchanged claims', () => {
@@ -361,4 +366,20 @@ test('hosted text presets do not inherit model IDs, speech settings or consent',
   }
   switchProvider(settings, 'deepseek', drafts);
   assert.equal(settings.cloudModel, 'deepseek-flash');
+});
+
+test('calendar brief UI keeps attendees local and requires explicit choice on ambiguity', () => {
+  const read = rel => readFileSync(new URL('../' + rel, import.meta.url), 'utf8');
+  const meetingSrc = read('src/lib/meeting.ts');
+  const calendarRs = read('src-tauri/src/platform/calendar.rs');
+  const calendarM = read('src-tauri/src/platform/calendar.m');
+  assert.doesNotMatch(meetingSrc, /projectMatch\(/);
+  assert.match(meetingSrc, /projectCandidates\(/);
+  assert.match(meetingSrc, /let briefProjectId: string \| null = null/);
+  assert.match(meetingSrc, /dismissedEvents\.add\(briefEvent\.id\)/);
+  assert.match(meetingSrc, /resetBriefState\(\)/);
+  assert.doesNotMatch(meetingSrc, /attendees[^;\n]*seriesApi|startSession\([^)]*attendees/);
+  assert.match(calendarRs, /sanitize_attendees/);
+  assert.match(calendarM, /EKParticipantTypeRoom/);
+  assert.doesNotMatch(calendarM, /participant\.URL/);
 });

@@ -44,6 +44,8 @@ fn open_invitation(_: &str) -> Result<(), String> {
 
 use url::Url;
 
+use std::collections::HashSet;
+
 #[derive(Deserialize)]
 struct Event {
     title: String,
@@ -52,6 +54,10 @@ struct Event {
     start: i64,
     end: i64,
     links: Vec<String>,
+    #[serde(default)]
+    attendees: Vec<String>,
+    #[serde(default, rename = "attendeeCount")]
+    attendee_count: usize,
 }
 
 #[derive(Serialize)]
@@ -62,8 +68,55 @@ pub struct Choice {
     start: i64,
     end: i64,
     host: Option<String>,
+    attendees: Vec<String>,
+    #[serde(rename = "attendeeCount")]
+    attendee_count: usize,
     #[serde(skip)]
     link: Option<Url>,
+}
+
+fn clean_display(value: String, limit: usize) -> String {
+    value
+        .chars()
+        .filter(|c| {
+            !c.is_control()
+                && !matches!(
+                    c,
+                    '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+                )
+        })
+        .take(limit)
+        .collect()
+}
+
+fn sanitize_attendees(raw: Vec<String>) -> Vec<String> {
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for entry in raw {
+        let cleaned = clean_display(entry, 256)
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        let lower = cleaned.to_lowercase();
+        if cleaned.is_empty()
+            || cleaned.contains('@')
+            || cleaned.contains("://")
+            || lower.starts_with("mailto:")
+            || lower.starts_with("http:")
+            || lower.starts_with("https:")
+        {
+            continue;
+        }
+        let bounded: String = cleaned.chars().take(64).collect();
+        let key = bounded.to_lowercase();
+        if seen.insert(key) {
+            out.push(bounded);
+            if out.len() == 12 {
+                break;
+            }
+        }
+    }
+    out
 }
 
 fn meeting_url(value: &str) -> Option<Url> {
@@ -105,18 +158,10 @@ fn choices(raw: &str, now: i64) -> Result<Vec<Choice>, String> {
         .map(|e| {
             let link = e.links.iter().find_map(|s| meeting_url(s));
             let host = link.as_ref().and_then(Url::host_str).map(str::to_owned);
-            let display = |value: String| -> String {
-                value
-                    .chars()
-                    .filter(|c| {
-                        !c.is_control()
-                            && !matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
-                    })
-                    .take(120)
-                    .collect()
-            };
-            let title = display(e.title);
-            let calendar = display(e.calendar);
+            let title = clean_display(e.title, 120);
+            let calendar = clean_display(e.calendar, 120);
+            let attendees = sanitize_attendees(e.attendees);
+            let attendee_count = e.attendee_count.max(attendees.len());
             let key = serde_json::to_vec(&(
                 &title,
                 &calendar,
@@ -135,6 +180,8 @@ fn choices(raw: &str, now: i64) -> Result<Vec<Choice>, String> {
                 start: e.start,
                 end: e.end,
                 host,
+                attendees,
+                attendee_count,
                 link,
             }
         })
@@ -213,5 +260,23 @@ mod tests {
             rows[0].id,
             choices(&raw.replace("pwd=test", "pwd=updated"), 1000).unwrap()[0].id
         );
+    }
+    #[test]
+    fn attendees_keep_bounded_display_names_without_emails_or_urls() {
+        let names: Vec<String> = (1..=16).map(|i| format!("\"Member {i}\"")).collect();
+        let raw = format!(
+            r#"[{{"title":"Review","start":900,"end":1500,"links":[],"attendees":["  Alice\u202e  Chen  ","alice chen","bob@example.com","mailto:carol@example.com","https://evil.invalid/p","   ",{}],"attendeeCount":18}}]"#,
+            names.join(",")
+        );
+        let rows = choices(&raw, 1000).unwrap();
+        let serialized = serde_json::to_string(&rows).unwrap();
+        assert!(!serialized.contains('@'));
+        assert!(!serialized.contains("mailto:"));
+        assert!(!serialized.contains("evil.invalid"));
+        assert!(!serialized.contains('\u{202e}'));
+        assert_eq!(rows[0].attendees.len(), 12);
+        assert_eq!(rows[0].attendees[0], "Alice Chen");
+        assert_eq!(rows[0].attendees[1], "Member 1");
+        assert_eq!(rows[0].attendee_count, 18);
     }
 }

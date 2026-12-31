@@ -74,7 +74,7 @@ export const api = {
     listen<LiveCaption>('live-caption', event => cb(event.payload)),
   getSnapshot: () => invoke<AppSnapshot>('get_snapshot'),
   calendarEvents: (openId: string | null) =>
-    invoke<{ id:string; title:string; calendar:string; start:number; end:number; host:string|null }[]>('calendar_events',{openId}),
+    invoke<{ id:string; title:string; calendar:string; start:number; end:number; host:string|null; attendees:string[]; attendeeCount:number }[]>('calendar_events',{openId}),
   saveSettings: (settings: Settings) => invoke<AppSnapshot>('save_settings', { settings }),
   setScreenShareExclusion: (exclude: boolean) => invoke<AppSnapshot>('set_screen_share_exclusion', { exclude }),
   revokeManualApproval: () => invoke<AppSnapshot>('revoke_manual_approval'),

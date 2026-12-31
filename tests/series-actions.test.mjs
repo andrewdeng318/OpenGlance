@@ -2,6 +2,82 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { actionDraft, actionRows } from '../src/lib/series-actions.ts';
 import { approvalItems, carryItems, followUpIds } from '../src/lib/series-api.ts';
+import {
+  addAgendaDraftItem,
+  calendarBrief,
+  createAgendaDraft,
+  matchReason,
+  MAX_AGENDA_ITEMS,
+  MAX_AGENDA_TEXT,
+  remainingAgenda,
+  removeAgendaDraftItem,
+  updateAgendaDraftItem,
+} from '../src/lib/calendar-brief.ts';
+
+test('calendar brief uses dated approved sources and keeps edited agenda separate', () => {
+  const en = (_, english) => english;
+  const data = {
+    sources: ['a', 'b', 'later'].map((sessionId, index) => ({
+      sessionId, startedAt: `2026-11-0${index + 1}T11:00:00Z`, status: 'ready',
+    })),
+    items: ['plan', 'budget', 'owner', 'done', 'draft', 'unknown'].map(key =>
+      ({key, text: key, sources: key === 'unknown' ? ['later'] : ['a', 'b', 'later']})),
+    approved: {
+      version: 'v2', sourceIds: ['a', 'b'], openSources: { owner: ['a'] },
+      labels: {plan:'current', budget:'conflicting', owner:'open', done:'open', draft:'check', unknown:'current'},
+    },
+    previous: { sourceIds: ['a'], labels: {plan:'current', budget:'current'} },
+  };
+  const {rows, agenda} = calendarBrief(data, en);
+  assert.deepEqual(rows.map(row => row.key), ['plan', 'budget', 'owner']);
+  assert.deepEqual(rows[0].sources.map(source => source.sessionId), ['b', 'a']);
+  assert.equal(rows[1].change, 'Reclassified');
+  assert.equal(rows[2].sources[0].startedAt, data.sources[0].startedAt);
+  assert.deepEqual(agenda.map(entry => entry.key), ['budget', 'owner', 'plan']);
+  agenda[0].text = 'Local edits';
+  assert.equal(rows[1].text, 'budget');
+  assert.equal(calendarBrief({...data, approved:null}, en), null);
+  assert.equal(calendarBrief({...data, sources:[]}, en), null);
+});
+
+test('agenda draft supports edit, add, dismiss, bounds, and scoped carryover without mutating brief', () => {
+  const en = (_, english) => english;
+  const brief = {
+    version: 'v3',
+    rows: [
+      { key: 'conflict', text: 'Scope split', label: 'conflicting', sources: [{ sessionId: 'b', startedAt: '2026-11-02T10:00:00Z' }] },
+      { key: 'open', text: 'Assign owner', label: 'open', sources: [{ sessionId: 'a', startedAt: '2026-11-01T10:00:00Z' }] },
+      { key: 'retired', text: 'Old plan', label: 'retired', sources: [{ sessionId: 'a', startedAt: '2026-11-01T10:00:00Z' }] },
+    ],
+    agenda: [
+      { key: 'conflict', text: 'Resolve disagreement: Scope split' },
+      { key: 'open', text: 'Check progress and ownership: Assign owner' },
+    ],
+  };
+  assert.equal(matchReason(true, en), 'Exact title match');
+  assert.equal(matchReason(false, en), 'Title contains project name');
+  const initial = createAgendaDraft(brief);
+  const edited = updateAgendaDraftItem(initial, initial[0].id, 'Private reworded topic');
+  assert.equal(brief.agenda[0].text, 'Resolve disagreement: Scope split');
+  assert.equal(edited[0].text, 'Private reworded topic');
+  const withCustom = addAgendaDraftItem(edited, '  Personal reminder  ', 'custom-1');
+  assert.equal(withCustom.length, 3);
+  assert.equal(withCustom[2].key, null);
+  assert.equal(withCustom[2].text, 'Personal reminder');
+  assert.equal(addAgendaDraftItem(withCustom, '   ', 'blank').length, 3);
+  const dismissed = removeAgendaDraftItem(withCustom, initial[1].id);
+  assert.deepEqual(remainingAgenda(brief, dismissed), { version: 'v3', keys: ['conflict'] });
+  const allRemoved = removeAgendaDraftItem(dismissed, initial[0].id);
+  assert.equal(remainingAgenda(brief, allRemoved), undefined);
+  let capped = allRemoved;
+  for (let i = 0; i < MAX_AGENDA_ITEMS + 4; i++) {
+    capped = addAgendaDraftItem(capped, 'x'.repeat(MAX_AGENDA_TEXT + 25), `item-${i}`);
+  }
+  assert.equal(capped.length, MAX_AGENDA_ITEMS);
+  assert.ok(capped.every(item => item.text.length <= MAX_AGENDA_TEXT));
+  assert.deepEqual(createAgendaDraft(null), []);
+  assert.equal(remainingAgenda(null, capped), undefined);
+});
 
 test('agenda and follow-up picker use only still-open approved mentions', () => {
   const items = [

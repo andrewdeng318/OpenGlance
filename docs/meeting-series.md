@@ -30,11 +30,13 @@ Suggestions use shared wording or matching quantity patterns. If you choose **Or
 
 ## Prepare from Calendar
 
+**Upcoming meeting brief (#88):** In **New meeting → Calendar → Read events now**, OpenGlance shows bounded attendee display names (skipping rooms/resources, emails, and URLs; kept strictly local and never sent to models) and lists matching projects with the match reason (**Exact title match** or **Title contains project name**). Selecting **Prepare meeting** opens the brief preview without auto-attaching a project, even for a single match; ambiguous matches require an explicit choice. After you select a project, dated approved decisions, changes, disagreements, and open commitments appear with clickable source dates that verify the revision before showing excerpts. Up to three private agenda suggestions prioritize disagreements, then open work, then decisions; you can edit, add, or dismiss individual lines or dismiss the whole brief. Edits stay in the preview session only and never modify the approved brief, calendar invitation, or model context. When you continue to **Prepare meeting**, only remaining brief-derived agenda keys carry into the preparation scope. Live macOS EventKit permission and calendar tests are batched for release.
+
 Use the source calendar to distinguish similar invitations. If the time, title, source calendar and service are identical but the links differ, direct joining is disabled. Check the organizer and join from the original invitation in Calendar.
 
 Open **New meeting → Calendar → Read events now**. To read invitations macOS requires calendar access. OpenGlance looks locally for ongoing and upcoming timed events within two hours. It checks the event URL, location and notes for a supported HTTPS link to Google Meet, Zoom or Teams. It does not edit events, monitor the calendar, or upload invitations.
 
-Select one event, even when calls overlap. **Open meeting link** rechecks that invitation and sends the checked URL to macOS. **Prepare meeting** copies the editable title into the local project picker. Review the title before saving it with a meeting. Choosing a project, attaching materials and starting recording are separate actions. If access is unavailable, enter the title manually instead.
+Select one event, even when calls overlap. **Open meeting link** rechecks that invitation and sends the checked URL to macOS. **Prepare meeting** opens the local brief preview for that event (with **Other project** available to copy the editable title into the full project picker). Review the title before saving it with a meeting. Choosing a project, attaching materials and starting recording are separate actions. If access is unavailable, enter the title manually instead.
 
 ## Choose what the next meeting needs
 
