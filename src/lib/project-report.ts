@@ -73,7 +73,11 @@ export function projectReport(title: string, data: Evidence, board: ActionBoard,
   const open = new Map(items.filter(item => edition.labels[item.key] === 'open')
     .map(item => [item.key, new Set(item.sources.filter(id => dates.has(id)))]));
   const groups = new Map<string, {action: TrackedAction; title: string; refs: Ref[]; overdue: boolean}[]>();
-  for (const action of Object.values(board.actions)) {
+  for (const saved of Object.values(board.actions)) {
+    // Do not backdate a later assignment or deadline. The earlier value is unknown.
+    const action = {...saved};
+    if (action.ownerChangedOn && action.ownerChangedOn > end) action.owner = null;
+    if (action.dueChangedOn && action.dueChangedOn > end) action.due = null;
     if (action.needsRelink || !action.keys.every(key => open.has(key))) continue;
     // A later status change must not backdate the update. Keep the approved note available.
     const blocked = action.status === 'blocked' && action.blockedOn;
@@ -84,7 +88,9 @@ export function projectReport(title: string, data: Evidence, board: ActionBoard,
     // Carry dated blockers until resolved. Legacy entries still rely on meetings and deadlines.
     const current = end === today;
     const overdue = current && action.status !== 'closed' && !!action.due && action.due < today;
-    const carry = overdue || due || (opened && includesDay(opened))
+    const changed = action.status !== 'closed' &&
+      [action.ownerChangedOn, action.dueChangedOn].some(day => day && includesDay(day));
+    const carry = overdue || due || changed || (opened && includesDay(opened))
       || (blocked && (current || includesDay(blocked)));
     const refs = action.keys.flatMap(key => (action.coveredSources[key] ?? [])
       .filter(id => open.get(key)!.delete(id) && (completed ? includesDay(completed) : carry || inRange.has(id)))
@@ -109,6 +115,10 @@ export function projectReport(title: string, data: Evidence, board: ActionBoard,
     for (const {action, title, refs, overdue} of group) {
       const details = [title, disputed && status[action.status],
         action.owner || tr('负责人待确认','Owner unconfirmed'), action.due, overdue && tr('已逾期','Overdue'),
+        action.ownerChangedOn && includesDay(action.ownerChangedOn) &&
+          (action.owner ? tr('负责人变更于 ', 'Owner changed ') : tr('负责人清除于 ', 'Owner cleared ')) + action.ownerChangedOn,
+        action.dueChangedOn && includesDay(action.dueChangedOn) &&
+          (action.due ? tr('截止日期变更于 ', 'Deadline changed ') : tr('截止日期清除于 ', 'Deadline cleared ')) + action.dueChangedOn,
         action.status === 'open' && action.openedOn && includesDay(action.openedOn)
           && tr('标记待跟进于 ', 'Marked open ') + action.openedOn,
         action.status === 'closed' && action.completedOn && tr('标记完成于 ', 'Marked done ') + action.completedOn,

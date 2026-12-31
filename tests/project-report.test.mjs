@@ -251,3 +251,26 @@ test('a reviewed dispute brings its earlier alternative into the report with dat
   data.sources[0].status = 'stale';
   assert.doesNotMatch(report('2026-12-31').text,/eight|M1|M2/);
 });
+
+test('owner and deadline changes bring a commitment into a quiet day with its original citation', () => {
+  const {data,board} = project('North');
+  const job = board.actions.job;
+  const day = date => projectReport('North',data,board,date,date,en,'2026-12-30');
+  board.approved.deferred.job = ['North0'];
+  data.items.find(item=>item.key==='job').text = 'North job [T5]';
+  Object.assign(job,{status:'open',owner:'Sam',ownerChangedOn:'2026-12-30',
+    due:'2027-01-05',dueChangedOn:'2026-12-30'});
+  const report = day('2026-12-30');
+  assert.ok(report);
+  assert.equal(report.count,1);
+  assert.match(report.text,/North job · Sam · 2027-01-05 · Owner changed 2026-12-30 · Deadline changed 2026-12-30 \[M2 · 2026-12-28 · T5\]/);
+  assert.doesNotMatch(report.text,/M1|M3|M4/);
+  assert.equal(day('2026-12-29'),null);
+  assert.doesNotMatch(day('2026-12-28').text,/Sam|2027-01-05|Owner changed|Deadline changed/);
+  const week = projectReport('North',data,board,'2026-12-28','2026-12-31',en);
+  assert.equal(week.text.match(/North job/g).length,1);
+  Object.assign(job,{status:'blocked',owner:null,due:null});
+  assert.match(day('2026-12-30').text,/Blockers\n- North job .*Owner cleared 2026-12-30 · Deadline cleared 2026-12-30.*Waiting for samples/);
+  Object.assign(job,{status:'closed',completedOn:'2026-12-28'});
+  assert.equal(day('2026-12-30'),null);
+});

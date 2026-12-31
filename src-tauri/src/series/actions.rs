@@ -32,6 +32,10 @@ struct Fields {
     blocked_on: Option<NaiveDate>,
     #[serde(default, rename = "openedOn", skip_serializing_if = "Option::is_none")]
     opened_on: Option<NaiveDate>,
+    #[serde(default, rename = "ownerChangedOn", skip_serializing_if = "Option::is_none")]
+    owner_changed_on: Option<NaiveDate>,
+    #[serde(default, rename = "dueChangedOn", skip_serializing_if = "Option::is_none")]
+    due_changed_on: Option<NaiveDate>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -209,6 +213,14 @@ pub(super) fn board(dir: &Path, req: Request) -> Result<Board, String> {
             };
             fields.title = checked(Some(fields.title), 240)?.ok_or("invalid")?;
             fields.owner = checked(fields.owner, 100)?;
+            // Compare normalized values after validation. Never trust client dates
+            // or retain previous names and deadlines in a separate change history.
+            fields.owner_changed_on = previous.and_then(|old| {
+                if fields.owner == old.owner { old.owner_changed_on } else { today }
+            });
+            fields.due_changed_on = previous.and_then(|old| {
+                if fields.due == old.due { old.due_changed_on } else { today }
+            });
             fields.reason = if fields.status == Status::Blocked {
                 checked(fields.reason, 500)?
             } else {
@@ -338,6 +350,8 @@ mod tests {
                 completed_on: NaiveDate::from_ymd_opt(1999, 1, 1),
                 blocked_on: NaiveDate::from_ymd_opt(1999, 1, 1),
                 opened_on: NaiveDate::from_ymd_opt(1999, 1, 1),
+                owner_changed_on: NaiveDate::from_ymd_opt(1999, 1, 1),
+                due_changed_on: NaiveDate::from_ymd_opt(1999, 1, 1),
                 owner: None,
                 due: None,
             },
@@ -348,6 +362,25 @@ mod tests {
         let id = *created.actions.keys().next().unwrap();
         let today = chrono::Local::now().date_naive();
         assert_eq!(created.actions[&id].fields.opened_on, Some(today));
+        let initial = serde_json::to_value(&created.actions[&id]).unwrap();
+        assert!(initial.get("ownerChangedOn").is_none() && initial.get("dueChangedOn").is_none());
+        let unchanged = query(first, Some(put(Some(id), Status::Open))).unwrap();
+        let fields = &unchanged.actions[&id].fields;
+        assert!(fields.owner_changed_on.is_none() && fields.due_changed_on.is_none());
+        let mut assigned = put(Some(id), Status::Open);
+        if let Change::Put { fields, .. } = &mut assigned {
+            fields.owner = Some(" Sam ".into());
+            fields.due = today.succ_opt();
+        }
+        let changed = query(first, Some(assigned)).unwrap();
+        let assigned = serde_json::to_value(&changed.actions[&id]).unwrap();
+        assert_eq!(assigned["owner"], "Sam");
+        assert_eq!(assigned["ownerChangedOn"], today.to_string());
+        assert_eq!(assigned["dueChangedOn"], today.to_string());
+        let cleared = query(first, Some(put(Some(id), Status::Open))).unwrap();
+        let cleared = serde_json::to_value(&cleared.actions[&id]).unwrap();
+        assert_eq!(cleared["ownerChangedOn"], today.to_string());
+        assert_eq!(cleared["dueChangedOn"], today.to_string());
         let result = query(first, Some(put(Some(id), Status::Blocked))).unwrap();
         assert!(result.actions[&id].fields.opened_on.is_none());
         assert_eq!(result.actions[&id].fields.blocked_on, Some(today));

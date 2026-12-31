@@ -14,6 +14,8 @@ export interface TrackedAction extends ActionFields {
   completedOn?: string;
   blockedOn?: string;
   openedOn?: string;
+  ownerChangedOn?: string;
+  dueChangedOn?: string;
   keys: string[];
   sessions: string[];
   coveredSources: Record<string, string[]>;

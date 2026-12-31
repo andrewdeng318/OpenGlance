@@ -28,6 +28,8 @@ Try a call with synthetic audio on a Mac. Can you record both sides without shar
 
 ## Meeting preparation and record ownership
 
+[#188](https://github.com/andrewdeng318/OpenGlance/issues/188) · [Report owner and deadline changes](docs/meeting-series.md#project-reports) between meetings, including cleared assignments. Keep the original meeting and turn citations.
+
 [#181](https://github.com/andrewdeng318/OpenGlance/issues/181) · [Show both sides of a reviewed dispute](docs/meeting-series.md#project-reports) in the report for the week or day it comes up. Earlier context retains the date and source of the previous statement.
 
 [#91](https://github.com/andrewdeng318/OpenGlance/issues/91) · [Local project reports](docs/meeting-series.md#project-reports) combine dated, approved evidence and current commitments in editable daily, weekly or custom drafts. Open and blocked actions appear on their due dates. Reports ending today also carry unresolved blockers with a status date, even without a deadline, and [overdue commitments #146](https://github.com/andrewdeng318/OpenGlance/issues/146) with their original citations. [New or reopened work #174](https://github.com/andrewdeng318/OpenGlance/issues/174), blockers and completions appear on the local day their status changed, with citations to earlier approved meetings. Repeated commitments group across transcript references. Conflicting statuses, owners and dates keep their own meeting and turn citations. Packaged verification is pending.
