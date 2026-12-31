@@ -548,30 +548,87 @@ fn extract_markers(text: &str) -> BTreeSet<String> {
     out
 }
 
+// Only the hint sees a joined caption. Keep the first timestamp for expiry.
+fn split_proposal(
+    session: &crate::state::SessionRecord,
+    first: &crate::state::TranscriptSegment,
+    last: &crate::state::TranscriptSegment,
+) -> Option<crate::state::TranscriptSegment> {
+    let a = &first.segment_id;
+    let b = &last.segment_id;
+    let speakers = &session.live_speakers;
+    if first.channel != last.channel
+        || last.timestamp - first.timestamp > Duration::seconds(6)
+        || first.timestamp >= last.timestamp
+        || session.speaker_names.get(a) != session.speaker_names.get(b)
+        || speakers.hints.get(a) != speakers.hints.get(b)
+        || speakers.overlaps.contains(a) || speakers.overlaps.contains(b)
+    {
+        return None;
+    }
+
+    let left = first.text.trim();
+    let right = last.text.trim();
+    // Require a continuous sentence that fits in the displayed quote.
+    if left.ends_with(['.', '!', '?', '。', '！', '？'])
+        || left.chars().count() + right.chars().count() >= 220
+    {
+        return None;
+    }
+    let lower = left.to_lowercase();
+    let english = lower.ends_with(" to") || right.to_lowercase().starts_with("to ");
+    let chinese = CHANGE_TO.iter().any(|verb| left.ends_with(verb) || right.starts_with(verb));
+    if !english && !chinese {
+        return None;
+    }
+    let text = format!("{left} {right}");
+    // Without a stated old value, require the change verb before the pause
+    // and a single destination. A date range alone is not a proposal.
+    if lower.contains(" from ") || left.contains(['从', '由']) {
+        proposed_change(&text)?;
+    } else {
+        let explicit = (english && proposes_move(&lower)) || (chinese && !negated_change(left));
+        if !explicit || !extract_markers(left).is_empty() || extract_markers(&text).len() != 1 {
+            return None;
+        }
+    }
+    Some(crate::state::TranscriptSegment { text, ..first.clone() })
+}
+
+const CHANGE_TO: &[&str] = &[
+    "改到", "改为", "改成", "推迟到", "推到", "提前到", "调整为", "调整到", "延至",
+    "延期至", "提高到", "降到", "扩大到", "扩到", "增加到", "延长到", "缩短到",
+];
+
+fn proposes_move(subject: &str) -> bool {
+    let mut words = subject.split_whitespace();
+    words.clone().any(|word| matches!(word,
+        "move" | "moved" | "moving" | "shift" | "shifted" | "change" | "changed"
+        | "push" | "pushed" | "reschedule" | "rescheduled" | "delay" | "delayed"
+        | "raise" | "increase" | "reduce" | "cut" | "expand" | "extend" | "shorten"))
+        && !words.any(|word| word == "not" || word.ends_with("n't") || word.ends_with("n’t"))
+}
+
+fn negated_change(subject: &str) -> bool {
+    ["不要", "不能", "不会", "不想", "不打算"].iter().any(|s| subject.contains(s))
+}
+
 // A proposed change often repeats the approved value. Compare the destination
 // without making the old value a shared topic. Keep the original quotes for review.
 fn proposed_change(text: &str) -> Option<String> {
     let lower = text.to_lowercase();
     let (subject, old, new) = if let Some((subject, rest)) = lower.split_once(" from ") {
-        let mut words = subject.split_whitespace();
-        if !words.clone().any(|word| matches!(word,
-            "move" | "moved" | "moving" | "shift" | "shifted" | "change" | "changed"
-            | "push" | "pushed" | "reschedule" | "rescheduled" | "delay" | "delayed"
-            | "raise" | "increase" | "reduce" | "cut" | "expand" | "extend" | "shorten"))
-            || words.any(|word| word == "not" || word.ends_with("n't"))
-        {
+        if !proposes_move(subject) {
             return None;
         }
         let (old, new) = rest.split_once(" to ")?;
         (subject, old, new)
     } else {
         let (subject, rest) = lower.split_once(['从', '由'])?;
-        if ["不要", "不能", "不会", "不想", "不打算"].iter().any(|s| subject.contains(s)) {
+        if negated_change(subject) {
             return None;
         }
-        let (old, new) = ["改到", "改为", "改成", "推迟到", "推到", "提前到", "调整为",
-            "调整到", "延至", "延期至", "提高到", "降到", "扩大到", "扩到", "增加到", "延长到", "缩短到"]
-            .iter().find_map(|sep| rest.split_once(sep))?;
+        let (old, new) = CHANGE_TO.iter().find_map(|sep| rest.split_once(sep))?;
         (subject, old, new)
     };
     let mut before = extract_markers(old);
@@ -838,10 +895,19 @@ pub(crate) fn suggestions(
         recent.sort_by_key(|s| std::cmp::Reverse(s.timestamp));
         recent.truncate(30);
 
-        for row in &recent {
+        let mut turns = recent.iter().copied().peekable();
+        while let Some(last) = turns.next() {
+            let first = turns.peek().copied();
+            let joined = first.and_then(|earlier| split_proposal(session, earlier, last));
+            let row = joined.as_ref().unwrap_or(last);
             let call_quote = clip(&row.text);
             let elapsed = (row.timestamp - session.started_at).num_seconds().max(0);
-            let call_ref = format!("{:02}:{:02}", elapsed / 60, elapsed % 60);
+            let mut call_ref = format!("{:02}:{:02}", elapsed / 60, elapsed % 60);
+            if joined.is_some() {
+                turns.next();
+                let end = (last.timestamp - session.started_at).num_seconds();
+                call_ref.push_str(&format!("–{:02}:{:02}", end / 60, end % 60));
+            }
             let change = proposed_change(&row.text);
             let claim = change.as_deref().unwrap_or(&row.text);
             let call_terms = topic_terms(claim);
@@ -880,6 +946,11 @@ pub(crate) fn suggestions(
                         },
                     ) {
                         flagged_quotes.insert(call_quote.to_lowercase());
+                    }
+                    // A dismissed proposal must not return as a separate question fragment.
+                    if joined.is_some() && let Some(earlier) = first {
+                        flagged_quotes.insert(clip(&earlier.text).to_lowercase());
+                        flagged_quotes.insert(clip(&last.text).to_lowercase());
                     }
                 }
             }
@@ -1150,6 +1221,85 @@ mod tests {
         guard.session_phase = SessionPhase::Ended;
         let ended_scope = QuestionScope::current(&guard);
         assert!(suggestions(&guard, &ended_scope, true, &hidden, now).is_err());
+    }
+
+    #[tokio::test]
+    async fn compares_a_change_across_adjacent_captions_without_rewriting_the_call() {
+        let state = AppState::new(Settings::default());
+        let mut guard = state.inner.lock().await;
+        let mut session = SessionRecord::new(ModelMode::Local);
+        let now = session.started_at + Duration::minutes(2);
+        for (id, age) in [("a", 9), ("b", 6)] {
+            session.segments.push(TranscriptSegment {
+                timestamp: now - Duration::seconds(age),
+                channel: "system_audio".into(),
+                text: String::new(),
+                segment_id: id.into(),
+            });
+        }
+        guard.session_phase = SessionPhase::Active;
+        guard.current_session = Some(session);
+        guard.mounted_context = Some(MountedContext {
+            parts: vec![],
+            source_ids: vec![],
+            in_flight: Default::default(),
+            pack_id: "changes".into(),
+            pack_updated_at: "v1".into(),
+            title: "Brief".into(),
+            source_label: "text".into(),
+            content: "## Decisions\n- Launch on Friday [M1]\n- 数据保留30天 [M2]".into(),
+            estimated_tokens: 20,
+            redacted_count: 0,
+            allow_auto_answer: false,
+            cloud_consent_destination: None,
+        });
+        let scope = QuestionScope::current(&guard);
+        let hints = |g: &RuntimeInner| suggestions(g, &scope, true, &HashSet::new(), now).unwrap();
+        for (first, second, source) in [
+            ("Move the launch from Friday", "to Monday", "[M1]"),
+            ("Move the launch from Friday to", "Monday", "[M1]"),
+            ("Move the launch to", "Monday", "[M1]"),
+            ("Can we move the launch from Friday", "to Monday morning?", "[M1]"),
+            ("数据保留从30天", "延长到90天", "[M2]"),
+        ] {
+            let rows = &mut guard.current_session.as_mut().unwrap().segments;
+            rows[0].text = first.into();
+            rows[1].text = second.into();
+            let items = hints(&guard);
+            assert_eq!(items.len(), 1, "{first} / {second}");
+            let hint = &items[0];
+            assert_eq!(hint.kind, SuggestionKind::Contradiction);
+            assert!(hint.uncertain && hint.source_quote.as_ref().unwrap().contains(source));
+            let quote = hint.call_quote.as_ref().unwrap();
+            assert!(quote.contains(first) && quote.contains(second));
+            assert_eq!(hint.call_ref.as_deref(), Some("01:51–01:54"));
+            assert_eq!(hint.expires_at, Some((now + Duration::seconds(291)).timestamp_millis()));
+            let hidden = HashSet::from([hint.id.clone()]);
+            assert!(suggestions(&guard, &scope, true, &hidden, now).unwrap().is_empty());
+            let rows = &guard.current_session.as_ref().unwrap().segments;
+            assert_eq!((&*rows[0].text, &*rows[1].text), (first, second));
+        }
+        assert!(suggestions(&guard, &scope, false, &HashSet::new(), now).unwrap().is_empty());
+        guard.current_session.as_mut().unwrap().live_speakers.overlaps.insert("b".into());
+        assert!(hints(&guard).is_empty());
+        let session = guard.current_session.as_mut().unwrap();
+        session.live_speakers.overlaps.clear();
+        session.speaker_names.insert("a".into(), "Lin".into());
+        session.speaker_names.insert("b".into(), "Sam".into());
+        assert!(hints(&guard).is_empty());
+        let session = guard.current_session.as_mut().unwrap();
+        session.speaker_names.clear();
+        session.segments[1].channel = "microphone".into();
+        assert!(hints(&guard).is_empty());
+        let rows = &mut guard.current_session.as_mut().unwrap().segments;
+        rows[1].channel = "system_audio".into();
+        rows[0].timestamp -= Duration::seconds(15);
+        assert!(hints(&guard).is_empty());
+        let rows = &mut guard.current_session.as_mut().unwrap().segments;
+        rows[0].timestamp += Duration::seconds(15);
+        rows[0].text = "Launch runs from Friday".into();
+        rows[1].text = "to Monday".into();
+        assert!(hints(&guard).is_empty());
     }
 
     #[test]

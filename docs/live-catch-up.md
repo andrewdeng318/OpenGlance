@@ -23,7 +23,9 @@ When someone proposes moving the launch from January 12 to January 25, the hint 
 
 The same check covers pilot size and data retention. If the brief approves two teams, “expand the pilot from two teams to three teams” asks you to verify the change. “数据保留从30天延长到90天” checks the proposed 90 days against the approved retention period. Day counts need a retention cue on both sides, so a delivery estimate alone does not count. Use digits for complex quantities. The matcher also recognizes common English and Chinese number words.
 
-The local rules look for a shared topic and a clear change between comparable values. A time range alone does not select a new date. Ambiguous alternatives, dates split across captions or unsupported units can still hide a change.
+For a short pause, “Move the launch from Friday” followed by “to Monday” can produce one hint. The same applies to “数据保留从30天” followed by “延长到90天”. Check both captions and the time range against the quoted decision. The transcript still contains two separate turns.
+
+Only adjacent captions on the same channel up to six seconds apart qualify. The app skips pairs with mismatched speaker labels or detected overlap. A shared channel alone cannot establish who spoke. The hint expires five minutes after the first caption. A time range alone does not select a new date. Ambiguous alternatives, longer interruptions and unsupported units can still hide a change.
 
 ## Catch-up command
 
