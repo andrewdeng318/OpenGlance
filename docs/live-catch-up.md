@@ -21,6 +21,8 @@ Only the first two unhidden hints of each kind appear. Material matches use cons
 
 When someone proposes moving the launch from January 12 to January 25, the hint compares January 25 with the approved launch date. It keeps the original quote and the matching decision for review. Clear English and Chinese change phrases work for dates, weekdays, percentages and budgets. Explicit yuan amounts such as 5.5万元 and 55,000元 are equivalent. Dollar and yuan values are compared separately.
 
+The same check covers pilot size and data retention. If the brief approves two teams, “expand the pilot from two teams to three teams” asks you to verify the change. “数据保留从30天延长到90天” checks the proposed 90 days against the approved retention period. Day counts need a retention cue on both sides, so a delivery estimate alone does not count. Use digits for complex quantities. The matcher also recognizes common English and Chinese number words.
+
 The local rules look for a shared topic and a clear change between comparable values. A time range alone does not select a new date. Ambiguous alternatives, dates split across captions or unsupported units can still hide a change.
 
 ## Catch-up command

@@ -338,6 +338,85 @@ fn yuan_fen(prefix: &str) -> Option<u64> {
     digits.checked_mul(10_u64.pow((places - fraction.len()) as u32))
 }
 
+// Keep the vocabulary small and reject partial quantities such as the end of a range.
+fn quantity(prefix: &str) -> Option<u32> {
+    let prefix = prefix.trim_end();
+    let value = prefix.rsplit(|ch: char| {
+        !ch.is_ascii_alphanumeric() && !"零一二两三四五六七八九十百千万.-~–/".contains(ch)
+    }).next()?;
+    let context = prefix.strip_suffix(value)?;
+    if context.strip_suffix('点').is_some_and(|s| s.ends_with(|c: char| c.is_ascii_digit() || "零一二三四五六七八九十".contains(c)))
+        || matches!(context.split_whitespace().next_back(), Some("twenty" | "thirty" | "forty"
+            | "fifty" | "sixty" | "seventy" | "eighty" | "ninety" | "hundred" | "thousand"))
+    {
+        return None;
+    }
+    if let Ok(n) = value.parse() {
+        return Some(n);
+    }
+    let digit = |word| match word {
+        "one" | "一" => Some(1),
+        "two" | "二" | "两" => Some(2),
+        "three" | "三" => Some(3),
+        "four" | "四" => Some(4),
+        "five" | "五" => Some(5),
+        "six" | "六" => Some(6),
+        "seven" | "七" => Some(7),
+        "eight" | "八" => Some(8),
+        "nine" | "九" => Some(9),
+        _ => None,
+    };
+    match value {
+        "ten" => Some(10),
+        "twenty" => Some(20),
+        "thirty" => Some(30),
+        "forty" => Some(40),
+        "fifty" => Some(50),
+        "sixty" => Some(60),
+        "seventy" => Some(70),
+        "eighty" => Some(80),
+        "ninety" => Some(90),
+        _ => {
+            if let Some((tens, ones)) = value.split_once('十') {
+                let tens = if tens.is_empty() { 1 } else { digit(tens)? };
+                let ones = if ones.is_empty() { 0 } else { digit(ones)? };
+                Some(10 * tens + ones)
+            } else {
+                digit(value)
+            }
+        }
+    }
+}
+
+fn is_retention(text: &str) -> bool {
+    ["retention", "retain", "保留", "留存", "保存期"].iter().any(|word| text.contains(word))
+}
+
+fn scope_markers(text: &str, retention: bool, out: &mut BTreeSet<String>) {
+    for (unit, family) in [("team", "teams"), ("团队", "teams"), ("day", "retention"), ("天", "retention")] {
+        if family == "retention" && !retention {
+            continue;
+        }
+        for (index, _) in text.match_indices(unit) {
+            let before = text[..index].trim_end();
+            let prefix = match unit {
+                "团队" => before.strip_suffix('个').unwrap_or(before),
+                "天" => before,
+                _ => {
+                    let after = &text[index + unit.len()..];
+                    if after.strip_prefix('s').unwrap_or(after).starts_with(|c: char| c.is_ascii_alphanumeric()) {
+                        continue;
+                    }
+                    before.strip_suffix('-').unwrap_or(before)
+                }
+            };
+            if let Some(n) = quantity(prefix) {
+                out.insert(format!("{family}:{n}"));
+            }
+        }
+    }
+}
+
 fn extract_markers(text: &str) -> BTreeSet<String> {
     let lower = text.to_lowercase();
     let mut out = BTreeSet::new();
@@ -402,6 +481,7 @@ fn extract_markers(text: &str) -> BTreeSet<String> {
         normalized.push(chars[i]);
     }
 
+    scope_markers(&normalized, is_retention(&normalized), &mut out);
     for (end, _) in normalized.match_indices('元') {
         if let Some(fen) = yuan_fen(&normalized[..end]) {
             out.insert(format!("cny:{fen}"));
@@ -477,7 +557,7 @@ fn proposed_change(text: &str) -> Option<String> {
         if !words.clone().any(|word| matches!(word,
             "move" | "moved" | "moving" | "shift" | "shifted" | "change" | "changed"
             | "push" | "pushed" | "reschedule" | "rescheduled" | "delay" | "delayed"
-            | "raise" | "increase" | "reduce" | "cut"))
+            | "raise" | "increase" | "reduce" | "cut" | "expand" | "extend" | "shorten"))
             || words.any(|word| word == "not" || word.ends_with("n't"))
         {
             return None;
@@ -490,12 +570,17 @@ fn proposed_change(text: &str) -> Option<String> {
             return None;
         }
         let (old, new) = ["改到", "改为", "改成", "推迟到", "推到", "提前到", "调整为",
-            "调整到", "延至", "延期至", "提高到", "降到"]
+            "调整到", "延至", "延期至", "提高到", "降到", "扩大到", "扩到", "增加到", "延长到", "缩短到"]
             .iter().find_map(|sep| rest.split_once(sep))?;
         (subject, old, new)
     };
     let mut before = extract_markers(old);
     let mut after = extract_markers(new);
+    // Day counts in a change can share a single retention qualifier in the subject.
+    if is_retention(subject) {
+        scope_markers(old, true, &mut before);
+        scope_markers(new, true, &mut after);
+    }
     // “下周一” is a single destination even though it includes a week qualifier.
     for markers in [&mut before, &mut after] {
         if markers.iter().any(|m| m.starts_with("wd:")) {
@@ -683,9 +768,12 @@ fn marker_conflict(call: &BTreeSet<String>, src: &BTreeSet<String>) -> bool {
         return false;
     }
     // Compare only like units. Different currencies do not imply a conflict.
-    for family in ["date:", "wd:", "rel:", "num:", "cny:", "pct:"] {
+    for family in ["date:", "wd:", "rel:", "num:", "cny:", "pct:", "teams:", "retention:"] {
         let c_fam: BTreeSet<_> = call.iter().filter(|m| m.starts_with(family)).collect();
         let s_fam: BTreeSet<_> = src.iter().filter(|m| m.starts_with(family)).collect();
+        if matches!(family, "teams:" | "retention:") && (c_fam.len() != 1 || s_fam.len() != 1) {
+            continue;
+        }
         if !c_fam.is_empty() && !s_fam.is_empty() && c_fam.is_disjoint(&s_fam) {
             return true;
         }
@@ -765,7 +853,10 @@ pub(crate) fn suggestions(
                     .iter()
                     .filter(|p| p.decision)
                     .filter_map(|p| {
-                        let score = overlap_score(&call_terms, &p.terms);
+                        // The unit alone cannot establish that the two statements concern the same work.
+                        let score = call_terms.intersection(&p.terms)
+                            .filter(|term| !matches!(term.as_str(), "teams" | "days" | "day" | "团队" | "个团"))
+                            .count();
                         if score == 0 || !marker_conflict(&call_markers, &p.markers) {
                             return None;
                         }
@@ -1107,6 +1198,60 @@ mod tests {
             "Who owns vendor onboarding after rollout?",
             &topic_terms("Who owns vendor onboarding after rollout?")
         ));
+    }
+
+    #[tokio::test]
+    async fn compares_pilot_size_and_retention_against_the_matching_decision() {
+        let state = AppState::new(Settings::default());
+        let mut guard = state.inner.lock().await;
+        let mut session = SessionRecord::new(ModelMode::Local);
+        let now = session.started_at + Duration::minutes(2);
+        session.segments.push(TranscriptSegment {
+            timestamp: now - Duration::seconds(5),
+            channel: "system_audio".into(),
+            text: String::new(),
+            segment_id: "proposal".into(),
+        });
+        guard.session_phase = SessionPhase::Active;
+        guard.current_session = Some(session);
+        guard.mounted_context = Some(MountedContext {
+            parts: vec![],
+            source_ids: vec![],
+            in_flight: Default::default(),
+            pack_id: "pilot".into(),
+            pack_updated_at: "r1".into(),
+            title: "Approved brief".into(),
+            source_label: "text".into(),
+            content: "## Decisions\n- Pilot covers two teams [M1]\n- Data retention is 30 days [M2]\n- 试点两个团队 [M3]\n- 数据保留三十天 [M4]".into(),
+            estimated_tokens: 40,
+            redacted_count: 0,
+            allow_auto_answer: false,
+            cloud_consent_destination: None,
+        });
+        let scope = QuestionScope::current(&guard);
+        for (line, source) in [
+            ("Expand the pilot from two teams to three teams", "[M1]"),
+            ("Extend data retention from 30 days to 90 days", "[M2]"),
+            ("试点从两个团队扩大到三个团队", "[M3]"),
+            ("数据保留从30天延长到90天", "[M4]"),
+            ("Pilot covers 2 teams", ""),
+            ("Data retention has a 30-day limit", ""),
+            ("数据保留30天", ""),
+            ("Data migration takes 90 days", ""),
+            ("Support needs three teams", ""),
+            ("试点需要 90 天", ""),
+        ] {
+            guard.current_session.as_mut().unwrap().segments[0].text = line.into();
+            let hints = suggestions(&guard, &scope, true, &HashSet::new(), now).unwrap();
+            let mut conflicts = hints.iter().filter(|h| h.kind == SuggestionKind::Contradiction);
+            if !source.is_empty() {
+                let hint = conflicts.next().unwrap_or_else(|| panic!("Missing hint for {line}"));
+                assert!(hint.uncertain);
+                assert_eq!(hint.call_quote.as_deref(), Some(line));
+                assert!(hint.source_quote.as_deref().unwrap().contains(source), "{line}");
+            }
+            assert!(conflicts.next().is_none(), "{line}");
+        }
     }
 
     #[tokio::test]
