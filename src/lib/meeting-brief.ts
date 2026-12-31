@@ -31,11 +31,13 @@ export async function prepareBrief(
   const same = current?.id === id;
   const scope = initialFocus ?? (same ? current.agenda ?? current.focusId : undefined);
   const focus = typeof scope === 'string' ? scope : undefined;
-  const agenda = typeof scope === 'object' ? scope : undefined;
-  if (agenda && agenda.version !== full?.version) throw new Error('stale');
+  const requested = typeof scope === 'object' ? scope : undefined;
+  if (requested && requested.version !== full?.version) throw new Error('stale');
+  const agenda = requested?.keys.length ? requested : undefined;
   const [glossary, library] = await Promise.all([seriesApi.vocabulary(id), seriesApi.materials(id)]);
   const pins = library.filter(ref => ref.approved);
   const canInclude = !!full || pins.some(upToDate) || glossary.terms.length > 0 || glossary.headings.length > 0;
+  const linkOnly = !canInclude || requested?.keys.length === 0 || (same && current.linkOnly);
   const saved = same && !current.linkOnly ? current.materials : undefined;
   const temporary = saved?.filter(p=>!current?.recurringIds.includes(p.id) && !pins.some(r=>r.current.id===p.id)) ?? [];
   const chosenIds = new Set(pins.filter(r => {
@@ -60,7 +62,7 @@ export async function prepareBrief(
         <button id="follow" type="button">${tr('跟进某一场','Follow up')}</button>
         ${agenda?`<button id="agenda" type="button">${tr('所选议程','Agenda')}</button>`:''}
       </div>
-      <label><input type="checkbox" id="link-only" ${!canInclude||same&&current.linkOnly?'checked':''} ${!canInclude?'disabled':''}>
+      <label><input type="checkbox" id="link-only" ${linkOnly?'checked':''} ${!canInclude?'disabled':''}>
         ${tr('仅关联不带入','Link only')}</label>
     </div>
     <select id="follow-meeting" aria-label="${tr('选择要跟进的会议','Meeting to follow up')}" hidden>

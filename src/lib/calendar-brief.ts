@@ -45,12 +45,13 @@ export function removeAgendaDraftItem(items: AgendaDraftItem[], id: string): Age
 }
 
 export function remainingAgenda(brief: CalendarBriefData | null, items: AgendaDraftItem[]): Agenda | undefined {
-  if (!brief) return undefined;
+  if (!brief?.agenda.length) return undefined;
   const allowed = new Set(brief.rows.map(row => row.key));
   const kept = new Set(items.filter(item => item.text.trim()).map(item => item.key));
   const keys = brief.agenda.flatMap(entry => kept.has(entry.key) ? entry.keys ?? [entry.key] : [])
     .filter(key => allowed.has(key));
-  return keys.length ? { version: brief.version, keys } : undefined;
+  // An empty selection is explicit. Undefined would restore the entire project.
+  return { version: brief.version, keys };
 }
 
 export function calendarBrief(data: Evidence, tr: Translate, now = new Date()) {

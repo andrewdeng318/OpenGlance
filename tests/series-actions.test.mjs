@@ -69,7 +69,8 @@ test('agenda draft supports edit, add, dismiss, bounds, and scoped carryover wit
   const dismissed = removeAgendaDraftItem(withCustom, initial[1].id);
   assert.deepEqual(remainingAgenda(brief, dismissed), { version: 'v3', keys: ['conflict'] });
   const allRemoved = removeAgendaDraftItem(dismissed, initial[0].id);
-  assert.equal(remainingAgenda(brief, allRemoved), undefined);
+  assert.deepEqual(remainingAgenda(brief, allRemoved), { version: 'v3', keys: [] });
+  assert.equal(remainingAgenda({...brief, agenda: []}, allRemoved), undefined);
   let capped = allRemoved;
   for (let i = 0; i < MAX_AGENDA_ITEMS + 4; i++) {
     capped = addAgendaDraftItem(capped, 'x'.repeat(MAX_AGENDA_TEXT + 25), `item-${i}`);
@@ -184,6 +185,8 @@ test('one reviewed disagreement keeps both sources and leaves room for blockers 
   for (const shortened of [removeAgendaDraftItem(drafts,drafts[0].id),updateAgendaDraftItem(drafts,drafts[0].id,' ')]) {
     assert.deepEqual(remainingAgenda(brief,shortened), {version:'brief',keys:['loan','price']});
   }
+  const cleared = drafts.map(item => ({...item, text: ''}));
+  assert.deepEqual(remainingAgenda(brief,cleared), {version:'brief',keys:[]});
   approved.comparisons.latest.mode = 'separate';
   assert.deepEqual(preview().agenda.map(i=>i.key), ['latest','first','loan']);
   approved.comparisons.latest.mode = 'disputed';
