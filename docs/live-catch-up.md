@@ -61,6 +61,10 @@ With **Transcript** enabled, enter `/speakers` or `/发言人` during a call or 
 
 The list shows up to 12 labels in order of most recent match. Identical labels share a count. Unlabeled turns are counted separately. A channel, suggested identity or name mentioned in speech cannot establish who spoke. Counts depend on how speech was segmented and do not measure speaking time or indicate task ownership.
 
+Try `/speakers last:10m budget` after discussing costs. Two of four matching turns give that speaker a 50% share even if one of the other turns has no name. The denominator includes matches beyond the 12 displayed names. Percentages are rounded to one decimal place.
+
+The question count uses the same local rules as question lookup. If a question spans multiple matching turns, each turn contributes to the share but the question counts once. The reply can omit the topic. Each speaker's most recent possible gap includes the source quotation. Check the original exchange before following up. A later answer can be missed, and a brief reply may be incomplete.
+
 ## Wrap up a call
 
 With **Transcript** enabled, type `/wrapup` or `/收尾` before ending a call or while paused. Review possible decisions, commitments, follow-up requests, risks and questions that may still need an answer together. Each matching section includes up to three original excerpts with times and speakers or channels. Try `/wrapup @Sam Lee: budget` for one speaker and topic, or `/收尾 试点` for a topic alone.

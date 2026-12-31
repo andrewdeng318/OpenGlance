@@ -20,7 +20,7 @@ Try a call with synthetic audio on a Mac. Can you record both sides without shar
 
 [#86](https://github.com/andrewdeng318/OpenGlance/issues/86) · [Keep speaker labels through one meeting](docs/guide.md#live-speakers) on macOS 14 or later. Provisional numbers stay out of the archive until confirmed, and macOS 13 or a missing local model keeps the normal transcript. [#43](https://github.com/andrewdeng318/OpenGlance/issues/43) covers review on a shared input.
 
-[#180](https://github.com/andrewdeng318/OpenGlance/issues/180) · [Find who spoke about a topic](docs/live-catch-up.md#find-who-spoke-about-a-topic) in the current call or [one saved transcript](docs/guide.md#search-this-transcript). Group matching turns by confirmed label and check a recent quote for each.
+[#180](https://github.com/andrewdeng318/OpenGlance/issues/180) · [Find who spoke about a topic](docs/live-catch-up.md#find-who-spoke-about-a-topic) in the current call or [one saved transcript](docs/guide.md#search-this-transcript). Group matching turns by confirmed label and check a recent quote for each. [#211](https://github.com/andrewdeng318/OpenGlance/issues/211) includes turn shares, question counts and a citation for the latest possible missed reply per speaker.
 
 [#194](https://github.com/andrewdeng318/OpenGlance/issues/194) · [Find local commands](docs/live-catch-up.md#find-local-commands) with `/help` or `/帮助` in a live, paused or saved meeting. Read examples without sending or saving a question.
 

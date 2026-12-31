@@ -1223,6 +1223,12 @@ mod tests {
             archive::persist_session_in_dir(&dir, &rec, &s, &Default::default());
             let mut req = request(&rec.session_id, &s);
             req.fingerprint = open(&dir, &rec.session_id).unwrap().fingerprint;
+            req.action = Action::Ask { scope: Scope::Transcript, question: "/发言人 试点".into() };
+            let report = run(&dir, &AppState::new(s.clone()), &req, &CancelHandle::new()).await.unwrap();
+            let answer = &report.followups.last().unwrap().answer;
+            assert!(answer.contains("[T") && answer.contains("Sam") && answer.contains("100.0%"), "{answer}");
+            assert!(answer.contains("Questions: 1 · Possibly unanswered: 0") || answer.contains("提问 1 · 可能漏答 0"), "{answer}");
+            req.revision = report.revision;
             req.action = Action::Ask { scope: Scope::Transcript, question: "/查问答 @Sam：试点".into() };
             let result = run(&dir, &AppState::new(s), &req, &CancelHandle::new()).await.unwrap();
             let answer = &result.followups.last().unwrap().answer;

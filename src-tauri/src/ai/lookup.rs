@@ -76,9 +76,9 @@ pub(crate) fn topic(question: &str) -> Option<Query<'_>> {
 impl Speech {
     pub(crate) fn notice(self, zh: bool) -> Option<&'static str> {
         match (self, zh) {
-            (Self::Speakers, true) => Some("按已确认的姓名统计匹配的转写条数，每人列出最后一条。"),
+            (Self::Speakers, true) => Some("占比按匹配的转写条数计算，包含未署名片段。提问和漏答为估算，请核对原话。"),
             (Self::Speakers, false) => {
-                Some("Matching transcript turns per confirmed label, with the last match for each.")
+                Some("Shares count matching turns, including unlabeled speech. Check the suggested questions and possible gaps against the transcript.")
             }
             (Self::Risks, true) => Some("可能的风险或异议，请核对原话和后续进展。"),
             (Self::Risks, false) => {
@@ -485,56 +485,101 @@ pub(crate) fn rank_speech<'a>(
     results
 }
 
-// Rows arrive newest first. Continue counting the displayed speakers after reaching the limit.
+fn is_question(text: &str) -> bool {
+    super::should_auto_answer(text) && !super::small_talk(&super::question_key(text))
+}
+
+// Rows arrive newest first. A single question can span multiple matching turns.
 fn speaker_turns<'a>(
     query: &str,
     rows: impl Iterator<Item = Turn<'a>>,
     zh: bool,
 ) -> Vec<String> {
     const LIMIT: usize = 12;
+    struct Speaker<'a> {
+        name: &'a str,
+        latest: Turn<'a>,
+        turns: usize,
+        questions: usize,
+        gaps: usize,
+        last_gap: Vec<Turn<'a>>,
+    }
     let topic = query.trim().to_lowercase();
-    let mut groups: Vec<(&str, String, &str, usize)> = Vec::new();
+    let mut groups: Vec<Speaker<'a>> = Vec::new();
     let mut unlabeled = 0;
-    let mut limited = false;
-    for Turn { label, reference, text, .. } in rows {
-        if !topic.is_empty() && !text.to_lowercase().contains(&topic) {
-            continue;
-        }
-        let Some(name) = label.map(str::trim).filter(|name| !name.is_empty()) else {
-            unlabeled += 1;
+    let mut other = 0;
+    let mut total = 0;
+    let mut replies = ReplyWindow::default();
+    for (row, parts, question) in question_turns(rows, true) {
+        // Observe the next reply even when its speaker or words fall outside the filter.
+        let reply = replies.observe(&row);
+        let mut matching = std::iter::once(&row).chain(parts.iter().rev())
+            .filter(|part| topic.is_empty() || part.text.to_lowercase().contains(&topic));
+        let Some(latest) = matching.next() else { continue };
+        let turns = 1 + matching.count();
+        total += turns;
+        let Some(name) = row.label.map(str::trim).filter(|name| !name.is_empty()) else {
+            unlabeled += turns;
             continue;
         };
-        if let Some(group) = groups.iter_mut().find(|group| group.0 == name) {
-            group.3 += 1;
+        let group = if let Some(index) = groups.iter().position(|g| g.name == name) {
+            &mut groups[index]
         } else if groups.len() < LIMIT {
-            groups.push((name, reference, text, 1));
+            groups.push(Speaker {
+                name, latest: latest.clone(), turns: 0, questions: 0, gaps: 0, last_gap: Vec::new(),
+            });
+            groups.last_mut().unwrap()
         } else {
-            limited = true;
+            other += turns;
+            continue;
+        };
+        group.turns += turns;
+        if is_question(&question) {
+            group.questions += 1;
+            if !reply.is_some_and(|next| next.responds_to(&row, &question)) {
+                group.gaps += 1;
+                if group.gaps == 1 && (group.turns > turns || !parts.is_empty()) {
+                    group.last_gap = parts;
+                    group.last_gap.push(row);
+                }
+            }
         }
     }
-    let mut hits = Vec::new();
-    for (_, reference, text, count) in groups {
-        let unit = if zh {
-            "条"
-        } else if count == 1 {
-            "turn"
-        } else {
-            "turns"
-        };
-        hits.push(format!("{reference} · {count} {unit}\n{}", clip(text)));
+    if total == 0 {
+        return Vec::new();
     }
-    if limited {
-        hits.push(if zh {
-            format!("仅显示最近匹配的 {LIMIT} 个姓名。")
+    let share = |n: usize| format!("{:.1}%", n as f64 * 100.0 / total as f64);
+    let mut hits = Vec::new();
+    for Speaker { latest, turns, questions, gaps, last_gap, .. } in groups {
+        let stats = if zh {
+            format!("{turns} 条 · {} · 提问 {questions} · 可能漏答 {gaps}", share(turns))
         } else {
-            format!("Showing the {LIMIT} most recent matching labels.")
+            let unit = if turns == 1 { "turn" } else { "turns" };
+            format!("{turns} {unit} · {} · Questions: {questions} · Possibly unanswered: {gaps}", share(turns))
+        };
+        let gap = if zh { "最近可能漏答" } else { "Latest possible gap" };
+        // If the latest match is the question, label the existing citation once.
+        let marker = if gaps > 0 && last_gap.is_empty() { format!(" · {gap}") } else { String::new() };
+        hits.push(format!("{} · {stats}{marker}\n{}", latest.reference, clip(latest.text)));
+        if !last_gap.is_empty() {
+            hits.push(gap.to_owned());
+            for part in last_gap {
+                hits.push(format!("{}\n{}", part.reference, clip(part.text)));
+            }
+        }
+    }
+    if other > 0 {
+        hits.push(if zh {
+            format!("仅显示最近匹配的 {LIMIT} 个姓名。其他已确认姓名共 {other} 条 · {}", share(other))
+        } else {
+            format!("Showing the {LIMIT} most recent matching labels. Other confirmed turns: {other} · {}", share(other))
         });
     }
     if unlabeled > 0 {
         hits.push(if zh {
-            format!("未确认姓名的转写条数：{unlabeled}")
+            format!("未确认姓名的转写条数：{unlabeled} · {}", share(unlabeled))
         } else {
-            format!("Unlabeled turns: {unlabeled}")
+            format!("Unlabeled turns: {unlabeled} · {}", share(unlabeled))
         });
     }
     hits
@@ -574,10 +619,7 @@ fn rank_category<'a>(
         {
             return None;
         }
-        if questions
-            && (!super::should_auto_answer(&question)
-                || super::small_talk(&super::question_key(&question)))
-        {
+        if questions && !is_question(&question) {
             return None;
         }
         if (kind == Speech::Requests && !work_request(&question))
@@ -922,6 +964,25 @@ mod tests {
     }
 
     #[test]
+    fn participation_keeps_unknown_turns_and_links_an_earlier_gap() {
+        let rows = [
+            (None, "T6", "Pilot notes."),
+            (Some("Lee"), "T5", "Pilot review starts tomorrow."),
+            (Some("Sam"), "T4", "Pilot notes are ready."),
+            (Some("Sam"), "T3", "Who will review the pilot?"),
+            (Some("Lee"), "T2", "Yes."),
+            (Some("Sam"), "T1", "Can we start the pilot?"),
+        ];
+        let hits = speaker_turns("pilot", rows.iter().map(|&(label, id, text)| Turn {
+            label, reference: id.into(), channel: "microphone", millis: 0, text,
+        }), false).join("\n");
+        assert!(hits.contains("T4 · 3 turns · 60.0% · Questions: 2 · Possibly unanswered: 1"), "{hits}");
+        assert!(hits.contains("Latest possible gap\nT3\nWho will review"));
+        assert!(hits.contains("Unlabeled turns: 1 · 20.0%"));
+        assert!(!hits.contains("T2") && !hits.contains("T6"));
+    }
+
+    #[test]
     fn split_question_lookup_matches_one_exchange_and_respects_turn_boundaries() {
         let mut call = SessionRecord::new(ModelMode::Local);
         call.started_at = Utc::now() - chrono::Duration::minutes(1);
@@ -940,6 +1001,8 @@ mod tests {
             });
         }
         let find = |call: &SessionRecord, kind| spoken(call, "@Sam: pilot", kind, false, None).0;
+        let summary = spoken(&call, "", Speech::Speakers, false, None).0.join("\n");
+        assert!(summary.contains("Sam · 2 turns · 50.0% · Questions: 1 · Possibly unanswered: 0"), "{summary}");
         let pairs = find(&call, Speech::Replies);
         assert_eq!(pairs.len(), 3, "{pairs:?}");
         assert!(pairs[0].starts_with("00:00:01 · Sam") && pairs[0].ends_with("How many,"));
@@ -1259,8 +1322,10 @@ mod tests {
             people.quotes_transcript && people.content.contains("00:02:30 · Sam Lee · 2 turns")
         );
         assert!(people.content.contains("00:00:51 · Rae · 1 turn"));
-        assert!(people.content.contains("Unlabeled turns: 1"));
-        assert!(!people.content.contains("Who will") && !people.content.contains("system_audio"));
+        assert!(people.content.contains("Unlabeled turns: 1 · 25.0%"));
+        assert!(people.content.contains("Sam Lee · 2 turns · 50.0% · Questions: 1 · Possibly unanswered: 1"));
+        assert!(people.content.contains("00:00:45 · Sam Lee\nWho will approve the pilot budget?"));
+        assert!(!people.content.contains("I will not") && !people.content.contains("system_audio"));
         assert!(answer(&guard, query, topic(query).unwrap(), false).is_err());
         let query = "／发言人：试点";
         let (_, hits) = answer(&guard, query, topic(query).unwrap(), true).unwrap();
