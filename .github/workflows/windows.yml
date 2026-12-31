@@ -50,3 +50,25 @@ jobs:
           node node_modules/@tauri-apps/cli/tauri.js build --ci --debug --no-sign --bundles nsis -- --locked
           compgen -G 'src-tauri/target/debug/bundle/nsis/*-setup.exe' >/dev/null
           git diff --exit-code -- pnpm-lock.yaml src-tauri/Cargo.lock
+      - name: Install and start the packaged CLI in the disposable runner
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          $build = Resolve-Path 'src-tauri/target/debug'
+          $installers = @(Get-ChildItem "$build/bundle/nsis/*-setup.exe")
+          if ($installers.Count -ne 1) { throw 'Expected one NSIS installer' }
+          $destination = Join-Path $env:RUNNER_TEMP "OpenGlance-$([guid]::NewGuid())"
+          $setup = Start-Process -FilePath $installers[0].FullName -ArgumentList "/S /D=$destination" -Wait -PassThru
+          if ($setup.ExitCode -ne 0) { throw "Installer exited with $($setup.ExitCode)" }
+          $exe = Join-Path $destination 'openglance.exe'
+          if ((Get-FileHash $exe).Hash -ne (Get-FileHash "$build/openglance.exe").Hash) {
+            throw 'Installed executable differs from the build'
+          }
+          # Exercise the installed binary without opening a recording session.
+          $err = Join-Path $env:RUNNER_TEMP 'brief.stderr'
+          $env:OPENGLANCE_GRANT = ''
+          $cli = Start-Process -FilePath $exe -ArgumentList '--brief' -RedirectStandardError $err -Wait -PassThru
+          if ($cli.ExitCode -ne 1 -or (Get-Content $err -Raw).Trim() -ne 'Grant expired or revoked') {
+            throw 'Installed CLI did not reject the missing project grant'
+          }
+          Write-Output 'Installed executable matched the build and denied an unapproved brief.'

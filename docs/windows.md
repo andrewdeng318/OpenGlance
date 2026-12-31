@@ -18,10 +18,10 @@ pnpm install --frozen-lockfile
 node node_modules/@tauri-apps/cli/tauri.js build --ci --debug --no-sign --bundles nsis -- --locked
 ```
 
-CI checks the NSIS output under `src-tauri/target/debug/bundle/nsis/`. It does not publish, install or run the installer.
+CI installs the unsigned NSIS output from `src-tauri/target/debug/bundle/nsis/` in a temporary directory on a disposable Windows runner. It compares the installed executable with the build and starts the installed CLI to verify that a missing project grant denies access. The job does not publish artifacts or start a recording.
 
 For acceptance, install in an isolated test profile, then record a fictional two-source call. Show and hide the overlay, pause for a distinct phrase, resume and save. Reopen after restart and check both speakers and the missing paused phrase. Try a microphone-only session with playback running, then a system-only session with microphone access off. Record results and Windows version in [#97](https://github.com/andrewdeng318/OpenGlance/issues/97) without personal data.
 
 ## Limits
 
-No macOS-only calendar, app reminders, single-window snapshots, linked file notes, Core ML speaker helper, local media import or automatic input switching. Overlay protection depends on the capture client. Keep sensitive windows out of shared content. A build check does not establish hardware or installation compatibility.
+No macOS-only calendar, app reminders, single-window snapshots, linked file notes, Core ML speaker helper, local media import or automatic input switching. Overlay protection depends on the capture client. Keep sensitive windows out of shared content. The runner check does not establish audio routing or interactive desktop behavior on a user device.
