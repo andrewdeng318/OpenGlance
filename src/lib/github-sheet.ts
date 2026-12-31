@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { esc } from './dom';
-import { seriesActions, type ActionBoard, type SeriesAction } from './series-actions';
+import { githubActionStatus, seriesActions, type ActionBoard, type ActionFields, type SeriesAction } from './series-actions';
 
 type Translate = (cn:string,en:string)=>string;
 
@@ -10,6 +10,13 @@ export function githubSheet(pop: HTMLDialogElement, sheet: (title:string,body:st
   const reference = link?.reference ?? crypto.randomUUID();
   const body = `Owner: ${row.owner ?? '—'}\nDue: ${row.due ?? '—'}\nOpenGlance: ${reference}`;
   const conflict = link?.closed != null && link.closed !== (row.status === 'closed');
+  const adoptStatus = githubActionStatus(link);
+  const remote = link?.closed === false ? tr('进行中','Open')
+    : !link?.closed ? tr('状态未知','Unknown')
+    : link.closeReason === 'completed' ? tr('已完成','Completed')
+    : link.closeReason === 'not_planned' ? tr('已关闭 · 不再计划','Closed · Not planned')
+    : link.closeReason === 'duplicate' ? tr('已关闭 · 重复','Closed · Duplicate')
+    : tr('已关闭 · 原因未知','Closed · Reason unknown');
   const url = link?.number ? `https://github.com/${link.repo}/issues/${link.number}` : '';
   const status = row.status === 'closed' ? tr('已完成','Done') : row.status === 'blocked' ? tr('受阻','Blocked') : tr('待跟进','Open');
   const errors:Record<string,string> = {
@@ -30,10 +37,12 @@ export function githubSheet(pop: HTMLDialogElement, sheet: (title:string,body:st
     ${!link ? `<span>${tr('正文预览 · 仅发送标题、负责人、日期和随机标记，不包含转写或笔记。','Body preview · Only the title, owner, date and random reference are shared. No transcript or notes.')}</span>
       <pre>${esc(body)}</pre>` : url ? `
       <label>${tr('已关联 Issue','Linked issue')}<input class="text-input" readonly value="${esc(url)}" id="gh-url"></label>
-      <div class="task-pair"><strong>${tr('本地','Local')} · ${status}</strong><strong>GitHub · ${link.closed?'Closed':'Open'}</strong></div>
-      ${conflict?`<div class="notice-bar">${tr('状态冲突。刷新不会覆盖本地待办。','Status conflict. Refresh never overwrites this action.')}
+      <div class="task-pair"><strong>${tr('本地','Local')} · ${status}</strong><strong>GitHub · ${remote}</strong></div>
+      ${conflict?`<div class="notice-bar">${adoptStatus
+        ? tr('状态冲突。刷新不会覆盖本地待办。','Status conflict. Refresh never overwrites this action.')
+        : tr('此 Issue 已关闭，但未确认完成。请核对后手动更新待办。','Completion unconfirmed. Review the issue and update the action manually.')}
         <button class="btn compact" data-do="dismiss">${tr('保留本地','Keep local')}</button>
-        <button class="btn compact" id="gh-adopt">${tr('采纳远端状态','Adopt GitHub status')}</button></div>`:''}`
+        ${adoptStatus ? `<button class="btn compact" id="gh-adopt">${tr('采纳远端状态','Adopt GitHub status')}</button>` : ''}</div>`:''}`
       : `<div class="notice-bar">${tr('创建结果待核实。刷新时仅在此仓库查找以下标记，不会重复创建。','Creation unconfirmed. Refresh to find this reference in the selected repository. No second issue will be created.')}<strong>${esc(reference)}</strong></div>
         <label>${tr('手动核对 Issue 编号（选填）','Verify issue number (optional)')}<input class="text-input" id="gh-number" type="number" min="1"></label>`}
     <label>${tr('一次性精细授权令牌','One-time fine-grained token')} · Issues ${link?'Read':'Read & Write'}
@@ -49,10 +58,10 @@ export function githubSheet(pop: HTMLDialogElement, sheet: (title:string,body:st
   const address = pop.querySelector<HTMLInputElement>('#gh-url');
   if (address) address.onclick=()=>address.select();
   const adopt = pop.querySelector<HTMLButtonElement>('#gh-adopt');
-  if (adopt) adopt.onclick=async()=>{
+  if (adopt && adoptStatus) adopt.onclick=async()=>{
     pop.inert=true;
     try {
-      const fields = {title:row.title,owner:row.owner,due:row.due,reason:null,status:link?.closed?'closed' as const:'open' as const};
+      const fields: ActionFields = {title:row.title,owner:row.owner,due:row.due,reason:null,status:adoptStatus};
       const next=await seriesActions(seriesId,board.evidenceRevision,board.revision,{kind:'put',id:row.id,fields,keys:row.keys});
       update(next);
       if (adopt.isConnected) pop.close();

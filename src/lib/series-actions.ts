@@ -15,7 +15,19 @@ export interface TrackedAction extends ActionFields {
   sessions: string[];
   coveredSources: Record<string, string[]>;
   needsRelink: boolean;
-  github?: {repo:string; reference:string; number:number|null; closed:boolean|null} | null;
+  github?: {
+    repo: string;
+    reference: string;
+    number: number | null;
+    closed: boolean | null;
+    closeReason?: 'completed' | 'not_planned' | 'duplicate';
+  } | null;
+}
+
+export function githubActionStatus(link: TrackedAction['github']) {
+  if (link?.closed === false) return 'open';
+  if (link?.closed && link.closeReason === 'completed') return 'closed';
+  return null;
 }
 
 export interface ActionBoard {

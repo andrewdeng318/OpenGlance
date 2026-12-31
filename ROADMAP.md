@@ -46,7 +46,7 @@ Try a call with synthetic audio on a Mac. Can you record both sides without shar
 
 [#46](https://github.com/andrewdeng318/OpenGlance/issues/46) · [Track commitments](docs/meeting-series.md#track-commitments) with linked evidence and a local follow-up draft. Closing an action excludes its linked mentions from the next meeting without hiding a later request.
 
-[#90](https://github.com/andrewdeng318/OpenGlance/issues/90) · [GitHub Issues](docs/meeting-series.md#link-an-action-to-github) adds confirmed creation, a private action link, manual retry after a rejected request, recovery by reference after an interrupted request, read-only completion refresh and explicit conflict handling. The simulated adoption check preserves the issue link and rejects a stale local edit. Live integration verification remains pending.
+[#90](https://github.com/andrewdeng318/OpenGlance/issues/90) · [GitHub Issues](docs/meeting-series.md#link-an-action-to-github) adds confirmed creation, a private action link, manual retry after a rejected request, recovery by reference after an interrupted request, read-only completion refresh and explicit conflict handling. [#166](https://github.com/andrewdeng318/OpenGlance/issues/166) limits adoption as done to issues explicitly closed as completed. The simulated adoption check preserves the issue link and rejects a stale local edit. Live integration verification remains pending.
 
 ## Context sharing
 

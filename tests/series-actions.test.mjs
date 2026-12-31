@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { actionDraft, actionRows } from '../src/lib/series-actions.ts';
+import { actionDraft, actionRows, githubActionStatus } from '../src/lib/series-actions.ts';
 import { approvalItems, carryItems, followUpIds } from '../src/lib/series-api.ts';
 import {
   addAgendaDraftItem,
@@ -13,6 +13,15 @@ import {
   removeAgendaDraftItem,
   updateAgendaDraftItem,
 } from '../src/lib/calendar-brief.ts';
+
+test('GitHub closure requires explicit completion before an action can adopt it', () => {
+  assert.equal(githubActionStatus({closed: true, closeReason: 'completed'}), 'closed');
+  for (const closeReason of ['duplicate', 'not_planned', undefined, 'unknown']) {
+    assert.equal(githubActionStatus({closed: true, closeReason}), null);
+  }
+  assert.equal(githubActionStatus({closed: null}), null);
+  assert.equal(githubActionStatus({closed: false}), 'open');
+});
 
 test('calendar brief uses dated approved sources and keeps edited agenda separate', () => {
   const en = (_, english) => english;

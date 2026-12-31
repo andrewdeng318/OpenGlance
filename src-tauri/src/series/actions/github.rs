@@ -13,6 +13,29 @@ pub(super) struct Link {
     reference: Uuid,
     number: Option<u64>,
     closed: Option<bool>,
+    #[serde(
+        default,
+        rename = "closeReason",
+        skip_serializing_if = "Option::is_none"
+    )]
+    close_reason: Option<CloseReason>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+enum CloseReason {
+    Completed,
+    NotPlanned,
+    Duplicate,
+}
+
+fn close_reason(closed: bool, issue: &Value) -> Option<CloseReason> {
+    match (closed, issue["state_reason"].as_str()) {
+        (true, Some("completed")) => Some(CloseReason::Completed),
+        (true, Some("not_planned")) => Some(CloseReason::NotPlanned),
+        (true, Some("duplicate")) => Some(CloseReason::Duplicate),
+        _ => None,
+    }
 }
 
 #[derive(Deserialize)]
@@ -149,6 +172,7 @@ impl SyncRequest {
                     reference: *reference,
                     number: None,
                     closed: None,
+                    close_reason: None,
                 };
                 // A crash after dispatch must not make a second POST possible.
                 self.persist(dir, None, Some(pending.clone()))?;
@@ -296,6 +320,7 @@ async fn send(
     Ok(Link {
         number: Some(number),
         closed: Some(closed),
+        close_reason: close_reason(closed, issue),
         ..link.clone()
     })
 }
@@ -333,6 +358,24 @@ mod tests {
         io::{BufRead, BufReader, Read, Write},
         net::TcpListener,
     };
+
+    #[test]
+    fn only_known_reasons_from_closed_issues_are_saved() {
+        let old = json!({"repo":"demo/north","reference":Uuid::new_v4(),"number":42,"closed":true});
+        let link: Link = serde_json::from_value(old.clone()).unwrap();
+        assert_eq!(serde_json::to_value(link).unwrap(), old);
+        for reason in ["completed", "not_planned", "duplicate"] {
+            let issue = json!({"state_reason": reason});
+            assert_eq!(
+                serde_json::to_value(close_reason(true, &issue)).unwrap(),
+                reason
+            );
+            assert_eq!(close_reason(false, &issue), None);
+        }
+        for reason in [Value::Null, json!("other"), json!("reopened")] {
+            assert_eq!(close_reason(true, &json!({"state_reason":reason})), None);
+        }
+    }
 
     #[test]
     fn incomplete_or_ambiguous_search_does_not_establish_a_link() {
@@ -484,7 +527,7 @@ mod tests {
                     continue;
                 }
                 let issue = json!({"html_url":"https://github.com/demo/north/issues/42","number":42,"body":body,
-                    "state":if i==1{"open"}else{"closed"}});
+                    "state":if i==1{"open"}else{"closed"}, "state_reason":if i==1{"reopened"}else{"completed"}});
                 let reply = if i == 1 {
                     json!({"total_count": 1, "incomplete_results": false, "items": [issue]})
                 } else {
@@ -517,7 +560,9 @@ mod tests {
             let link = send(&api, &req, &current, payload).await.unwrap();
             let board = req.finish(&dir, current, Ok(link)).unwrap().board;
             let row = &board.actions[&action_id];
-            assert_eq!(row.github.as_ref().unwrap().closed, Some(closed));
+            let saved = row.github.as_ref().unwrap();
+            assert_eq!(saved.closed, Some(closed));
+            assert_eq!(saved.close_reason, closed.then_some(CloseReason::Completed));
             assert!(row.fields.status == actions::Status::Blocked);
             req.revision = board.revision.unwrap();
         }
