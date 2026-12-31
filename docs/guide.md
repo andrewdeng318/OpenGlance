@@ -94,6 +94,8 @@ With automatic answers enabled, the selected input can trigger a question. If an
 
 Automatic requests include the detected question and only explicitly permitted context packs. They omit previous transcript lines and snapshots.
 
+When captions omit a question mark, direct English and Chinese questions such as “How many teams can join the pilot” and “试点什么时候上线” can still trigger assistance. In templates an opening such as “How many” or “谁来负责” can wait for the rest of the question. This uses the existing automatic answer setting and selected input. Detection is approximate. Ask manually if the speaker uses indirect wording or switches topics.
+
 Template sessions ignore common greetings and audio checks. If a question spans several captions, OpenGlance can join unfinished fragments from the same input for up to six seconds from the first fragment. For example, “Could you describe,” followed by “for the mobile client,” and “a cache failure?” can trigger one answer. The transcript keeps the separate captions. A hesitation such as “um” or “嗯” does not restart the timer.
 
 OpenGlance keeps up to 1,024 bytes of unfinished text in memory. It drops the fragment on pause, a capture change, a manual request or a detected speaker split. A new question can replace the previous one. Detection uses local wording and punctuation, so an unexpected pause can still split a question.

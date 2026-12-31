@@ -313,6 +313,31 @@ fn question_key(text: &str) -> String {
         .to_lowercase()
 }
 
+// Common caption fragments that need a subject or complement to stand alone.
+const DIRECT_EN: &[&str] = &[
+    "how many", "how much", "how long", "how often", "who will", "who owns",
+    "who should", "what would", "what should", "what can", "when can",
+    "describe a time", "give me an example of",
+];
+const DIRECT_ZH: &[&str] = &["谁来负责", "谁负责", "你会怎么", "你是如何", "你会如何", "能否介绍"];
+
+fn direct_prompt(key: &str) -> bool {
+    if DIRECT_EN.iter().any(|p| key.strip_prefix(p).is_some_and(|rest| rest.starts_with(' ')))
+        || DIRECT_ZH.iter().any(|p| key.strip_prefix(p).is_some_and(|rest| !rest.is_empty()))
+    {
+        return true;
+    }
+    // Require a question ending for topic-first Chinese speech. Don't treat
+    // reported questions such as "I don't know when the pilot starts" as requests.
+    let endings = [
+        "由谁负责", "谁来负责", "什么时候上线", "什么时候开始", "什么时候交付",
+        "哪天上线", "哪天开始", "几号交付", "有多少人", "要多少钱", "预算多少",
+    ];
+    endings.iter().any(|ending| key.ends_with(ending))
+        && !["不知道", "不清楚", "不确定", "还没", "要确认", "再确认", "取决于", "说过", "问过"]
+            .iter().any(|word| key.contains(word))
+}
+
 pub fn should_auto_answer(text: &str) -> bool {
     let trimmed = text.trim();
     if trimmed.is_empty() {
@@ -452,7 +477,7 @@ pub fn should_auto_answer(text: &str) -> bool {
         "walk me through ",
         "compare ",
     ];
-    EN_PREFIXES.iter().any(|prefix| normalized.starts_with(prefix))
+    direct_prompt(&normalized) || EN_PREFIXES.iter().any(|prefix| normalized.starts_with(prefix))
 }
 
 struct AutoAnswerContext {
@@ -1045,7 +1070,8 @@ fn small_talk(key: &str) -> bool {
 }
 
 fn incomplete_turn(text: &str, key: &str) -> bool {
-    text.ends_with([',', '，', '、', ':', '：', '…']) || text.ends_with("...")
+    (!text.ends_with(['?', '？']) && (DIRECT_EN.contains(&key) || DIRECT_ZH.contains(&key)))
+        || text.ends_with([',', '，', '、', ':', '：', '…']) || text.ends_with("...")
         || matches!(key, "could you" | "can you" | "please describe" | "could you describe"
             | "can you describe" | "tell me about" | "walk me through" | "请你介绍一下"
             | "请问" | "请你" | "你能不能" | "你会怎么" | "请你讲讲")
@@ -2099,6 +2125,26 @@ mod tests {
     }
 
     #[test]
+    fn spoken_prompts_do_not_require_a_question_mark() {
+        for text in [
+            "How many simultaneous users can we serve", "How much will the pilot cost.",
+            "How long did the migration take", "Who owns the launch checklist",
+            "What would you do if the queue failed", "Describe a time you led a migration.",
+            "试点什么时候上线。", "这次试点由谁负责", "谁来负责试点", "试点有多少人",
+            "你是如何排查故障的", "你会怎么设计这个系统",
+        ] {
+            assert!(should_auto_answer(text), "{text}");
+        }
+        for text in [
+            "I know how many teams we need", "The pilot starts next Friday",
+            "How many", "Who will", "我不知道试点什么时候上线", "我们要确认谁来负责试点",
+            "我会说明你是如何排查故障的", "试点有五十人", "试点什么时候上线还没定",
+        ] {
+            assert!(!should_auto_answer(text), "{text}");
+        }
+    }
+
+    #[test]
     fn defaults_and_legacy_settings_keep_auto_answer_explicit() {
         let defaults = crate::state::Settings::default();
         assert!(!defaults.auto_answer);
@@ -2157,6 +2203,19 @@ mod tests {
         assert!(!send(&mut g, "嗯", &flag));
         assert!(send(&mut g, "上一个项目。", &flag));
         assert_eq!(g.pending_auto.take().unwrap().question, "请你介绍一下上一个项目。");
+        for (opening, last, complete) in [
+            ("How many", "teams can join the pilot", "How many teams can join the pilot"),
+            ("Who will", "own the review", "Who will own the review"),
+            ("谁来负责", "试点的预算", "谁来负责试点的预算"),
+            ("你会怎么", "设计这个系统", "你会怎么设计这个系统"),
+        ] {
+            assert!(!send(&mut g, opening, &flag));
+            assert!(g.partial_turn.is_some());
+            assert!(send(&mut g, last, &flag));
+            assert_eq!(g.pending_auto.as_ref().unwrap().question, complete);
+            assert!(!send(&mut g, complete, &flag));
+            assert_eq!(g.pending_auto.take().unwrap().question, complete);
+        }
         for (opening, middle, last, complete) in [
             ("Could you describe,", "for the mobile client,", "a cache failure?",
              "Could you describe for the mobile client a cache failure?"),
