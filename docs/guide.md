@@ -94,7 +94,9 @@ With automatic answers enabled, the selected input can trigger a question. If an
 
 Automatic requests include the detected question and only explicitly permitted context packs. They omit previous transcript lines and snapshots.
 
-Template sessions ignore common greetings and audio checks. A likely unfinished question can be joined with the next fragment on the same input within six seconds. A hesitation such as “um” or “嗯” does not restart the timer. Pause, capture changes and manual questions prevent reuse across turns.
+Template sessions ignore common greetings and audio checks. If a question spans several captions, OpenGlance can join unfinished fragments from the same input for up to six seconds from the first fragment. For example, “Could you describe,” followed by “for the mobile client,” and “a cache failure?” can trigger one answer. The transcript keeps the separate captions. A hesitation such as “um” or “嗯” does not restart the timer.
+
+OpenGlance keeps up to 1,024 bytes of unfinished text in memory. It drops the fragment on pause, a capture change, a manual request or a detected speaker split. A new question can replace the previous one. Detection uses local wording and punctuation, so an unexpected pause can still split a question.
 
 Sending a question manually clears pending fragments and starts the same cooldown and ten-second echo suppression for automatic answers. You can still explicitly ask again. Reopen the overlay from the main window to restore pointer input. The divider keeps its position while the app stays open. Focus it and press the up or down arrow to adjust it.
 

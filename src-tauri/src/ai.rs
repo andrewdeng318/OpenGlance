@@ -1080,7 +1080,7 @@ pub(crate) fn queue_auto_answer(
     let now = Instant::now();
     let text = seg.text.trim();
     let mut question = text.to_owned();
-    // Join at most one unfinished fragment from this capture, never replay history.
+    // Keep only the unfinished part of this turn, never replay transcript history.
     let previous = guard.partial_turn.take().filter(|first| {
         first.received.elapsed() < Duration::from_secs(6)
             && first.ctx.expected_session_id == session_id
@@ -1097,23 +1097,28 @@ pub(crate) fn queue_auto_answer(
         if small_talk(&key) {
             return false;
         }
-        if incomplete_turn(text, &key) {
-            let prefix = text.trim_end_matches([',', '，', '、', ':', '：', '…', '.']);
-            if text.len() <= 1024 && (template.should_answer(prefix)
-                || incomplete_turn(prefix, &question_key(prefix))) {
-                guard.latest_auto_at = Some(seg.timestamp);
-                guard.partial_turn = Some(PendingAuto { ctx, question, received: now });
-            }
-            return false;
-        }
+        const PAUSE: [char; 7] = [',', '，', '、', ':', '：', '…', '.'];
+        let prefix = text.trim_end_matches(PAUSE);
+        let starts_turn = template.should_answer(prefix.trim_end_matches(['?', '？']))
+            || incomplete_turn(prefix, &question_key(prefix));
+        let mut started = None;
         if let Some(first) = previous
-            && !template.should_answer(text.trim_end_matches(['?', '？']))
+            && !starts_turn
             && !["我们先", "我来", "换个话题", "let's ", "we will ", "i will "]
                 .iter().any(|s| key.starts_with(s))
         {
-            let prefix = first.question.trim_end_matches([',', '，', '、', ':', '：', '…', '.']);
-            let space = if prefix.ends_with(|c: char| c.is_ascii_alphanumeric()) { " " } else { "" };
-            question = format!("{prefix}{space}{text}");
+            let previous_text = first.question.trim_end_matches(PAUSE);
+            let space = if previous_text.ends_with(|c: char| c.is_ascii_alphanumeric()) { " " } else { "" };
+            question = format!("{previous_text}{space}{text}");
+            started = Some(first.received);
+        }
+        if incomplete_turn(text, &key) {
+            if question.len() <= 1024 && (starts_turn || started.is_some()) {
+                guard.latest_auto_at = Some(seg.timestamp);
+                // A second pause must not restart the original six-second window.
+                guard.partial_turn = Some(PendingAuto { ctx, question, received: started.unwrap_or(now) });
+            }
+            return false;
         }
         if !template.should_answer(&question) {
             return false;
@@ -2152,6 +2157,27 @@ mod tests {
         assert!(!send(&mut g, "嗯", &flag));
         assert!(send(&mut g, "上一个项目。", &flag));
         assert_eq!(g.pending_auto.take().unwrap().question, "请你介绍一下上一个项目。");
+        for (opening, middle, last, complete) in [
+            ("Could you describe,", "for the mobile client,", "a cache failure?",
+             "Could you describe for the mobile client a cache failure?"),
+            ("请你介绍一下", "上一个项目中，", "遇到的困难。", "请你介绍一下上一个项目中遇到的困难。"),
+        ] {
+            assert!(!send(&mut g, opening, &flag));
+            let first = g.partial_turn.as_ref().unwrap().received;
+            assert!(!send(&mut g, middle, &flag));
+            assert_eq!(g.partial_turn.as_ref().unwrap().received, first);
+            assert!(send(&mut g, last, &flag));
+            assert_eq!(g.pending_auto.as_ref().unwrap().question, complete);
+            assert!(!send(&mut g, complete, &flag));
+            assert_eq!(g.pending_auto.take().unwrap().question, complete);
+        }
+        assert!(!send(&mut g, "Could you describe,", &flag));
+        assert!(!send(&mut g, "Can you explain how", &flag));
+        assert!(send(&mut g, "the queue works?", &flag));
+        assert_eq!(g.pending_auto.take().unwrap().question, "Can you explain how the queue works?");
+        assert!(!send(&mut g, "Could you describe,", &flag));
+        assert!(!send(&mut g, "换个话题，我们先休息。", &flag));
+        assert!(g.partial_turn.is_none());
         for reason in ["expired", "capture", "paused"] {
             assert!(!send(&mut g, "Can you explain how", &flag));
             match reason {
