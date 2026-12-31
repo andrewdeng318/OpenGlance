@@ -319,7 +319,7 @@ export interface MeetingReview {
 }
 
 export type SavedDetail = { fingerprint: string; review: MeetingReview | null } & (
-  | { format: 'markdown'; data: string; markdownTurns?: TranscriptSegment[] }
+  | { format: 'markdown'; data: string; markdownTurns?: TranscriptSegment[]; markdownSpeakers?: Record<string, string> }
   | { format: 'json'; data: {
       template?: MeetingTemplate;
       mode: ModelMode;

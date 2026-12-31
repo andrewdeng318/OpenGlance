@@ -26,6 +26,8 @@ Try a call with synthetic audio on a Mac. Can you record both sides without shar
 
 [Prepare a meeting #32](https://github.com/andrewdeng318/OpenGlance/issues/32) and [protect a recording #33](https://github.com/andrewdeng318/OpenGlance/issues/33) share one [opt-in setting](docs/guide.md#call-reminders). A local activity check offers a choice at each end of a call. Recording and saving always require a user action. See the issues for verification and supported apps.
 
+[#151](https://github.com/andrewdeng318/OpenGlance/issues/151) · [Identify the speaker behind a citation](docs/guide.md#meeting-review) using the confirmed label on the original turn in a JSON or Markdown meeting.
+
 [#89](https://github.com/andrewdeng318/OpenGlance/issues/89) · [Topic chapters](docs/guide.md#topic-chapters) detect agenda cues, changes in repeated terms and pauses locally, with editable boundaries and navigation to highlighted JSON turns, highlighted Markdown lines or retained audio. New Markdown-only saves also link private notes and stars to the original lines. [#145](https://github.com/andrewdeng318/OpenGlance/issues/145) connects numbered [review citations](docs/guide.md#meeting-review) to those lines. Chapter writes respect transcript and answer retention. Packaged interaction checks remain pending.
 
 ## Meeting preparation and record ownership

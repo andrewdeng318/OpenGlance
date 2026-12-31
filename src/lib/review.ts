@@ -192,6 +192,7 @@ export class ReviewPanel {
     const scopes: ReviewScope[] = this.detail.format === 'markdown' ? ['summary','transcript'] : ['summary','transcript','all'];
     const segments = !settings.saveTranscripts ? []
       : this.detail.format === 'json' ? this.detail.data.segments : this.detail.markdownTurns ?? [];
+    const speakers = this.detail.format === 'json' ? this.detail.data.speakerNames : this.detail.markdownSpeakers;
     const cited = (text: string, source?: string | null) => {
       const safe = esc(text);
       if (!source || source !== this.detail.fingerprint) return safe;
@@ -201,9 +202,13 @@ export class ReviewPanel {
         // Markdown prints UTC. Local search already includes the clock after its marker.
         const markdown = this.detail.format === 'markdown';
         const time = markdown ? segment.timestamp.slice(11, 19) : new Date(segment.timestamp).toLocaleTimeString('en-GB');
-        const showTime = !markdown || !safe.startsWith(` · ${time}`, offset + marker.length);
+        const after = offset + marker.length;
+        const showTime = !markdown || !safe.startsWith(` · ${time}`, after);
+        const name = speakers?.[segment.segmentId];
+        const speaker = typeof name === 'string' && name.trim() ? ' · ' + esc(name.trim()) : '';
+        const showSpeaker = showTime && speaker && !safe.startsWith(speaker, after);
         const label = lang === 'zh' ? '查看原话' : 'View transcript';
-        return `<button type="button" data-action="jump-speech" data-line="${n}" class="speech-link" aria-label="${label} ${n} · ${esc(time)}">${marker}${showTime ? ' ' + esc(time) : ''}</button>`;
+        return `<button type="button" data-action="jump-speech" data-line="${n}" class="speech-link" aria-label="${label} ${n} · ${esc(time)}${speaker}">${marker}${showTime ? ' ' + esc(time) : ''}${showSpeaker ? speaker : ''}</button>`;
       });
     };
     const body = summary.split('\n').map(line => /^#{1,4}\s/.test(line)

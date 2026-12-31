@@ -9,7 +9,7 @@ use chrono::{Days, NaiveTime};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
     sync::Arc,
@@ -136,18 +136,29 @@ fn changed_subject(window: &[BTreeSet<String>]) -> bool {
         && c.intersection(d).any(|term| !a.contains(term))
 }
 
+#[derive(Default, Serialize)]
+pub(crate) struct MarkdownTranscript {
+    #[serde(rename = "markdownTurns", skip_serializing_if = "Vec::is_empty")]
+    pub(crate) turns: Vec<TranscriptSegment>,
+    #[serde(
+        rename = "markdownSpeakers",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    speakers: BTreeMap<String, String>,
+}
+
 // Only the first section may be speech. Later sections can quote an entire transcript.
-pub(crate) fn markdown_turns(raw: &str) -> Vec<TranscriptSegment> {
+pub(crate) fn markdown_transcript(raw: &str) -> MarkdownTranscript {
     let mut lines = raw.lines().enumerate();
     let Some((_, "## Transcript")) = lines.find(|(_, line)| line.starts_with("## ")) else {
-        return Vec::new();
+        return MarkdownTranscript::default();
     };
     let Some(summary) = archive::parse_markdown_summary(raw) else {
-        return Vec::new();
+        return MarkdownTranscript::default();
     };
     let mut day = summary.started_at.date_naive();
     let mut previous = None;
-    let mut turns = Vec::new();
+    let mut transcript = MarkdownTranscript::default();
     for (index, line) in lines.take_while(|(_, line)| !line.starts_with("## ")) {
         let Some((source, rest)) = line
             .strip_prefix("- **[")
@@ -178,14 +189,24 @@ pub(crate) fn markdown_turns(raw: &str) -> Vec<TranscriptSegment> {
             .take(12)
             .map(|b| format!("{b:02x}"))
             .collect();
-        turns.push(TranscriptSegment {
-            segment_id: format!("md:{index}:{tag}"),
+        let segment_id = format!("md:{index}:{tag}");
+        if let Some((_, name)) = label.split_once(" · ") {
+            transcript
+                .speakers
+                .insert(segment_id.clone(), name.to_owned());
+        }
+        transcript.turns.push(TranscriptSegment {
+            segment_id,
             channel: source.to_owned(),
             text: text.to_owned(),
             timestamp: day.and_time(time).and_utc(),
         });
     }
-    turns
+    transcript
+}
+
+pub(crate) fn markdown_turns(raw: &str) -> Vec<TranscriptSegment> {
+    markdown_transcript(raw).turns
 }
 
 fn generate_from_segments(segments: &[TranscriptSegment]) -> Vec<Chapter> {
@@ -647,6 +668,8 @@ mod tests {
             serde_json::to_value(crate::review::open(&dir, &rec.session_id).unwrap()).unwrap();
         let saved = read(&dir, &rec.session_id).unwrap();
         assert_eq!(opened["format"], "markdown");
+        assert_eq!(opened["markdownSpeakers"][&turns[0].segment_id], "Casey");
+        assert_eq!(opened["markdownSpeakers"].as_object().unwrap().len(), 1);
         assert_eq!(
             opened["markdownTurns"][1]["segmentId"],
             saved[1].start_segment_id

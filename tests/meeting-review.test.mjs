@@ -410,3 +410,40 @@ test('calendar brief UI keeps attendees local and requires explicit choice on am
   assert.match(calendarM, /EKParticipantTypeRoom/);
   assert.doesNotMatch(calendarM, /participant\.URL/);
 });
+
+test('citations resolve only confirmed names for the current transcript and leave review text intact', () => {
+  for (const format of ['json','markdown']) {
+    const { open, detail, settings, sent } = fixture();
+    const turns = ['a','b','c'].map(segmentId => ({
+      segmentId, text:'Pilot', timestamp:'2026-01-01T08:00:00Z', channel:'microphone',
+    }));
+    const names = {a:'Jess & Kai', b:'<Rae>'};
+    detail.format = format;
+    if (format === 'markdown') {
+      detail.data = 'Synthetic archive';
+      detail.markdownTurns = turns;
+      detail.markdownSpeakers = names;
+    } else {
+      detail.data.segments = turns;
+      detail.data.speakerNames = names;
+    }
+    detail.review.summary = 'Budget [T1] [T2] [T3]';
+    const prefix = format === 'markdown' ? ' · 08:00:00' : '';
+    detail.review.followups.push({
+      question:'/recall pilot', answer:'[T1]' + prefix + ' · Jess & Kai', scope:'transcript', sourceFingerprint:'current',
+    });
+    const panel = open();
+    const html = panel.html('en');
+    assert.match(html, /aria-label="View transcript 1 · [^"]+ · Jess &amp; Kai"/);
+    assert.match(html, /\[T2\] [\d:]+ · &lt;Rae&gt;<\/button>/);
+    assert.match(html, /\[T3\] [\d:]+<\/button>/);
+    assert.equal(html.match(/Jess &amp; Kai<\/button>/g)?.length, 1);
+    assert.equal(detail.review.summary, 'Budget [T1] [T2] [T3]');
+    assert.equal(sent.length, 0);
+    settings.saveTranscripts = false;
+    assert.doesNotMatch(panel.html('en'), /Rae|jump-speech/);
+    settings.saveTranscripts = true;
+    detail.fingerprint = 'revised';
+    assert.doesNotMatch(panel.html('zh'), /Rae|jump-speech/);
+  }
+});

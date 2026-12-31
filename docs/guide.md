@@ -132,7 +132,7 @@ Enter `/agenda` or `/agenda rollout blockers` in **Ask about this meeting** to d
 
 Choose **Draft context from notes** to inspect and edit the draft. Save it, then use **Mount to Session** when you want to use it in another meeting.
 
-In a new review, select a transcript reference such as [T3] to check the original statement. JSON links show local time. For Markdown reviews with numbered evidence, the link uses the UTC clock printed in the file and highlights the matching line. Verify the wording before relying on a claim. Changing the archive or turning off transcript saving disables these links. Legacy notes and notes-only follow-ups keep their original text without new links.
+In a new review, select a transcript reference such as [T3] to check the original statement. JSON links show local time. For Markdown reviews with numbered evidence, the link uses the UTC clock printed in the file and highlights the matching line. When a turn has a confirmed speaker, the reference also shows the saved name. Markdown requires a label next to the printed time. OpenGlance adds the name locally for display. The saved summary, model request and exported recap stay unchanged. Verify the wording before relying on a claim. Changing the archive or turning off transcript saving disables these links. Legacy notes and notes-only follow-ups keep their original text without new links.
 
 ## Private meeting notes
 
