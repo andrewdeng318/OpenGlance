@@ -113,3 +113,31 @@ test('a local follow-up groups repeated mentions, excludes closed actions and pr
   assert.match(draft, /Need access/);
   assert.doesNotMatch(draft, /Closed entry|Morgan|Missing source/);
 });
+
+test('calendar preparation puts tracked blockers and deadlines ahead of newer notes without sharing private edits', () => {
+  const en = (_, text) => text;
+  const keys = ['device', 'loan', 'estimate', 'plan', 'notes', 'terms'];
+  const sources = keys.map((key, i) => ({
+    sessionId:'m'+i, startedAt:'2026-02-0'+(i+1)+'T08:00:00Z', status:'ready',
+  }));
+  const items = keys.map((key,i) => ({key, text:'Check '+key, sources:['m'+i]}));
+  const openSources = Object.fromEntries(items.map(item => [item.key,item.sources]));
+  const labels = Object.fromEntries(keys.map(key => [key, key === 'terms' ? 'conflicting' : 'open']));
+  const approved = {version:'approved', sourceIds:sources.map(s=>s.sessionId), labels, openSources};
+  const data = {revision:'alpha', sources, items, approved};
+  approved.calendarActions = [
+    {keys:['device','loan'], status:'blocked', owner:'Kai', reason:'Awaiting sample', due:'2026-03-10'},
+    {keys:['estimate'], status:'open', owner:'Rae', due:'2026-02-01'},
+    {keys:['plan'], status:'open', due:'2026-03-02'},
+  ];
+  const brief = calendarBrief(data, en, new Date(2026,2,1));
+  assert.deepEqual(brief.agenda.map(entry=>entry.key), ['terms','loan','estimate']);
+  assert.match(brief.agenda[1].text, /Check loan.*Kai.*2026-03-10.*Awaiting sample/);
+  assert.match(brief.agenda[2].text, /Check estimate.*Rae.*2026-02-01.*Overdue/);
+  assert.equal(brief.rows.find(r=>r.key==='loan').sources[0].sessionId, 'm1');
+  const draft = createAgendaDraft(brief);
+  assert.deepEqual(remainingAgenda(brief, removeAgendaDraftItem(draft, draft[1].id)),
+    {version:'approved', keys:['terms','estimate']});
+  assert.equal(items[1].text, 'Check loan');
+  assert.ok(brief.rows.some(row => row.text === 'Check notes'));
+});

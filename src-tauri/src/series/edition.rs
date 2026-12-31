@@ -55,10 +55,22 @@ pub(super) struct View {
     deferred: Deferred,
     pub(super) labels: BTreeMap<String, Label>,
     open_sources: BTreeMap<String, Vec<Uuid>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    calendar_actions: Vec<super::actions::CalendarAction>,
     comparisons: Comparisons,
     pub(super) text: String,
     estimated_tokens: usize,
     source_ids: Vec<Uuid>,
+}
+
+impl View {
+    pub(super) fn include_calendar_actions(&mut self, lib: &super::Library, series: Uuid) {
+        if let Some(tasks) = lib.actions.get(&series) {
+            self.calendar_actions = tasks.values()
+                .filter_map(|task| task.for_calendar(&self.open_sources))
+                .collect();
+        }
+    }
 }
 
 impl Edition {
@@ -247,6 +259,7 @@ impl Edition {
             source_ids,
             deferred: self.deferred.clone(),
             open_sources,
+            calendar_actions: Vec::new(),
             labels: self.labels.clone(),
             comparisons: self.comparisons.clone(),
         })
@@ -506,8 +519,22 @@ mod tests {
             })).unwrap()).unwrap()
         };
         let view = || evidence(&root, id).unwrap().approved.unwrap();
+        let calendar = || {
+            let mut preview = view();
+            preview.include_calendar_actions(&load(&root).unwrap(), id);
+            serde_json::to_value(preview).unwrap()
+        };
         let version = approve();
         put("blocked");
+        assert!(serde_json::to_value(view()).unwrap().get("calendarActions").is_none());
+        assert_eq!(calendar()["calendarActions"], json!([{
+            "keys":[key], "status":"blocked", "owner":"Morgan",
+            "due":"2027-02-01", "reason":"Waiting for access"
+        }]));
+        let mut deferred = view();
+        deferred.open_sources.get_mut(&key).unwrap().pop();
+        deferred.include_calendar_actions(&load(&root).unwrap(), id);
+        assert!(deferred.calendar_actions.is_empty());
         assert_eq!(view().text, "## Open work and questions\n- Prepare demo [M1] [M2] [M3]");
         assert_eq!(view().version, version);
         let agenda = BTreeSet::from([key.clone()]);
@@ -529,6 +556,7 @@ mod tests {
         assert!(view().text.is_empty());
         approve();
         assert_eq!(view().open_sources[&key], [later]);
+        assert!(calendar().get("calendarActions").is_none());
         assert_eq!(view().text, "## Open work and questions\n- Prepare demo [M4]");
         assert!(scoped_evidence(&root, id, Some(first), None).is_err());
         std::fs::remove_dir_all(root).unwrap();
