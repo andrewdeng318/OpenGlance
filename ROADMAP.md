@@ -101,7 +101,7 @@ For v1.0, the aim is a stable installation and upgrade path, dependable capture 
 
 ## Installation and updates
 
-[Signed installer #98](https://github.com/andrewdeng318/OpenGlance/issues/98) · [Verify a macOS download](docs/releasing.md#verify-a-macos-download) against a trusted checksum, team, version and architecture before installation. Distribution still needs a Developer ID signature, notarization and a tested update and rollback.
+[Signed installer #98](https://github.com/andrewdeng318/OpenGlance/issues/98) · [Prepare checksums and download notes](docs/releasing.md#prepare-checksums-and-download-notes) for verified builds. [Verify a macOS download](docs/releasing.md#verify-a-macos-download) against a trusted checksum, team, version and architecture before installation. Distribution still needs a Developer ID signature, notarization and a tested update and rollback.
 
 ## How to read progress
 

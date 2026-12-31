@@ -36,6 +36,16 @@ Review the release queue weekly. Ship when ready. A merged pull request changes 
 
 The desktop workflow checks a development bundle without access to publishing credentials. It does not create releases, replace installations or grant capture permissions.
 
+## Prepare checksums and download notes
+
+On the trusted build Mac, use the final signed and notarized DMGs. Provide the expected team and version from the reviewed release plan. Supply one target and filename pair for each actual build. For a universal image, use `universal` instead of a CPU name. Use a new output directory outside the repository.
+
+```sh
+node scripts/prepare-macos.mjs "$NEW_DIR" "$TEAM_ID" "$VERSION" arm64 "$ARM_DMG" x86_64 "$INTEL_DMG"
+```
+
+The command hashes each build and runs the [image checks](#verify-a-macos-download) before creating `SHA256SUMS` and the `downloads.md` release note section. Use only outputs from a successful invocation. Add the reviewed changes, known limits and tested data compatibility details before distribution. Verify the downloaded files separately with the original trusted checksums. Never use preparation to establish trust in a third-party download. Neither command uploads files or submits an app for notarization.
+
 ## Verify a macOS download
 
 Run from the reviewed source revision on a clean Mac with Node 24.2 or newer and Xcode command-line tools including `stapler`. Use the final downloaded DMG. Obtain the expected Developer ID team, version, CPU target and lowercase SHA-256 digest from trusted release records independently of the candidate. A hash calculated from an untrusted download cannot establish its origin.

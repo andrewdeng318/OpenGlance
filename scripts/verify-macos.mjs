@@ -59,6 +59,13 @@ function verifyApp(app, team, version, target, requirement) {
   tool('spctl', ['--assess', '--type', 'execute', '--verbose=4', app]);
 }
 
+export async function sha256(path) {
+  check(lstatSync(path).isFile(), 'Expected a regular disk image');
+  const hash = createHash('sha256');
+  for await (const bytes of createReadStream(path)) hash.update(bytes);
+  return hash.digest('hex');
+}
+
 export async function verify([path, sha, team, version, target]) {
   check(process.platform === 'darwin', 'Use a macOS verification host');
   check(path?.endsWith('.dmg') && /^[a-f0-9]{64}$/.test(sha) && /^[A-Z0-9]{10}$/.test(team)
@@ -72,9 +79,7 @@ export async function verify([path, sha, team, version, target]) {
     + ' and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = "' + team + '"';
   try {
     copyFileSync(path, image);
-    const hash = createHash('sha256');
-    for await (const bytes of createReadStream(image)) hash.update(bytes);
-    check(hash.digest('hex') === sha, 'Checksum mismatch');
+    check(await sha256(image) === sha, 'Checksum mismatch');
     tool('codesign', ['--verify', '--strict', '-R=' + requirement, image]);
     tool('xcrun', ['stapler', 'validate', image]);
     tool('spctl', ['--assess', '--type', 'open', '--context', 'context:primary-signature', image]);
