@@ -1,4 +1,4 @@
-import { approvedItems, type Evidence } from './series-api.ts';
+import { approvedItems, briefItems, type Evidence } from './series-api.ts';
 import type { ActionBoard, TrackedAction } from './series-actions';
 
 export function localDay(date: Date) {
@@ -9,6 +9,13 @@ export function weekStart(date: Date) {
   const monday = new Date(date);
   monday.setDate(date.getDate() - (date.getDay() + 6) % 7);
   return localDay(monday);
+}
+
+const turn = /\[T[1-9]\d*\]/g;
+
+function wording(text: string) {
+  if (!text.includes('[T')) return text;
+  return text.replace(turn, '').replace(/[ \t]+([.,。，])/g, '$1').trim() || text;
 }
 
 export function projectReport(title: string, data: Evidence, board: ActionBoard,
@@ -32,18 +39,40 @@ export function projectReport(title: string, data: Evidence, board: ActionBoard,
   const lines = new Map<string, {section: Section; text: string; refs: Set<string>}>();
   const used = new Set<string>();
   const normalize = (text: string) => text.trim().replace(/\s+/g,' ').toLowerCase();
-  function add(section: Section, text: string, refs: string[]) {
+  // Collect turn numbers before merging approved items. Each number belongs to one meeting.
+  const turns = new Map<string, Set<string>>();
+  const original = approvedItems(data.items, {sourceIds:edition.sourceIds, deferred:edition.deferred});
+  const citedTitles = new Map<string, string>();
+  for (const item of original) {
+    const tags = item.text.match(turn);
+    if (!tags || !item.sources.length) continue;
+    citedTitles.set(item.key, item.text);
+    const choice = edition.comparisons?.[item.key];
+    const key = choice?.mode === 'merged' ? choice.primary : item.key;
+    for (const id of item.sources) {
+      const ref = JSON.stringify([key, id]);
+      const labels = turns.get(ref) ?? new Set<string>();
+      for (const tag of tags) labels.add(tag.slice(1, -1));
+      turns.set(ref, labels);
+    }
+  }
+  function citation(key: string, id: string) {
+    const tags = turns.get(JSON.stringify([key, id]));
+    return { id, label: dates.get(id)! + (tags ? ' · ' + [...tags].join('/') : '') };
+  }
+  type Ref = ReturnType<typeof citation>;
+  function add(section: Section, text: string, refs: Ref[]) {
     if (!refs.length) return;
     const key = section + ':' + normalize(text);
     const line = lines.get(key) ?? {section, text, refs:new Set<string>()};
-    for (const id of refs) { line.refs.add(id); used.add(id); }
+    for (const ref of refs) { line.refs.add(ref.label); used.add(ref.id); }
     lines.set(key, line);
   }
 
-  const items = approvedItems(data.items, edition);
+  const items = briefItems(original, edition.comparisons);
   const open = new Map(items.filter(item => edition.labels[item.key] === 'open')
     .map(item => [item.key, new Set(item.sources.filter(id => dates.has(id)))]));
-  const groups = new Map<string, {action: TrackedAction; refs: string[]; overdue: boolean}[]>();
+  const groups = new Map<string, {action: TrackedAction; title: string; refs: Ref[]; overdue: boolean}[]>();
   for (const action of Object.values(board.actions)) {
     if (action.needsRelink || !action.keys.every(key => open.has(key))) continue;
     // A later blocker must not backdate its reason. Keep the approved note available.
@@ -56,12 +85,15 @@ export function projectReport(title: string, data: Evidence, board: ActionBoard,
     const overdue = current && action.status !== 'closed' && !!action.due && action.due < today;
     const carry = overdue || due || (blocked && (current || includesDay(blocked)));
     const refs = action.keys.flatMap(key => (action.coveredSources[key] ?? [])
-      .filter(id => open.get(key)!.delete(id) && (completed ? includesDay(completed) : carry || inRange.has(id))));
+      .filter(id => open.get(key)!.delete(id) && (completed ? includesDay(completed) : carry || inRange.has(id)))
+      .map(id => citation(key, id)));
     if (!refs.length) continue;
-    const title = normalize(action.title);
-    const group = groups.get(title) ?? [];
-    group.push({action, refs, overdue});
-    groups.set(title, group);
+    // A manually edited title may have a bracketed product code of its own.
+    const title = action.keys.some(key => citedTitles.get(key) === action.title) ? wording(action.title) : action.title;
+    const key = normalize(title);
+    const group = groups.get(key) ?? [];
+    group.push({action, title, refs, overdue});
+    groups.set(key, group);
   }
 
   // Compare explicit values only for actions in this report. A missing value is not a disagreement.
@@ -72,8 +104,8 @@ export function projectReport(title: string, data: Evidence, board: ActionBoard,
       new Set(group.map(({action}) => normalize(action[field] ?? '')).filter(Boolean)).size > 1;
     const disputed = differs('status') || differs('owner') || differs('due');
     if (disputed) disputedTitles.add(title);
-    for (const {action, refs, overdue} of group) {
-      const details = [action.title, disputed && status[action.status],
+    for (const {action, title, refs, overdue} of group) {
+      const details = [title, disputed && status[action.status],
         action.owner || tr('负责人待确认','Owner unconfirmed'), action.due, overdue && tr('已逾期','Overdue'),
         action.status === 'closed' && action.completedOn && tr('标记完成于 ', 'Marked done ') + action.completedOn,
         action.status === 'blocked' && action.blockedOn && tr('标记受阻于 ', 'Marked blocked ') + action.blockedOn,
@@ -84,19 +116,20 @@ export function projectReport(title: string, data: Evidence, board: ActionBoard,
   }
   for (const item of items) {
     const label = edition.labels[item.key];
-    const refs = item.sources.filter(id => inRange.has(id));
-    if (label === 'current') add('decisions', item.text, refs);
-    if (label === 'conflicting') add('conflicts', item.text, refs);
+    const text = wording(item.text);
+    const refs = item.sources.filter(id => inRange.has(id)).map(id => citation(item.key, id));
+    if (label === 'current') add('decisions', text, refs);
+    if (label === 'conflicting') add('conflicts', text, refs);
     if (label === 'open') {
       const remaining = [...open.get(item.key)!].filter(id => inRange.has(id) && edition.openSources[item.key]?.includes(id));
-      add(disputedTitles.has(normalize(item.text)) ? 'conflicts' : 'next', item.text, remaining);
+      add(disputedTitles.has(normalize(text)) ? 'conflicts' : 'next', text, remaining.map(id => citation(item.key, id)));
     }
   }
   if (!used.size) return null;
   const blocks = [tr('项目报告','Project report') + ' · ' + title + '\n' + start + ' – ' + end];
   for (const section of Object.keys(sections) as Section[]) {
     const entries = [...lines.values()].filter(line => line.section === section);
-    const rows = entries.map(line => '- ' + line.text + ' [' + [...line.refs].map(id => dates.get(id)).join(', ') + ']');
+    const rows = entries.map(line => '- ' + line.text + ' [' + [...line.refs].join(', ') + ']');
     blocks.push(sections[section] + '\n' + (rows.join('\n') || tr('暂无','None')));
   }
   return {text: blocks.join('\n\n'), count: used.size};

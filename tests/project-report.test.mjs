@@ -160,3 +160,38 @@ test('active blockers stay in current reports until cleared, even without a dead
   delete job.blockedOn;
   assert.equal(report(current), null);
 });
+
+test('repeated commitments keep their own transcript turns and expose a change of owner', () => {
+  const ids = ['a', 'b', 'c'];
+  const sources = ids.map((sessionId, i) => ({sessionId, startedAt:'2026-12-'+(28+i)+'T12:00:00', status:'ready'}));
+  const items = ids.map((key, i) => ({key, text:'Send the pilot plan [T'+(3+i)+'].', sources:[key]}));
+  const approved = {labels:{a:'open',b:'open',c:'open'}, sourceIds:ids, openSources:{a:['a'],b:['b'],c:['c']}};
+  const board = {approved, actions:{}, evidenceRevision:'e'};
+  const report = () => projectReport('Orbit',{items,sources,revision:'e'},board,'2026-12-28','2026-12-31',en);
+  assert.equal(report().count,3);
+  assert.equal(report().text.match(/Send the pilot plan/g).length,1);
+  assert.match(report().text,/Send the pilot plan\. \[M1 · 2026-12-28 · T3, M2 · 2026-12-29 · T4, M3 · 2026-12-30 · T5\]/);
+  for (const {key,text,sources} of items) {
+    board.actions[key] = {title:text,status:'open',owner:key==='c'?'Kai':'Sam',keys:[key],coveredSources:{[key]:sources}};
+  }
+  const before = structuredClone(board);
+  const [settled, disputed] = report().text.split('Conflicting updates');
+  assert.doesNotMatch(settled,/Send the pilot plan/);
+  assert.match(disputed,/Sam \[M1 · 2026-12-28 · T3, M2 · 2026-12-29 · T4\]/);
+  assert.match(disputed,/Kai \[M3 · 2026-12-30 · T5\]/);
+  assert.deepEqual(board,before);
+  approved.deferred = {c:['c']};
+  assert.doesNotMatch(report().text,/Kai|T5|M3/);
+});
+
+test('a merged decision cites the turn from each approved source, never the deferred one', () => {
+  const {data,board} = project('North');
+  const plan = data.items.find(i => i.key==='plan');
+  plan.text = 'Start the pilot [T6]';
+  data.items.push({key:'other',text:'Begin pilot [T17]',sources:['North2']});
+  board.approved.comparisons = {other:{primary:'plan',mode:'merged'}};
+  const report = () => projectReport('North',data,board,'2026-12-28','2026-12-31',en).text;
+  assert.match(report(),/Start the pilot \[M2 · 2026-12-28 · T6, M3 · 2026-12-31 · T17\]/);
+  board.approved.deferred.other = ['North2'];
+  assert.doesNotMatch(report(),/T17|M3 · 2026-12-31 · T6/);
+});
