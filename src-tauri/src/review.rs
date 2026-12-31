@@ -47,6 +47,8 @@ struct Followup {
 pub struct SavedMeeting {
     #[serde(flatten)]
     detail: SavedDetail,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    markdown_turns: Vec<crate::state::TranscriptSegment>,
     fingerprint: String,
     review: Option<Review>,
 }
@@ -134,6 +136,10 @@ pub(crate) fn series_notes(dir: &Path, id: &str, detail: &SavedDetail) -> Result
 pub fn open(dir: &Path, id: &str) -> Result<SavedMeeting, String> {
     let detail = archive::read_session_in_dir(dir, id).map_err(|_| "stale")?;
     Ok(SavedMeeting {
+        markdown_turns: match &detail {
+            SavedDetail::Markdown(raw) => crate::chapters::markdown_turns(raw),
+            SavedDetail::Json(_) => Vec::new(),
+        },
         fingerprint: fingerprint(&detail)?,
         detail,
         review: read(dir, id).ok(),

@@ -3,9 +3,11 @@ use crate::{
     ai::live_cues::topic_terms,
     archive::{self, SavedDetail},
     context,
-    state::{AppState, SessionRecord, Settings, TranscriptSegment},
+    state::{AppState, Settings, TranscriptSegment},
 };
+use chrono::{Days, NaiveTime};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeSet,
     fs,
@@ -132,6 +134,58 @@ fn changed_subject(window: &[BTreeSet<String>]) -> bool {
     b.is_disjoint(c)
         && a.intersection(b).any(|term| !d.contains(term))
         && c.intersection(d).any(|term| !a.contains(term))
+}
+
+// Only the first section may be speech. Later sections can quote an entire transcript.
+pub(crate) fn markdown_turns(raw: &str) -> Vec<TranscriptSegment> {
+    let mut lines = raw.lines().enumerate();
+    let Some((_, "## Transcript")) = lines.find(|(_, line)| line.starts_with("## ")) else {
+        return Vec::new();
+    };
+    let Some(summary) = archive::parse_markdown_summary(raw) else {
+        return Vec::new();
+    };
+    let mut day = summary.started_at.date_naive();
+    let mut previous = None;
+    let mut turns = Vec::new();
+    for (index, line) in lines.take_while(|(_, line)| !line.starts_with("## ")) {
+        let Some((source, rest)) = line
+            .strip_prefix("- **[")
+            .and_then(|s| s.split_once("]** ("))
+        else {
+            continue;
+        };
+        let Some((label, text)) = rest.split_once("): ") else {
+            continue;
+        };
+        let clock = label.split(" · ").next().unwrap_or_default();
+        let Ok(time) = NaiveTime::parse_from_str(clock, "%H:%M:%S") else {
+            continue;
+        };
+        if text.trim().is_empty() {
+            continue;
+        }
+        if previous.is_some_and(|last| time < last) {
+            let Some(next) = day.checked_add_days(Days::new(1)) else {
+                break;
+            };
+            day = next;
+        }
+        previous = Some(time);
+        // Bind a jump to both its original line and content. Never silently retarget an edit.
+        let tag: String = Sha256::digest(line)
+            .iter()
+            .take(12)
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        turns.push(TranscriptSegment {
+            segment_id: format!("md:{index}:{tag}"),
+            channel: source.to_owned(),
+            text: text.to_owned(),
+            timestamp: day.and_time(time).and_utc(),
+        });
+    }
+    turns
 }
 
 fn generate_from_segments(segments: &[TranscriptSegment]) -> Vec<Chapter> {
@@ -268,15 +322,15 @@ fn sort_chapters(chapters: &mut [Chapter], segments: &[TranscriptSegment]) {
 
 fn apply_edit(
     chapters: &mut Vec<Chapter>,
-    record: &SessionRecord,
+    segments: &[TranscriptSegment],
     edit: ChapterEdit,
 ) -> Result<(), String> {
     match edit {
         ChapterEdit::Generate => {
-            if record.segments.is_empty() {
+            if segments.is_empty() {
                 return Err("empty".into());
             }
-            *chapters = generate_from_segments(&record.segments);
+            *chapters = generate_from_segments(segments);
         }
         ChapterEdit::Add {
             title,
@@ -288,7 +342,7 @@ fn apply_edit(
                 return Err("limit".into());
             }
             let (title, summary) = validate_text(&title, &summary)?;
-            validate_bounds(&record.segments, &start_segment_id, &end_segment_id)?;
+            validate_bounds(segments, &start_segment_id, &end_segment_id)?;
             chapters.push(Chapter {
                 id: Uuid::new_v4(),
                 title,
@@ -296,7 +350,7 @@ fn apply_edit(
                 start_segment_id,
                 end_segment_id,
             });
-            sort_chapters(chapters, &record.segments);
+            sort_chapters(chapters, segments);
         }
         ChapterEdit::Update {
             id,
@@ -306,13 +360,13 @@ fn apply_edit(
             end_segment_id,
         } => {
             let (title, summary) = validate_text(&title, &summary)?;
-            validate_bounds(&record.segments, &start_segment_id, &end_segment_id)?;
+            validate_bounds(segments, &start_segment_id, &end_segment_id)?;
             let chapter = chapters.iter_mut().find(|c| c.id == id).ok_or("stale")?;
             chapter.title = title;
             chapter.summary = summary;
             chapter.start_segment_id = start_segment_id;
             chapter.end_segment_id = end_segment_id;
-            sort_chapters(chapters, &record.segments);
+            sort_chapters(chapters, segments);
         }
         ChapterEdit::Remove { id } => {
             let index = chapters.iter().position(|c| c.id == id).ok_or("stale")?;
@@ -356,17 +410,16 @@ pub async fn meeting_chapters(
     }
     let dir = archive::sessions_dir(&app)?;
     let mut chapters = read(&dir, &session_id)?;
-    let record = if edit.is_some() || !chapters.is_empty() {
-        match archive::read_session_in_dir(&dir, &session_id).map_err(|_| "stale")? {
-            SavedDetail::Json(record) => Some(record),
-            SavedDetail::Markdown(_) if edit.is_some() => return Err("empty".into()),
-            SavedDetail::Markdown(_) => None,
-        }
-    } else {
-        None
-    };
-    if let (Some(edit), Some(record)) = (edit, record.as_ref()) {
-        apply_edit(&mut chapters, record, edit)?;
+    if edit.is_some() || !chapters.is_empty() {
+        let detail = archive::read_session_in_dir(&dir, &session_id).map_err(|_| "stale")?;
+        let Some(edit) = edit else {
+            return Ok(chapters);
+        };
+        let segments = match detail {
+            SavedDetail::Json(record) => record.segments,
+            SavedDetail::Markdown(raw) => markdown_turns(&raw),
+        };
+        apply_edit(&mut chapters, &segments, edit)?;
         save(&dir, &session_id, &chapters)?;
     }
     Ok(chapters)
@@ -375,7 +428,7 @@ pub async fn meeting_chapters(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::ModelMode;
+    use crate::state::{ModelMode, SessionRecord};
     use chrono::{DateTime, Utc};
 
     fn seg(id: &str, text: &str, ts: &str) -> TranscriptSegment {
@@ -505,12 +558,12 @@ mod tests {
     fn validates_rename_bounds_and_stale_ids() {
         let rec = sample_record();
         let mut chapters = Vec::new();
-        apply_edit(&mut chapters, &rec, ChapterEdit::Generate).unwrap();
+        apply_edit(&mut chapters, &rec.segments, ChapterEdit::Generate).unwrap();
         let id = chapters[1].id;
         assert_eq!(
             apply_edit(
                 &mut chapters,
-                &rec,
+                &rec.segments,
                 ChapterEdit::Update {
                     id,
                     title: "Budget".into(),
@@ -524,7 +577,7 @@ mod tests {
         assert_eq!(
             apply_edit(
                 &mut chapters,
-                &rec,
+                &rec.segments,
                 ChapterEdit::Update {
                     id,
                     title: "Budget".into(),
@@ -537,7 +590,7 @@ mod tests {
         );
         apply_edit(
             &mut chapters,
-            &rec,
+            &rec.segments,
             ChapterEdit::Update {
                 id,
                 title: "Budget review".into(),
@@ -550,6 +603,71 @@ mod tests {
         let updated = chapters.iter().find(|c| c.id == id).unwrap();
         assert_eq!(updated.title, "Budget review");
         assert_eq!(updated.start_segment_id, "s2");
+    }
+
+    #[test]
+    fn markdown_only_meeting_keeps_editable_chapters_on_original_lines() {
+        let dir = std::env::temp_dir().join(format!("og-chapters-{}", Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let mut rec = sample_record();
+        rec.started_at = rec.segments[0].timestamp;
+        rec.speaker_names.insert("s1".into(), "Casey".into());
+        rec.segments[2].channel = "system_audio".into();
+        let settings = Settings {
+            export_json: false,
+            export_markdown: true,
+            ..Settings::default()
+        };
+        let (result, _) =
+            archive::persist_session_in_dir(&dir, &rec, &settings, &Default::default());
+        let file = result.local_path.unwrap();
+        let raw = fs::read_to_string(&file).unwrap();
+        let turns = markdown_turns(&raw);
+        assert_eq!(turns.len(), 4);
+        assert_eq!(turns[0].text, rec.segments[0].text);
+        assert_eq!(turns[2].timestamp, rec.segments[2].timestamp);
+        let mut chapters = Vec::new();
+        apply_edit(&mut chapters, &turns, ChapterEdit::Generate).unwrap();
+        assert_eq!(chapters.len(), 2);
+        let id = chapters[1].id;
+        apply_edit(
+            &mut chapters,
+            &turns,
+            ChapterEdit::Update {
+                id,
+                title: "Budget review".into(),
+                summary: "Monthly cap".into(),
+                start_segment_id: turns[1].segment_id.clone(),
+                end_segment_id: turns[3].segment_id.clone(),
+            },
+        )
+        .unwrap();
+        save(&dir, &rec.session_id, &chapters).unwrap();
+        let opened =
+            serde_json::to_value(crate::review::open(&dir, &rec.session_id).unwrap()).unwrap();
+        let saved = read(&dir, &rec.session_id).unwrap();
+        assert_eq!(opened["format"], "markdown");
+        assert_eq!(
+            opened["markdownTurns"][1]["segmentId"],
+            saved[1].start_segment_id
+        );
+        assert_eq!(saved[1].title, "Budget review");
+        assert_eq!(fs::read_to_string(&file).unwrap(), raw);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn markdown_turns_stop_before_quoted_speech_and_follow_midnight() {
+        let header = format!(
+            "# OpenGlance Session {}\n- Started: `2026-12-30T23:59:30Z`\n",
+            Uuid::new_v4()
+        );
+        let speech = "## Transcript\n\n- **[microphone]** (23:59:45): First\n- **[system_audio]** (00:00:10): Second";
+        let quoted = format!("## Answers\n\n### Q: Example\n\n{speech}");
+        assert!(markdown_turns(&format!("{header}{quoted}")).is_empty());
+        let turns = markdown_turns(&format!("{header}{speech}\n\n{quoted}"));
+        assert_eq!(turns.len(), 2);
+        assert_eq!((turns[1].timestamp - turns[0].timestamp).num_seconds(), 25);
     }
 
     #[test]

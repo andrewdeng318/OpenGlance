@@ -8,6 +8,7 @@ import { openAudioImport } from './lib/audio-workspace';
 import { openVoiceNotes } from './lib/voice-notes';
 import { savedNotes } from './lib/annotations';
 import { savedChapters } from './lib/chapters';
+import { markdownWithAnchors } from './lib/markdown-turns';
 import { playback } from './lib/playback';
 import { formatSpeakerLabel, openGroupRenameDialog, openSpeakerDialog } from './lib/speakers';
 import { ReviewPanel } from './lib/review';
@@ -1693,7 +1694,7 @@ function renderMeeting(d: ReturnType<typeof getDict>, view: MeetingView, banner:
     : '';
   const body = view.failed ? `<div class="notice notice-rose" role="alert">${esc(d.readError)}</div>`
     : !detail ? `<div role="status">${esc(d.reading)}</div>`
-    : detail.format === 'markdown' ? `<div class="card"><div class="meeting-text">${esc(detail.data)}</div></div>`
+    : detail.format === 'markdown' ? `<div class="card"><div class="meeting-text">${markdownWithAnchors(detail.data, detail.markdownTurns)}</div></div>`
     : `
       ${tx.length ? `<section class="card">
         <div class="card-header">
@@ -2060,7 +2061,7 @@ function render(): void {
       state.draft.language === 'zh', state.snapshot?.sessionId === meeting.id);
   }
   if (chapters && meeting?.detail) {
-    void savedChapters(chapters, meeting.id, meeting.detail.format === 'json' ? meeting.detail.data.segments : [],
+    void savedChapters(chapters, meeting.id, meeting.detail.format === 'json' ? meeting.detail.data.segments : meeting.detail.markdownTurns ?? [],
       state.draft.language === 'zh', state.snapshot?.sessionId === meeting.id);
   }
   if (player && meeting?.detail?.format === 'json') {

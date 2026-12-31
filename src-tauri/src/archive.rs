@@ -612,7 +612,7 @@ pub fn persist_session_in_dir(
     )
 }
 
-fn parse_markdown_summary(raw: &str) -> Option<SessionSummary> {
+pub(crate) fn parse_markdown_summary(raw: &str) -> Option<SessionSummary> {
     let mut lines = raw.lines();
     let first = lines.next()?.trim();
     let session_id = first.strip_prefix("# OpenGlance Session ")?.trim().to_string();

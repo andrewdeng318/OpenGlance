@@ -20,3 +20,13 @@ test('chapters backend validates bounds, persists privately, and supports rollba
   assert.match(rustSource, /require_main_window/);
   assert.match(rustSource, /MAX_CHAPTERS/);
 });
+
+test('Markdown jumps point to the original escaped lines and leave quoted speech alone', async () => {
+  const { markdownWithAnchors } = await import('../src/lib/markdown-turns.ts');
+  const raw = '## Transcript\n\n- **[microphone]** (10:01:02): A < B\n- **[system_audio]** (10:04:00): Budget\n\n## Answers\n- **[microphone]** (10:05:00): <img>';
+  const html = markdownWithAnchors(raw, [{segmentId:'md:2:first'}, {segmentId:'md:3:second'}]);
+  assert.match(html, /id="speech-1" tabindex="-1">- .*A &lt; B<\/span>/);
+  assert.match(html, /id="speech-2" tabindex="-1">- .*Budget<\/span>/);
+  assert.equal(html.replace(/<\/?span[^>]*>/g, ''), markdownWithAnchors(raw));
+  assert.doesNotMatch(html, /speech-3|<img>/);
+});

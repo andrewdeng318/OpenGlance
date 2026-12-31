@@ -28,7 +28,9 @@ export function resolveChapterRange(chapter: Chapter, turns: TranscriptSegment[]
 export function formatTurnStamp(turn: TranscriptSegment | undefined): string {
   if (!turn?.timestamp) return '--:--:--';
   const date = new Date(turn.timestamp);
-  return Number.isNaN(date.getTime()) ? '--:--:--' : date.toLocaleTimeString('en-GB');
+  if (Number.isNaN(date.getTime())) return '--:--:--';
+  // A Markdown archive displays the UTC clock printed by the exporter.
+  return turn.segmentId.startsWith('md:') ? date.toISOString().slice(11, 19) : date.toLocaleTimeString('en-GB');
 }
 
 export function validateChapterDraft(title: string, summary: string, startIdx: number, endIdx: number): string | null {
