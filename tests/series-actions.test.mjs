@@ -193,3 +193,29 @@ test('one reviewed disagreement keeps both sources and leaves room for blockers 
   items[2].text = 'Long proposal '.repeat(16);
   assert.deepEqual(preview().agenda.map(i=>i.key), ['latest','first','loan']);
 });
+
+test('separate deliveries of the same note keep their own agenda sources and owners', () => {
+  const sources = ['a','b','c','d'].map((sessionId, i) => ({
+    sessionId, startedAt:'2026-02-0'+(i+1)+'T08:00:00Z', status:'ready',
+  }));
+  const ids = sources.map(s=>s.sessionId);
+  const items = [{key:'quote',text:'Send pilot quote',sources:ids}];
+  const approved = {version:'v',sourceIds:ids,labels:{quote:'open'},openSources:{quote:ids},
+    calendarActions:[
+      {keys:['quote'],coveredSources:{quote:['a','b']},status:'blocked',owner:'Sam',reason:'Waiting for approval'},
+      {keys:['quote'],coveredSources:{quote:['c']},status:'open',owner:'Morgan',due:'2026-02-11'},
+    ]};
+  const brief = calendarBrief({items,sources,approved},(_,en)=>en,new Date(2026,1,10));
+  assert.deepEqual(brief.rows.map(r=>r.sources.map(s=>s.sessionId)),[['d'],['c'],['b','a']]);
+  assert.equal(brief.rows[0].text,'Send pilot quote');
+  const draft = createAgendaDraft(brief);
+  assert.equal(draft.length,3);
+  assert.match(draft[0].text,/Unblock \[M2\].*Sam.*Waiting for approval/);
+  assert.match(draft[1].text,/\[M3\].*Morgan.*2026-02-11/);
+  assert.doesNotMatch(draft[2].text,/Sam|Morgan/);
+  const left = removeAgendaDraftItem(draft,draft[1].id);
+  assert.deepEqual(remainingAgenda(brief,updateAgendaDraftItem(left,draft[2].id,'')),
+    {version:'v',keys:['quote@b','quote@a']});
+  assert.deepEqual(remainingAgenda(brief,[draft[1]]),{version:'v',keys:['quote@c']});
+  assert.deepEqual(remainingAgenda(brief,[draft[2]]),{version:'v',keys:['quote@d']});
+});

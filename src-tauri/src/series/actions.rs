@@ -105,6 +105,8 @@ fn checked(text: Option<String>, max: usize) -> Result<Option<String>, String> {
 #[derive(Serialize)]
 pub(super) struct CalendarAction {
     keys: Vec<String>,
+    #[serde(rename = "coveredSources", skip_serializing_if = "BTreeMap::is_empty")]
+    covered_sources: BTreeMap<String, BTreeSet<Uuid>>,
     status: Status,
     owner: Option<String>,
     due: Option<NaiveDate>,
@@ -116,14 +118,20 @@ impl Stored {
         if self.fields.status == Status::Closed || self.sources.is_empty() {
             return None;
         }
-        // Do not carry metadata across new mentions, deferrals or missing sources.
+        // A later repeat can have a different owner. A missing or deferred
+        // source still invalidates the task as a whole.
+        let mut covered_sources = BTreeMap::new();
         for (key, covered) in &self.sources {
             let ids = open.get(key)?;
-            if ids.is_empty() || ids.len() != covered.len() || !ids.iter().all(|id| covered.contains(id)) {
+            if covered.is_empty() || !covered.iter().all(|id| ids.contains(id)) {
                 return None;
+            }
+            if ids.len() != covered.len() {
+                covered_sources.insert(key.clone(), covered.clone());
             }
         }
         Some(CalendarAction {
+            covered_sources,
             keys: self.sources.keys().cloned().collect(),
             status: self.fields.status.clone(),
             owner: self.fields.owner.clone(),

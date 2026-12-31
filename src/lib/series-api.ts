@@ -24,6 +24,7 @@ export interface Book {
 }
 export interface CalendarAction {
   keys: string[];
+  coveredSources?: Record<string, string[]>;
   status: 'open' | 'blocked';
   owner: string | null;
   due: string | null;

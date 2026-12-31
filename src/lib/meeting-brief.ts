@@ -129,7 +129,9 @@ export async function prepareBrief(
     const rowsForBrief=carryItems(data!.items, brief);
     let question='', rank=0;
     const sections=order.map(label=>{
-      const items=rowsForBrief.filter(i=>brief.labels[i.key]===label && (!subset||subset.keys.includes(i.key)) && (!focusId||label==='current'||i.sources.includes(focusId)));
+      // carryItems already limits open work to the scoped brief's exact meeting IDs.
+      const items=rowsForBrief.filter(i=>brief.labels[i.key]===label &&
+        (!subset||label==='open'||subset.keys.includes(i.key)) && (!focusId||label==='current'||i.sources.includes(focusId)));
       if(!items.length)return '';
       if(changes)items.sort((a,b)=>Number(changes.has(b.key))-Number(changes.has(a.key)));
       const rows=items.map(item=>{
