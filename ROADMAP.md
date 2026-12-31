@@ -20,6 +20,8 @@ Try a call with synthetic audio on a Mac. Can you record both sides without shar
 
 [#86](https://github.com/andrewdeng318/OpenGlance/issues/86) · [Keep speaker labels through one meeting](docs/guide.md#live-speakers) on macOS 14 or later. Provisional numbers stay out of the archive until confirmed, and macOS 13 or a missing local model keeps the normal transcript. [#43](https://github.com/andrewdeng318/OpenGlance/issues/43) covers review on a shared input.
 
+[#140](https://github.com/andrewdeng318/OpenGlance/issues/140) · [Search attached materials during a call](docs/live-catch-up.md#search-attached-materials) with `/find`. Compare up to three local excerpts with their titles and line numbers, even when the transcript is off.
+
 [#133](https://github.com/andrewdeng318/OpenGlance/issues/133) · [Match a follow-up to the conversation](docs/live-catch-up.md#match-a-follow-up-to-the-conversation) using the latest included caption and a locally matched excerpt with its attached title and line number. Common topics match across English and Chinese.
 
 [#38](https://github.com/andrewdeng318/OpenGlance/issues/38) · [Use the in-call shortcuts](docs/live-catch-up.md) for a five-minute recap, a suggested question or open actions with separate call and project excerpts.

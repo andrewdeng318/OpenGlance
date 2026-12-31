@@ -152,16 +152,77 @@ impl ExcerptTerms {
     }
 }
 
+// Multi-source mounts also have a joined copy. Always cite the individual part.
+fn attachments(mount: &MountedContext) -> impl Iterator<Item = (&str, &str, bool)> {
+    let direct =
+        mount
+            .parts
+            .is_empty()
+            .then_some((mount.title.as_str(), mount.content.as_str(), false));
+    direct.into_iter().chain(mount.parts.iter().map(|p| {
+        (
+            p.title.as_str(),
+            p.content.as_str(),
+            p.source_kind == "series",
+        )
+    }))
+}
+
+// A lookup may cite completed work. Rank visible passages and keep one excerpt per line.
+pub(super) fn passages(mount: &MountedContext, topic: &str) -> Vec<String> {
+    let query = ExcerptTerms::from_text(topic);
+    let literal = topic.to_lowercase();
+    let mut ranked = Vec::new();
+    for (title, body, series) in attachments(mount) {
+        let lines = body
+            .lines()
+            .enumerate()
+            .map(|(i, line)| (i + 1, line.trim()))
+            .filter(|(_, line)| !line.is_empty() && (!series || line.starts_with("- ")));
+        for (number, line) in lines.take(MAX_PROJECT_LINES_PER_DOC) {
+            let clean = crate::context::redact_secrets(line).0;
+            // Overlap windows so a term crossing the display boundary is still visible.
+            let mut best = None;
+            for (start, _) in clean.char_indices().step_by(160) {
+                let tail = &clean[start..];
+                let end = tail.char_indices().nth(220).map_or(tail.len(), |(i, _)| i);
+                let text = &tail[..end];
+                let lower = text.to_lowercase();
+                let word = |c: char| c.is_ascii_alphanumeric();
+                let exact = lower.match_indices(&literal).any(|(i, _)| {
+                    (!literal.starts_with(word) || !lower[..i].ends_with(word))
+                        && (!literal.ends_with(word)
+                            || !lower[i + literal.len()..].starts_with(word))
+                });
+                let score = (exact, query.score(&ExcerptTerms::from_text(text)));
+                if score > (false, 0) && best.as_ref().is_none_or(|(prior, _)| score > *prior) {
+                    let before = if start == 0 { "" } else { "…" };
+                    let after = if end == tail.len() { "" } else { "…" };
+                    best = Some((score, format!("{before}{text}{after}")));
+                }
+                if end == tail.len() {
+                    break;
+                }
+            }
+            if let Some((score, text)) = best {
+                ranked.push((
+                    std::cmp::Reverse(score),
+                    format!("{} · L{number}\n{text}", clip(title)),
+                ));
+            }
+        }
+    }
+    ranked.sort_by_key(|row| row.0);
+    ranked.into_iter().take(3).map(|(_, row)| row).collect()
+}
+
 fn project_cues(mount: &MountedContext, tasks: bool, caption: Option<&str>) -> Vec<Cue> {
-    // Multi-source mounts also have a joined copy. Always cite the individual part.
-    let direct = mount.parts.is_empty().then_some((&mount.title, &mount.content, false));
-    let parts = mount.parts.iter().map(|p| (&p.title, &p.content, p.source_kind == "series"));
     let terms = caption.filter(|_| !tasks).map(ExcerptTerms::from_text);
     let limit = if tasks { 3 } else { 1 };
     let full_score = terms.as_ref().map_or(0, |q| q.score(q));
     let mut best = 0;
     let mut rows = Vec::new();
-    for (title, body, series) in direct.into_iter().chain(parts) {
+    for (title, body, series) in attachments(mount) {
         for (number, line) in project_lines(body, series, tasks).take(MAX_PROJECT_LINES_PER_DOC) {
             let quote = clip(line);
             if let Some(query) = &terms {

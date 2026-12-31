@@ -19,6 +19,16 @@ Check the title and line number against the attached version. For example, “Br
 
 If nothing matches, only the call excerpt is shown. Without a recent caption or with **Transcript** off, the shortcut uses the first eligible attached line alone. Only materials attached to this meeting participate. No question, excerpt or result goes to a model.
 
+## Search attached materials
+
+In an active or paused meeting, type `/find pilot budget` or `/查资料 试点预算` in the ordinary overlay question field. Close any screenshot preview first. The command searches your own topic even when the speaker has moved on or **Transcript** is off. Use up to 200 characters after the command.
+
+The answer shows up to three excerpts with the attached title and line number. Check each quote against its source. A brief marker such as [M2] belongs to that brief. Lookups can include completed work. The search checks up to 200 eligible lines per attachment, including decision and task bullets in a selected series brief. Exact wording takes priority, followed by shared words and the built-in English and Chinese topics. Long lines show a matching excerpt. A missing result can mean different wording or a passage beyond the scan limit.
+
+The lookup runs locally, including when a cloud model is selected. It reads no speech, other projects, screenshots or prior answers. An empty search or missing match never starts a model request. Regular questions without this command still use the configured destination.
+
+The question and quoted text enter the usual answer history. If you save answers, copies may remain in drafts, saved meetings, exports and later reviews that include answers. Detaching a source stops future lookups without removing earlier answers. For a temporary suggestion based on the current caption, use **Next question** instead.
+
 ## Opt-in proactive hints
 
 Choose **Hints** in the shortcut bar to turn on quiet, per-meeting hints for possible contradictions against approved decision lines, objections or risks, and open questions. **Hints** starts turned off for every meeting and stays strictly local: it does not invoke a model, send outbound data, speak into the call, post messages, or modify the project brief.
