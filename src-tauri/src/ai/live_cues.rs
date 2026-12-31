@@ -691,13 +691,14 @@ fn is_casual_check(lower: &str) -> bool {
 // Read newest first, before filtering by speaker. Only standalone pauses
 // can separate a question from the next turn. Keep the original reply source.
 #[derive(Default)]
-pub(super) struct ReplyWindow<'a, R> {
-    next: Option<(R, &'a str)>,
+pub(super) struct ReplyWindow<'a> {
+    next: Option<super::lookup::Turn<'a>>,
     skipped: u8,
 }
 
-impl<'a, R> ReplyWindow<'a, R> {
-    pub(super) fn observe(&mut self, source: R, text: &'a str) -> Option<(R, &'a str)> {
+impl<'a> ReplyWindow<'a> {
+    pub(super) fn observe(&mut self, turn: &super::lookup::Turn<'a>) -> Option<super::lookup::Turn<'a>> {
+        let text = turn.text;
         if self.skipped < 2 && text.len() <= 48 && !text.contains(['?', '？'])
             && matches!(super::question_key(text).as_str(),
                 "um" | "uh" | "hmm" | "let me check" | "one moment" | "just a second"
@@ -707,7 +708,7 @@ impl<'a, R> ReplyWindow<'a, R> {
             return None;
         }
         self.skipped = 0;
-        self.next.replace((source, text))
+        self.next.replace(turn.clone())
     }
 }
 
@@ -1048,13 +1049,13 @@ pub(crate) fn suggestions(
         });
         let mut replies = ReplyWindow::default();
         for (row, opener, question) in super::lookup::question_turns(rows, true) {
-            let reply = replies.observe((), row.text);
+            let reply = replies.observe(&row);
             let call_terms = topic_terms(&question);
             let flagged = |text: &str| flagged_quotes.contains(&clip(text).to_lowercase());
             if flagged(row.text)
                 || opener.as_ref().is_some_and(|first| flagged(first.text))
                 || !is_open_question(&question, &call_terms)
-                || reply.is_some_and(|(_, text)| has_reply(&question, text))
+                || reply.is_some_and(|answer| answer.responds_to(&row, &question))
             {
                 continue;
             }
@@ -1331,6 +1332,28 @@ mod tests {
         assert!(!has_reply("Who approves the pilot?", "The pilot is approved."));
         assert!(!has_reply("When will we launch?", "Friday?"));
         assert!(!has_reply("How much is the budget?", "I'll check the budget on Friday."));
+    }
+
+    #[tokio::test]
+    async fn request_response_clears_a_question_hint_only_after_a_direct_reply() {
+        let state = AppState::new(Settings::default());
+        let mut guard = state.inner.lock().await;
+        let mut session = SessionRecord::new(ModelMode::Cloud);
+        let start = session.started_at;
+        for (sec, name, text) in [(1, "Sam", "Could you send the pilot quote?"), (5, "Lee", "I'll send it.")] {
+            session.speaker_names.insert(sec.to_string(), name.into());
+            session.segments.push(TranscriptSegment {
+                timestamp: start + Duration::seconds(sec), channel: "system_audio".into(),
+                text: text.into(), segment_id: sec.to_string(),
+            });
+        }
+        guard.session_phase = SessionPhase::Active;
+        guard.current_session = Some(session);
+        let scope = QuestionScope::current(&guard);
+        let open = |sec| suggestions(&guard, &scope, true, &HashSet::new(), start + Duration::seconds(sec))
+            .unwrap().iter().any(|hint| hint.kind == SuggestionKind::OpenQuestion);
+        assert!(open(3));
+        assert!(!open(7));
     }
 
     #[tokio::test]

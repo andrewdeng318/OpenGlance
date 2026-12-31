@@ -69,9 +69,11 @@ This local check uses the same transcript window and saving rules as `/recall`. 
 
 ## Find follow-up requests
 
-With **Transcript** enabled, enter `/requests` or `/查请求` during a call or while paused. Try `/requests @Sam Lee: quote` or `/查请求 @李明：报价` to filter by the confirmed speaker who asked and by topic. Check up to three original excerpts with their times. The same commands work in [a saved transcript](guide.md#search-this-transcript).
+With **Transcript** enabled, enter `/requests` or `/查请求` during a call or while paused. Try `/requests @Sam Lee: quote` or `/查请求 @李明：报价` to filter by the confirmed speaker who asked and by topic. Check up to three original requests with their times. The same commands work in [a saved transcript](guide.md#search-this-transcript).
 
-“Could you send the quote by Friday?” remains a request even if someone answers. “I’ll send it tomorrow” can appear separately under [commitments](#check-spoken-commitments). Review the reply before treating the work as assigned. The local search recognizes common English and Chinese phrases and can miss indirect requests. It uses the transcript window and retention rules of `/recall`. No model runs and no action is created.
+For “Could you send the quote by Friday?”, a direct response such as “I’ll send it tomorrow” or “I can’t take this on” can appear below the request. Each quote has its own time. The filter applies to the requester, so the reply can come from someone else. A refusal counts as a reply. Check who took the work before recording an owner. A first-person offer can also appear under [commitments](#check-spoken-commitments).
+
+The local search checks the next substantive turn within 30 seconds, skipping up to two short pauses. It looks for distinct confirmed names or, when a name is missing, different audio channels. Channel changes alone cannot prove a change of speaker. Uncertain responses, indirect wording and replies outside the selected window may be missed. The request remains visible. For requests phrased as questions, the same check applies to replies, unanswered questions and opt-in question hints. Transcript and retention controls still apply. No model runs or task changes.
 
 ## Find risks and objections
 

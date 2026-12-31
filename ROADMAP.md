@@ -26,6 +26,8 @@ Try a call with synthetic audio on a Mac. Can you record both sides without shar
 
 [#191](https://github.com/andrewdeng318/OpenGlance/issues/191) · [Catch up locally](docs/live-catch-up.md#catch-up-locally) on the last few minutes of a call or [review the closing discussion](docs/guide.md#search-this-transcript) in a saved meeting. Use `/wrapup last:5m` for time-stamped quotes without a model.
 
+[#196](https://github.com/andrewdeng318/OpenGlance/issues/196) · [Check the response to a request](docs/live-catch-up.md#find-follow-up-requests) with separate citations during a meeting or in a saved transcript. A direct refusal can answer a question without assigning work.
+
 [#189](https://github.com/andrewdeng318/OpenGlance/issues/189) · [Find spoken follow-up requests](docs/live-catch-up.md#find-follow-up-requests) by speaker or topic during a call or [in a saved transcript](docs/guide.md#search-this-transcript). Keep them separate from offers to do the work.
 
 [#176](https://github.com/andrewdeng318/OpenGlance/issues/176) · [Find risks and objections](docs/live-catch-up.md#find-risks-and-objections) in a live or [saved meeting](docs/guide.md#search-this-transcript). Use `/risks` to check a customer concern by speaker and topic even after a hint expires.

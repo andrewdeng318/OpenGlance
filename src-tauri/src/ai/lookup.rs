@@ -96,8 +96,8 @@ impl Speech {
             (Self::Unanswered, false) => {
                 Some("Possibly unanswered. Up to two brief pauses were skipped. Verify later replies.")
             }
-            (Self::Requests, true) => Some("可能的跟进请求。发言人是提出请求的人，请核对后续是否有人接手。"),
-            (Self::Requests, false) => Some("Possible requests. The speaker made the request. Check who accepted it."),
+            (Self::Requests, true) => Some("可能的跟进请求和回应。回应可能是拒绝，请核对谁实际接手。"),
+            (Self::Requests, false) => Some("Possible requests and replies. A reply may decline the work. Verify who accepted it."),
             (Self::Promises, true) => Some("可能的承诺，请核对原话和后续变更。"),
             (Self::Promises, false) => {
                 Some("Possible commitments. Check the original turns and any later changes.")
@@ -286,6 +286,49 @@ fn work_request(text: &str) -> bool {
     })
 }
 
+// An adjacent response can decline a request. Never classify it as task ownership.
+fn work_response(request: &str, reply: &str) -> bool {
+    if reply.contains(['?', '？']) || super::should_auto_answer(reply) {
+        return false;
+    }
+    let answer = super::question_key(reply).replace('’', "'");
+    if matches!(answer.as_str(),
+        "yes" | "no" | "i can" | "i can't" | "i cannot" | "i can't take this on"
+        | "i cannot take this on" | "no, i can't" | "i'll take it" | "i'll handle it" | "i'll do it"
+        | "i will do it" | "i'm on it" | "yes, we can" | "no, we can't" | "confirmed"
+        | "可以" | "不可以" | "是的" | "不是" | "没问题" | "已确认" | "我来" | "我来处理"
+        | "我来负责" | "不行" | "我接不了" | "这件事我没法接" | "我没法接" | "我没法接这个任务")
+    {
+        return true;
+    }
+    if [" if ", " maybe", " might ", " not sure", "不确定", "如果", "可能"].iter().any(|part| answer.contains(part)) {
+        return false;
+    }
+    let question = super::question_key(request);
+    let clause = answer.strip_prefix("yes, ").or_else(|| answer.strip_prefix("sure, "))
+        .or_else(|| answer.strip_prefix("好的，")).unwrap_or(&answer);
+    if let Some(rest) = ["i'll ", "i will ", "we'll ", "we will ", "i can't ", "i cannot "]
+        .iter().find_map(|prefix| clause.strip_prefix(prefix))
+    {
+        let Some((verb, object)) = rest.split_once(' ') else { return false };
+        if !work_verb(rest) || !question.split_whitespace().any(|word| word == verb) {
+            return false;
+        }
+        let object = object.strip_prefix("the ").unwrap_or(object);
+        // A shared qualifier such as "pilot" cannot turn "pilot slides" into "pilot quote".
+        let subject = object.split_whitespace()
+            .take_while(|word| !matches!(*word, "by" | "on" | "today" | "tomorrow" | "tonight" | "now" | "later"))
+            .collect::<Vec<_>>().join(" ");
+        return matches!(subject.as_str(), "it" | "them" | "that")
+            || (subject.len() >= 3 && format!(" {question} ").contains(&format!(" {subject} ")));
+    }
+    let Some(rest) = ["我来", "我会", "我今天", "我明天", "我们会", "我不能", "我没法"]
+        .iter().find_map(|prefix| clause.strip_prefix(prefix))
+    else { return false };
+    chinese_work(rest, false) && (question.contains(rest) || rest.strip_prefix('发')
+        .is_some_and(|object| question.contains('发') && question.contains(object)))
+}
+
 #[derive(Clone)]
 pub(crate) struct Turn<'a> {
     pub label: Option<&'a str>,
@@ -308,6 +351,19 @@ impl<'a> Turn<'a> {
             millis: segment.timestamp.timestamp_millis(),
             reference,
         }
+    }
+
+    pub(super) fn responds_to(&self, earlier: &Turn<'_>, question: &str) -> bool {
+        if !work_request(question) {
+            return has_reply(question, self.text);
+        }
+        let distinct = match (earlier.label, self.label) {
+            (Some(a), Some(b)) => !a.trim().is_empty() && !b.trim().is_empty()
+                && a.trim().to_lowercase() != b.trim().to_lowercase(),
+            _ => earlier.channel != self.channel,
+        };
+        distinct && (0..=30_000).contains(&(self.millis - earlier.millis))
+            && work_response(question, self.text)
     }
 
     // Only a short, unfinished opener can extend the next caption. Never infer
@@ -469,12 +525,12 @@ fn rank_category<'a>(
     let paired = matches!(kind, Speech::Replies | Speech::Unanswered);
     let questions = kind == Speech::Questions || paired;
     let matches = question_turns(rows, questions || kind == Speech::Requests).filter_map(|(row, opener, question)| {
-        let Turn { label, reference, text, .. } = row;
-        let reply = if paired {
-            replies.observe(reference.clone(), text)
+        let reply = if paired || kind == Speech::Requests {
+            replies.observe(&row)
         } else {
             None
         };
+        let Turn { label, text, .. } = row;
         if let Some(name) = &speaker
             && label?.trim().to_lowercase() != *name
         {
@@ -493,7 +549,8 @@ fn rank_category<'a>(
         {
             return None;
         }
-        let reply = reply.filter(|(_, answer)| has_reply(&question, answer));
+        let reply = reply.filter(|answer| answer.responds_to(&row, &question));
+        let reference = row.reference;
         if paired && reply.is_some() != (kind == Speech::Replies) {
             return None;
         }
@@ -502,17 +559,27 @@ fn rank_category<'a>(
     let mut hits = Vec::new();
     for ((mut reference, reply, opener, original), mut text) in rank_passages(topic.trim(), matches) {
         // Rank the whole question once but keep every quote independently navigable.
+        let label = match (kind, zh) {
+            (Speech::Requests, true) => "请求",
+            (Speech::Requests, false) => "Request",
+            (_, true) => "问",
+            (_, false) => "Question",
+        };
         if let Some(first) = opener {
-            let label = if zh { "问" } else { "Question" };
             hits.push(format!("{} · {label}\n{}", first.reference, clip(first.text)));
             text = clip(original);
             reference.push_str(if zh { " · 接上句" } else { " · Continued" });
         } else if reply.is_some() {
-            reference.push_str(if zh { " · 问" } else { " · Question" });
+            reference.push_str(&format!(" · {label}"));
         }
         hits.push(format!("{reference}\n{text}"));
-        if let Some((source, answer)) = reply {
-            let a = if zh { "答" } else { "Reply" };
+        if let Some(Turn { reference: source, text: answer, .. }) = reply {
+            let a = match (kind, zh) {
+                (Speech::Requests, true) => "可能的回应",
+                (Speech::Requests, false) => "Possible reply",
+                (_, true) => "答",
+                (_, false) => "Reply",
+            };
             hits.push(format!("{source} · {a}\n{}", clip(answer)));
         }
     }
@@ -854,6 +921,39 @@ mod tests {
             turn.timestamp += chrono::Duration::seconds(10);
         }
         assert_eq!(find(&call, Speech::Questions).len(), 1);
+    }
+
+    #[test]
+    fn request_response_keeps_the_requester_filter_and_separate_evidence() {
+        let find = |kind, who, answer, time| {
+            let turns = [
+                (who, time, "T3", answer),
+                ("Lee", 2_000, "T2", "Um."),
+                ("Sam", 1_000, "T1", "Could you send the pilot quote by Friday?"),
+            ];
+            rank_speech("@Sam: quote", kind, turns.into_iter().map(|(name, millis, id, text)| Turn {
+                label: Some(name), channel: "system_audio", millis, reference: id.into(), text,
+            }), false)
+        };
+        for answer in ["I’ll send it tomorrow.", "I will send the quote.", "I can't take this on."] {
+            for kind in [Speech::Requests, Speech::Replies, Speech::WrapUp] {
+                let hits = find(kind, "Lee", answer, 4_000);
+                assert!(hits.iter().any(|line| line.starts_with("T1") && line.contains("quote")));
+                assert!(hits.iter().any(|line| line.starts_with("T3") && line.ends_with(answer)), "{hits:?}");
+                assert!(!hits.iter().any(|line| line.contains("unanswered")));
+            }
+            assert!(find(Speech::Unanswered, "Lee", answer, 4_000).is_empty());
+        }
+        for (who, answer, time) in [
+            ("Sam", "I'll send it.", 3_000),
+            ("Lee", "I'll send it.", 48_000),
+            ("Lee", "I'll send the pilot slides.", 5_000),
+            ("Lee", "Maybe I will send the quote.", 3_000),
+            ("Lee", "I'll send it if we get approval.", 3_000),
+        ] {
+            assert_eq!(find(Speech::Requests, who, answer, time).len(), 1);
+            assert_eq!(find(Speech::Unanswered, who, answer, time).len(), 1);
+        }
     }
 
     #[test]

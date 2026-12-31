@@ -221,16 +221,14 @@ fn saved_lookup(
                 }).collect();
             // Markdown prints UTC clocks without dates. Unwrap midnight before
             // comparing times, keeping the numbered source lines intact.
-            if minutes.is_some() {
-                let mut day = 0;
-                let mut previous = 0;
-                for turn in &mut lines {
-                    if previous - turn.millis > 12 * 60 * 60 * 1000 {
-                        day += 86_400_000;
-                    }
-                    previous = turn.millis;
-                    turn.millis += day;
+            let mut day = 0;
+            let mut previous = 0;
+            for turn in &mut lines {
+                if previous - turn.millis > 12 * 60 * 60 * 1000 {
+                    day += 86_400_000;
                 }
+                previous = turn.millis;
+                turn.millis += day;
             }
             lines.reverse();
             lines
@@ -1168,6 +1166,34 @@ mod tests {
             let result = run(&dir, &state, &req, &CancelHandle::new()).await.unwrap();
             let hit = &result.followups.last().unwrap().answer;
             assert!(hit.contains("[T3]") && !hit.contains("[T2]"), "{hit}");
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn request_response_cites_the_reply_in_both_saved_formats() {
+        let dir = directory();
+        for json in [true, false] {
+            let mut rec = meeting("请发一下报价单。");
+            rec.speaker_names.insert(rec.segments[0].segment_id.clone(), "Sam".into());
+            let mut reply = rec.segments[0].clone();
+            reply.segment_id = Uuid::new_v4().to_string();
+            reply.timestamp += chrono::Duration::seconds(3);
+            reply.text = if json { "我明天发。" } else { "这件事我没法接。" }.into();
+            rec.speaker_names.insert(reply.segment_id.clone(), "Lee".into());
+            rec.segments.push(reply);
+            let s = Settings { export_json: json, export_markdown: !json, ..Settings::default() };
+            archive::persist_session_in_dir(&dir, &rec, &s, &Default::default());
+            let mut req = request(&rec.session_id, &s);
+            req.fingerprint = open(&dir, &rec.session_id).unwrap().fingerprint;
+            req.action = Action::Ask { scope: Scope::Transcript, question: "/查请求 @Sam：报价".into() };
+            let result = run(&dir, &AppState::new(s), &req, &CancelHandle::new()).await.unwrap();
+            let answer = &result.followups.last().unwrap().answer;
+            for (i, name) in ["Sam", "Lee"].iter().enumerate() {
+                let prefix = format!("[T{}]", i + 1);
+                assert!(answer.split("\n\n").any(|quote| quote.starts_with(&prefix)
+                    && quote.contains(name) && quote.ends_with(&rec.segments[i].text)), "{answer}");
+            }
         }
         fs::remove_dir_all(dir).unwrap();
     }
