@@ -10,6 +10,8 @@ Try a call with synthetic audio on a Mac. Can you record both sides without shar
 
 ## Windows preview
 
+[#147](https://github.com/andrewdeng318/OpenGlance/issues/147) · [Take private notes and highlight a turn](docs/windows.md#private-notes-and-highlights) from the keyboard in the focused Windows overlay.
+
 [#138](https://github.com/andrewdeng318/OpenGlance/issues/138) · [Link a project note on Windows](docs/windows.md#link-a-project-note) and review local changes before replacing the approved text.
 
 [#137](https://github.com/andrewdeng318/OpenGlance/issues/137) · [Import a recording on Windows](docs/windows.md#import-a-recording) and review local transcription before saving a new revision.

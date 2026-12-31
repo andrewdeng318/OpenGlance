@@ -11,6 +11,10 @@ This development target uses the existing OpenGlance desktop views. Start with a
 
 When you switch headsets, check both level meters. A switch can leave a brief gap. The app finishes the previous utterance before processing audio at the new rate. If the new endpoint cannot open after bounded retries, check Windows settings and pause and resume the meeting. Pausing or ending stops further retries.
 
+## Private notes and highlights
+
+Focus the overlay during an active or paused meeting. Press **Ctrl+Shift+N** to open [private notes](guide.md#private-meeting-notes) and **Ctrl+Shift+B** to star the current moment. Press Enter to add a note or Escape to return to the question. These shortcuts work only in the overlay. Close a snapshot preview or dialog first.
+
 ## Voice notes and in-app dictation
 
 Choose **Record** in [Voice notes](guide.md#voice-notes) or use [dictation](guide.md#dictate-a-question) in the composer. These actions use local speech. Neither turns on system playback. If the meeting already uses the microphone, dictation diverts the question from that stream. Otherwise, a new request uses the selected input. For an unavailable microphone, check the device and [Windows desktop microphone access](https://support.microsoft.com/en-us/windows/privacy/turn-on-app-permissions-for-your-microphone-in-windows). OpenGlance cannot change the Windows privacy setting.

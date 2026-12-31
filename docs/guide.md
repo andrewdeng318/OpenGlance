@@ -136,7 +136,7 @@ In new JSON reviews, a transcript reference such as [T3] links to the correspond
 
 ## Private meeting notes
 
-During an active or paused meeting, select **Note** or press **⌘⌥N** in the focused overlay. Type a note and choose **Add** or press Return. Choose **☆** or press **⌘⌥B** to mark the current time without sending a question. The marker links to the latest visible transcript turn. **‹ AI** returns to your question draft. Record a note before ending the meeting. Drafts are temporary.
+During an active or paused meeting, select **Note** in the focused overlay, or press **⌘⌥N** on macOS or **Ctrl+Shift+N** on Windows. Type a note and choose **Add** or press Return. To mark the current time without sending a question, choose **☆** or press **⌘⌥B** on macOS or **Ctrl+Shift+B** on Windows. The marker links to the latest visible transcript turn. **‹ AI** returns to your question draft. Record a note before ending the meeting. Drafts are temporary.
 
 Save the meeting to keep its notes locally. In the saved meeting, select a time link to revisit the turn if a structured transcript was saved. A missing turn or Markdown-only archive shows the time without a link. After the meeting, edit a row and choose **Save**, or confirm deletion. Check **Include in preview** and save to display a personal addition alongside the recap. These unverified additions survive recap regeneration and never enter model input, shared summaries, project briefs, archive mirrors or agent tools.
 

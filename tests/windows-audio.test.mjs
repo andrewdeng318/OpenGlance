@@ -23,3 +23,43 @@ test('Windows settings separate input and render endpoints and omit Mac capture 
   assert.match(html, /WASAPI/);
   assert.doesNotMatch(html, /screen_capture_kit|call-enabled/);
 });
+
+test('focused overlay uses Windows and Mac note shortcuts without interrupting input or prompts', () => {
+  const source = readFileSync(new URL('../src/overlay.ts', import.meta.url), 'utf8');
+  const start = source.indexOf("document.addEventListener('keydown'");
+  const handler = source.slice(start, source.indexOf("root.addEventListener('mousedown'", start));
+  const state = {snapshot: {wasapi: true}};
+  const actions = [];
+  let keydown, dialog = false;
+  const document = {
+    addEventListener: (_, listener) => { keydown = listener; },
+    getElementById: id => id === 'ov-write-note',
+    querySelector: () => dialog,
+  };
+  runInNewContext(ts.transpile(handler, {target: ts.ScriptTarget.ES2022}), {
+    state, document, writingNote: false,
+    toggleNotes: open => actions.push(open && 'note'),
+    recordNote: star => actions.push(star && 'star'),
+  });
+  const win = {ctrlKey: true, shiftKey: true};
+  const mac = {metaKey: true, altKey: true};
+  const press = (code, keys) => keydown({code, ...keys, preventDefault() {}});
+  press('KeyN', win);
+  press('KeyB', win);
+  for (const flag of ['isComposing', 'repeat', 'altKey']) press('KeyB', {...win, [flag]: true});
+  for (const flag of ['pendingSnapshot', 'endPrompt']) {
+    state[flag] = {};
+    press('KeyN', win);
+    state[flag] = null;
+  }
+  dialog = true;
+  press('KeyB', win);
+  dialog = false;
+  press('KeyB', mac);
+  assert.deepEqual(actions, ['note', 'star']);
+  state.snapshot.wasapi = false;
+  press('KeyB', win);
+  press('KeyN', mac);
+  press('KeyB', mac);
+  assert.deepEqual(actions, ['note', 'star', 'note', 'star']);
+});
