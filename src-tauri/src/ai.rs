@@ -1081,6 +1081,8 @@ fn incomplete_turn(text: &str, key: &str) -> bool {
 
 pub(crate) struct PendingAuto {
     ctx: AutoAnswerContext,
+    // Runtime-only (speaker epoch, provisional number) while the question is incomplete.
+    speaker: Option<(u32, u8)>,
     question: String,
     received: Instant,
 }
@@ -1106,9 +1108,15 @@ pub(crate) fn queue_auto_answer(
     let now = Instant::now();
     let text = seg.text.trim();
     let mut question = text.to_owned();
+    // Pending and overlapping matches cannot establish continuity. Do not wait for a match
+    // or use a late result to trigger an answer.
+    let live = guard.current_session.as_ref().map(|s| &s.live_speakers).filter(|s| s.enabled);
+    let speaker = live.and_then(|s| s.hints.get(&seg.segment_id).map(|&id| (s.epoch, id)));
+    let can_join = live.is_none() || speaker.is_some();
     // Keep only the unfinished part of this turn, never replay transcript history.
     let previous = guard.partial_turn.take().filter(|first| {
-        first.received.elapsed() < Duration::from_secs(6)
+        can_join && first.speaker == speaker
+            && first.received.elapsed() < Duration::from_secs(6)
             && first.ctx.expected_session_id == session_id
             && first.ctx.channel == ctx.channel
             && Arc::ptr_eq(&first.ctx.stop_flag, &ctx.stop_flag)
@@ -1139,10 +1147,10 @@ pub(crate) fn queue_auto_answer(
             started = Some(first.received);
         }
         if incomplete_turn(text, &key) {
-            if question.len() <= 1024 && (starts_turn || started.is_some()) {
+            if can_join && question.len() <= 1024 && (starts_turn || started.is_some()) {
                 guard.latest_auto_at = Some(seg.timestamp);
                 // A second pause must not restart the original six-second window.
-                guard.partial_turn = Some(PendingAuto { ctx, question, received: started.unwrap_or(now) });
+                guard.partial_turn = Some(PendingAuto { ctx, speaker, question, received: started.unwrap_or(now) });
             }
             return false;
         }
@@ -1162,6 +1170,7 @@ pub(crate) fn queue_auto_answer(
     guard.latest_auto_at = Some(seg.timestamp);
     let pending = PendingAuto {
         ctx,
+        speaker: None,
         question,
         received: now,
     };
@@ -2165,6 +2174,51 @@ mod tests {
         assert_eq!(question_key("什么时候上线？"), question_key("什么时候上线。"));
         assert_ne!(question_key("Why C++?"), question_key("Why C#?"));
         assert_ne!(question_key("Is it 1.2?"), question_key("Is it 12?"));
+    }
+
+    #[tokio::test]
+    async fn automatic_questions_observe_same_input_speaker_boundaries() {
+        let state = AppState::new(Settings::default());
+        let mut g = state.inner.lock().await;
+        let mut session = crate::state::SessionRecord::new(ModelMode::Local);
+        let sid = session.session_id.clone();
+        session.template = Some(serde_json::from_value(serde_json::json!({
+            "id":"interview","name":"Interview","source":"system_audio","trigger":"question",
+            "sections":["Evidence"],"manual":false,"ephemeral":false,"cloud":false
+        })).unwrap());
+        session.live_speakers.enabled = true;
+        g.current_session = Some(session);
+        g.settings.auto_answer = true;
+        g.settings.auto_answer_source = AutoAnswerSource::SystemAudio;
+        g.session_phase = SessionPhase::Active;
+        let flag = Arc::new(AtomicBool::new(false));
+        g.mic_stop_flags.insert("system_audio".into(), flag.clone());
+        let send = |g: &mut crate::state::RuntimeInner, id: &str, text: &str, frame: u8| {
+            let seg = TranscriptSegment {
+                segment_id: id.into(), timestamp: Utc::now(),
+                channel: "system_audio".into(), text: text.into(),
+            };
+            let session = g.current_session.as_mut().unwrap();
+            crate::speakers::apply_frame_match(session, id, 1, 0, 800, &[frame; 10]);
+            queue_auto_answer(g, &seg, &sid, flag.clone())
+        };
+        for next in [2, 5, 0] {
+            assert!(!send(&mut g, "a", "Could you describe,", 1));
+            assert!(g.partial_turn.is_some());
+            assert!(!send(&mut g, "b", "the mobile client", next), "frame {next}");
+            assert!(g.partial_turn.is_none() && g.pending_auto.is_none());
+        }
+        assert!(!send(&mut g, "c", "Could you describe,", 1));
+        assert!(send(&mut g, "d", "the mobile client", 1));
+        assert_eq!(g.pending_auto.take().unwrap().question, "Could you describe the mobile client");
+
+        assert!(!send(&mut g, "e", "How many", 1));
+        g.current_session.as_mut().unwrap().live_speakers.epoch += 1;
+        assert!(!send(&mut g, "f", "teams can join", 1));
+        assert!(!send(&mut g, "g", "How many", 0));
+        assert!(g.partial_turn.is_none());
+        assert!(send(&mut g, "h", "Who owns the pilot?", 0));
+        assert_eq!(g.pending_auto.take().unwrap().question, "Who owns the pilot?");
     }
 
     #[tokio::test]

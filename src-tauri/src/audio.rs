@@ -1211,6 +1211,17 @@ async fn maybe_transcribe_chunk(
             timestamp: turn_start,
         };
         if matches!(dedup, DedupOutcome::Suppress) { continue; }
+        // Match before joining question fragments. Never allocate a label for a discarded echo.
+        let (hint, overlap) = if !matches!(dedup, DedupOutcome::SuppressKeepAutoAnswer)
+            && let (Some(frames), Some(slot)) = (&diarizer_frames, src_slot)
+            && let Some(session) = guard.current_session.as_mut()
+            && session.live_speakers.enabled
+            && diarizer_epoch == Some(session.live_speakers.epoch)
+        {
+            crate::speakers::apply_frame_match(session, &seg.segment_id, slot, turn.offset, end_ms, frames)
+        } else {
+            (None, false)
+        };
         // Split speakers cannot share a question, even when only the preferred input triggers it.
         if split { guard.partial_turn = None; }
         start_answer |= crate::ai::queue_auto_answer(&mut guard, &seg, &expected_session_id, stop_flag.clone());
@@ -1223,14 +1234,6 @@ async fn maybe_transcribe_chunk(
         if corrected != seg.text {
             session.original_speech.insert(seg.segment_id.clone(), std::mem::replace(&mut seg.text, corrected));
         }
-        let (hint, overlap) = if let (Some(frames), Some(slot)) = (&diarizer_frames, src_slot)
-            && session.live_speakers.enabled
-            && diarizer_epoch == Some(session.live_speakers.epoch)
-        {
-            crate::speakers::apply_frame_match(session, &seg.segment_id, slot, turn.offset, end_ms, frames)
-        } else {
-            (None, false)
-        };
         if pending_diarizer.is_some() {
             deferred_turns.push((seg.segment_id.clone(), turn.offset, end_ms));
         }

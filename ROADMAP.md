@@ -18,7 +18,7 @@ Try a call with synthetic audio on a Mac. Can you record both sides without shar
 
 ## Call reminders
 
-[#130](https://github.com/andrewdeng318/OpenGlance/issues/130) · [Automatic answers](docs/guide.md#automatic-answers) can keep one question together across several pauses in a template meeting. The original captions stay separate. [#165](https://github.com/andrewdeng318/OpenGlance/issues/165) recognizes direct questions about quantity, timing, ownership and interview experience when captions omit the question mark. Live call verification is pending.
+[#130](https://github.com/andrewdeng318/OpenGlance/issues/130) · [Automatic answers](docs/guide.md#automatic-answers) can keep one question together across several pauses in a template meeting. The original captions stay separate. [#184](https://github.com/andrewdeng318/OpenGlance/issues/184) drops an unfinished phrase when a speaker changes or the match is unclear on a shared input with live speaker suggestions enabled. [#165](https://github.com/andrewdeng318/OpenGlance/issues/165) recognizes direct questions about quantity, timing, ownership and interview experience when captions omit the question mark. Live call verification is pending.
 
 [#86](https://github.com/andrewdeng318/OpenGlance/issues/86) · [Keep speaker labels through one meeting](docs/guide.md#live-speakers) on macOS 14 or later. Provisional numbers stay out of the archive until confirmed, and macOS 13 or a missing local model keeps the normal transcript. [#43](https://github.com/andrewdeng318/OpenGlance/issues/43) covers review on a shared input.
 
