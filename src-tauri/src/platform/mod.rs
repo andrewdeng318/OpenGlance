@@ -22,14 +22,24 @@ pub(crate) mod endpoints;
 mod import;
 pub(crate) use import::decode_audio;
 
-#[cfg(target_os = "macos")]
+#[cfg(windows)]
+mod windows_note;
+
+#[cfg(any(windows, target_os = "macos"))]
 pub(crate) fn read_note(path: &std::path::Path, limit: usize) -> Result<String, String> {
-    use std::{fs::OpenOptions, io::Read, os::unix::fs::OpenOptionsExt};
-    // Darwin fcntl.h. Reject symlinks in every component, including on a later refresh.
-    const O_NOFOLLOW_ANY: i32 = 0x20000000;
-    const O_NONBLOCK: i32 = 0x00000004;
-    let file = OpenOptions::new().read(true).custom_flags(O_NOFOLLOW_ANY | O_NONBLOCK)
-        .open(path).map_err(|_| "note")?;
+    use std::io::Read;
+
+    #[cfg(windows)]
+    let file = windows_note::open(path).map_err(|_| "note")?;
+    #[cfg(target_os = "macos")]
+    let file = {
+        use std::{fs::OpenOptions, os::unix::fs::OpenOptionsExt};
+        // Darwin fcntl.h. Reject symlinks in every component, including on a later refresh.
+        const O_NOFOLLOW_ANY: i32 = 0x20000000;
+        const O_NONBLOCK: i32 = 0x00000004;
+        OpenOptions::new().read(true).custom_flags(O_NOFOLLOW_ANY | O_NONBLOCK)
+            .open(path).map_err(|_| "note")?
+    };
     let meta = file.metadata().map_err(|_| "note")?;
     if !meta.is_file() || meta.len() > limit as u64 { return Err("note".into()); }
     let mut text = String::new();
@@ -38,7 +48,7 @@ pub(crate) fn read_note(path: &std::path::Path, limit: usize) -> Result<String, 
     Ok(text)
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(windows, target_os = "macos")))]
 pub(crate) fn read_note(_: &std::path::Path, _: usize) -> Result<String, String> {
     Err("note".into())
 }

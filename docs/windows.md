@@ -19,6 +19,14 @@ Open **Archive & Privacy → Import audio** outside a meeting. Choose a local WA
 
 The reader mixes channels to mono and converts to 16 kHz in memory. It leaves the original untouched and starts neither capture nor transcription. Check the local speech destination, then [transcribe and review the recording](guide.md#import-a-recording). Saving another pass creates a separate record. The Windows job checks a generated stereo WAV and the saved revision workflow. The interactive picker and a live speech service still need release verification.
 
+## Link a project note
+
+Choose **Materials → Add source → Choose note** and select a local Markdown brief. Use **Choose synced file** for a regular file already available locally under a provider label. [Compare and approve changes](project-sources.md#obsidian-and-markdown) before using them in a meeting. **Revoke** drops the project copy and leaves the original file in place.
+
+Select a UTF-8 file up to 200 KB on a local fixed or removable drive. Network shares, mapped network drives, alternate streams, symbolic links, directory junctions and cloud placeholders are unsupported. Some sync clients mark even downloaded files or folders as reparse points. In that case, save a separate ordinary local copy and select it. Updating the original will not change that copy.
+
+The Windows job exercises temporary project notes, provider labels, approval, refresh, removal and a folder replaced by a junction. Native picker interaction and specific sync clients still need manual verification.
+
 ## Build and verify
 
 Use a Windows x64 development machine with the Tauri prerequisites, WebView2, stable Rust, Node 24 and pnpm 11.0.3. Run in Git Bash from the repository root.
@@ -34,4 +42,4 @@ For acceptance, install in an isolated test profile, then record a fictional two
 
 ## Limits
 
-No local Unix socket grants for the brief CLI, macOS-only calendar, app reminders, single-window snapshots, linked file notes, Core ML speaker helper or automatic input switching. Overlay protection depends on the capture client. Keep sensitive windows out of shared content. The runner check does not establish audio routing or interactive desktop behavior on a user device.
+No local Unix socket grants for the brief CLI, macOS-only calendar, app reminders, single-window snapshots, Core ML speaker helper or automatic input switching. Overlay protection depends on the capture client. Keep sensitive windows out of shared content. The runner check does not establish audio routing or interactive desktop behavior on a user device.
