@@ -114,6 +114,11 @@ fn project_lines(body: &str, series: bool, tasks: bool) -> impl Iterator<Item = 
     })
 }
 
+static GROUPS: std::sync::LazyLock<Vec<Vec<&str>>> = std::sync::LazyLock::new(|| {
+    serde_json::from_str(include_str!("../../../src/lib/evidence-concepts.json"))
+        .expect("valid built-in meeting vocabulary")
+});
+
 struct ExcerptTerms {
     words: BTreeSet<String>,
     concepts: BTreeSet<usize>,
@@ -121,10 +126,6 @@ struct ExcerptTerms {
 
 impl ExcerptTerms {
     fn from_text(text: &str) -> Self {
-        static GROUPS: std::sync::LazyLock<Vec<Vec<&str>>> = std::sync::LazyLock::new(|| {
-            serde_json::from_str(include_str!("../../../src/lib/evidence-concepts.json"))
-                .expect("valid built-in meeting vocabulary")
-        });
         let words = topic_terms(text);
         let lower = text.to_ascii_lowercase();
         let matches = |term: &&str| {
@@ -143,6 +144,13 @@ impl ExcerptTerms {
             .filter_map(|(i, group)| group.iter().any(matches).then_some(i))
             .collect();
         Self { words, concepts }
+    }
+
+    fn hint_subjects(&self) -> BTreeSet<usize> {
+        // A date, change verb or approval alone cannot identify the work being discussed.
+        self.concepts.iter().copied().filter(|&i| {
+            matches!(GROUPS[i].first(), Some(&"pilot" | &"release" | &"budget"))
+        }).collect()
     }
 
     fn score(&self, other: &Self) -> usize {
@@ -309,6 +317,7 @@ struct ProjectLine {
     open: bool,
     markers: BTreeSet<String>,
     terms: BTreeSet<String>,
+    subjects: BTreeSet<usize>,
 }
 
 const STOP_WORDS: &[&str] = &[
@@ -709,10 +718,12 @@ fn collect_project_lines(guard: &RuntimeInner) -> Vec<ProjectLine> {
             }
             doc_lines += 1;
             let quote = clip(raw);
+            let terms = ExcerptTerms::from_text(raw);
             out.push(ProjectLine {
                 title: clip(title),
                 markers: extract_markers(raw),
-                terms: topic_terms(raw),
+                subjects: terms.hint_subjects(),
+                terms: terms.words,
                 quote,
                 decision,
                 open,
@@ -731,6 +742,22 @@ fn collect_project_lines(guard: &RuntimeInner) -> Vec<ProjectLine> {
 
 fn overlap_score(a: &BTreeSet<String>, b: &BTreeSet<String>) -> usize {
     a.intersection(b).count()
+}
+
+// A vocabulary match can suggest a source only when a single line covers
+// the whole subject. Prefer the existing literal matches whenever available.
+fn related_line<'a>(
+    caption: &str,
+    project: &'a [ProjectLine],
+    eligible: impl Fn(&ProjectLine) -> bool,
+) -> Option<&'a ProjectLine> {
+    let subjects = ExcerptTerms::from_text(caption).hint_subjects();
+    if subjects.is_empty() {
+        return None;
+    }
+    let mut matches = project.iter().filter(|p| subjects.is_subset(&p.subjects) && eligible(p));
+    let first = matches.next()?;
+    matches.next().is_none().then_some(first)
 }
 
 fn marker_conflict(call: &BTreeSet<String>, src: &BTreeSet<String>) -> bool {
@@ -825,7 +852,11 @@ pub(crate) fn suggestions(
                         Some((score, p))
                     })
                     .max_by_key(|(score, _)| *score);
-                if let Some((_, src)) = matched {
+                let source = matched.map(|(_, p)| p).or_else(|| {
+                    related_line(&row.text, &project, |p| p.decision)
+                        .filter(|p| marker_conflict(&call_markers, &p.markers))
+                });
+                if let Some(src) = source {
                     let id = fingerprint(&["contradiction", &src.title, &src.quote, &call_quote]);
                     if push_unique(
                         &mut contradictions,
@@ -856,7 +887,8 @@ pub(crate) fn suggestions(
                     })
                     .max_by_key(|(score, _)| *score);
                 let strong = matched.is_some_and(|(score, p)| p.decision && score >= 4);
-                let matched = matched.map(|(_, p)| p);
+                let matched = matched.map(|(_, p)| p)
+                    .or_else(|| related_line(&row.text, &project, |_| true));
                 let id = fingerprint(&[
                     "objection",
                     matched.map(|p| p.title.as_str()).unwrap_or(""),
@@ -900,6 +932,8 @@ pub(crate) fn suggestions(
                 })
                 .max_by_key(|(score, _)| *score)
                 .map(|(_, p)| p);
+            let uncertain = matched.is_none();
+            let matched = matched.or_else(|| related_line(&row.text, &project, |_| true));
             let id = fingerprint(&[
                 "open_question",
                 matched.map(|p| p.title.as_str()).unwrap_or(""),
@@ -916,7 +950,7 @@ pub(crate) fn suggestions(
                     call_quote: Some(call_quote),
                     source_ref: matched.map(|p| p.title.clone()),
                     source_quote: matched.map(|p| p.quote.clone()),
-                    uncertain: matched.is_none(),
+                    uncertain,
                 },
             );
         }
@@ -1083,6 +1117,54 @@ mod tests {
         let body = "## Current decisions\n- Need to exclude [M1]\n## Open work and questions\n- Demo not done [M2]";
         let lines: Vec<_> = project_lines(body, true, true).collect();
         assert_eq!(lines, [(4, "- Demo not done [M2]")]);
+    }
+
+    #[tokio::test]
+    async fn bilingual_hints_keep_original_quotes_and_require_a_matching_topic() {
+        let state = AppState::new(Settings::default());
+        let mut guard = state.inner.lock().await;
+        let mut session = SessionRecord::new(ModelMode::Local);
+        let now = session.started_at + Duration::minutes(1);
+        session.segments.push(TranscriptSegment {
+            timestamp: now - Duration::seconds(2),
+            channel: "system_audio".into(),
+            text: String::new(),
+            segment_id: "example".into(),
+        });
+        guard.session_phase = SessionPhase::Active;
+        guard.current_session = Some(session);
+        guard.mounted_context = Some(MountedContext {
+            parts: vec![],
+            source_ids: vec![],
+            in_flight: Default::default(),
+            pack_id: "p1".into(),
+            pack_updated_at: "r1".into(),
+            title: "Brief".into(),
+            source_label: "text".into(),
+            content: "## Decisions\n- Launch scheduled for 2027-01-12 [M1]\n## 待办与待确认问题\n- 核对试点预算 [M2]\n- 确认差旅预算 [M3]".into(),
+            estimated_tokens: 40,
+            redacted_count: 0,
+            allow_auto_answer: false,
+            cloud_consent_destination: None,
+        });
+        let scope = QuestionScope::current(&guard);
+        for (caption, expected) in [
+            ("上线改到 2027-01-25", Some("- Launch scheduled for 2027-01-12 [M1]")),
+            ("Who will check the pilot budget?", Some("- 核对试点预算 [M2]")),
+            ("I am worried about the pilot budget.", Some("- 核对试点预算 [M2]")),
+            ("确认培训日期改到 2027-02-10", None),
+            ("上线日期是 2027-01-12", None),
+            ("Who will check the budget?", None),
+        ] {
+            guard.current_session.as_mut().unwrap().segments[0].text = caption.into();
+            let hints = suggestions(&guard, &scope, true, &HashSet::new(), now).unwrap();
+            let hit = hints.iter().find(|h| h.call_quote.as_deref() == Some(caption));
+            assert_eq!(hit.and_then(|h| h.source_quote.as_deref()), expected, "{caption}");
+            if let Some(hit) = hit {
+                assert_eq!(hit.source_ref.as_deref(), expected.map(|_| "Brief"));
+                assert!(hit.uncertain);
+            }
+        }
     }
 
     #[tokio::test]

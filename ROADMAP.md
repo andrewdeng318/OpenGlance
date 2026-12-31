@@ -26,6 +26,8 @@ Try a call with synthetic audio on a Mac. Can you record both sides without shar
 
 [#140](https://github.com/andrewdeng318/OpenGlance/issues/140) · [Search attached materials during a call](docs/live-catch-up.md#search-attached-materials) with `/find`. Compare up to three local excerpts with their titles and line numbers, even when the transcript is off.
 
+[#152](https://github.com/andrewdeng318/OpenGlance/issues/152) · [Match bilingual hints](docs/live-catch-up.md#opt-in-proactive-hints) about pilots, launches and budgets to an attached decision or open question with the original quotes in each language.
+
 [#133](https://github.com/andrewdeng318/OpenGlance/issues/133) · [Match a follow-up to the conversation](docs/live-catch-up.md#match-a-follow-up-to-the-conversation) using the latest included caption and a locally matched excerpt with its attached title and line number. Common topics match across English and Chinese.
 
 [#38](https://github.com/andrewdeng318/OpenGlance/issues/38) · [Use the in-call shortcuts](docs/live-catch-up.md) for a five-minute recap, a suggested question or open actions with separate call and project excerpts.
