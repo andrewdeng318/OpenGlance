@@ -168,7 +168,7 @@ fn decision(text: &str) -> bool {
 }
 
 // Look for a first-person offer to act. Quoting it never assigns work or infers progress.
-fn promise(text: &str) -> bool {
+pub(super) fn promise(text: &str) -> bool {
     if text.contains(['?', '？']) || super::should_auto_answer(text) {
         return false;
     }

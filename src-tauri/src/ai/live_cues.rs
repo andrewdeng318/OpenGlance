@@ -67,6 +67,25 @@ fn action(text: &str) -> bool {
     .any(|term| text.contains(term))
 }
 
+// Spoken offers and task cues are candidates only. Attached checklists use
+// their own status and heading rules, even when a line is phrased as a question.
+fn spoken_action(text: &str) -> bool {
+    if closed(text) {
+        return false;
+    }
+    if !action(text) {
+        return super::lookup::promise(text);
+    }
+    let lower = text.to_ascii_lowercase().replace('’', "'");
+    !super::should_auto_answer(text)
+        && ![
+            "will not ", "won't ", "don't need to ", "do not need to ", "no need to ",
+            "不需要", "无需", "不用", "不负责", "不会负责", "不会跟进", "不再跟进",
+        ]
+        .iter()
+        .any(|term| lower.contains(term))
+}
+
 fn closed(text: &str) -> bool {
     let text = text.to_lowercase();
     if ["[x]", "已完成", "已取消", "不再需要"]
@@ -289,7 +308,7 @@ pub(crate) fn cues(
             .collect();
         recent.sort_by_key(|s| std::cmp::Reverse(s.timestamp));
         for row in recent {
-            if tasks && (!action(&row.text) || closed(&row.text)) {
+            if tasks && !spoken_action(&row.text) {
                 continue;
             }
             let elapsed = (row.timestamp - session.started_at).num_seconds();
@@ -1056,6 +1075,11 @@ mod tests {
         for (age, text) in [
             (301, "Need to exclude"),
             (12, "We need to get the demo done by Friday"),
+            (11, "I’ll send the pilot budget."),
+            (10, "我来整理试点反馈。"),
+            (9, "Who will send it?"),
+            (8, "谁负责预算？"),
+            (7, "I will not send it."),
             (6, "The action item is done"),
             (5, "We completed the action item"),
             (3, "待办已完成"),
@@ -1085,9 +1109,14 @@ mod tests {
         });
         let scope = QuestionScope::current(&guard);
         let both = cues(&guard, &scope, true, true, now).unwrap();
-        assert_eq!(both.len(), 2);
-        assert_eq!(both[0].reference, "09:48");
-        assert_eq!(both[1].reference, "Plan r3");
+        assert_eq!(both.len(), 4);
+        assert_eq!(both[0].quote, "我来整理试点反馈。");
+        assert_eq!(both[1].quote, "I’ll send the pilot budget.");
+        assert_eq!(both[2].reference, "09:48");
+        assert_eq!(both[3].reference, "Plan r3");
+        let tasks = cues(&guard, &scope, false, true, now).unwrap();
+        assert_eq!(tasks.len(), 1);
+        assert_eq!(tasks[0].quote, "- [ ] Review changes");
         let project = cues(&guard, &scope, false, false, now).unwrap();
         assert_eq!(project.len(), 1);
         assert!(project[0].project);

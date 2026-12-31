@@ -9,7 +9,9 @@ Use the buttons below the transcript divider in an active or paused meeting. The
 | Open actions | Recent action phrases and selected task lines, including open work from the attached brief | Local candidates for review. Check the owner, date and completion status. |
 | Hints | Recent call turns (when **Transcript** is enabled) and approved decision or open-work lines from mounted materials | Local rule matching only (off by default per meeting). Verify every quote. |
 
-**Open actions** shows up to three excerpts per source group. Call times are offsets from the meeting start. Turning off **Transcript** clears the local result and leaves only attached material available. Choose the active shortcut again to return to the previous answer. These tools do not search the archive, infer missing commitments or modify the task list.
+**Open actions** shows up to three excerpts per source group. For the last five minutes of speech it checks task phrases and the same first-person offers as [`/promises`](#check-spoken-commitments), such as “I’ll send the budget” or “我来整理试点反馈”. It skips direct questions, common refusals and explicit completions. Check the original words and time before treating an offer as assigned work.
+
+Call times are offsets from the meeting start. Turning off **Transcript** clears the local result and leaves only attached material available. Choose the active shortcut again to return to the previous answer. These tools do not search the archive, infer missing commitments or modify the task list.
 
 ## Match a follow-up to the conversation
 
