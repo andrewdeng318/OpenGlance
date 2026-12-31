@@ -54,8 +54,9 @@ test('agenda draft supports edit, add, dismiss, bounds, and scoped carryover wit
       { key: 'open', text: 'Check progress and ownership: Assign owner' },
     ],
   };
-  assert.equal(matchReason(true, en), 'Exact title match');
-  assert.equal(matchReason(false, en), 'Title contains project name');
+  assert.equal(matchReason({exact:true, previous:false}, en), 'Exact title match');
+  assert.equal(matchReason({exact:false, previous:true}, en), 'Matches a linked meeting title');
+  assert.equal(matchReason({exact:false, previous:false}, en), 'Title contains project name');
   const initial = createAgendaDraft(brief);
   const edited = updateAgendaDraftItem(initial, initial[0].id, 'Private reworded topic');
   assert.equal(brief.agenda[0].text, 'Resolve disagreement: Scope split');

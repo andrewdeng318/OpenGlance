@@ -65,6 +65,33 @@ test('meeting titles suggest one literal project without guessing between custom
   assert.equal(projectCandidates('Northeast', projects).length, 0);
 });
 
+test('recurring invitations use whole linked titles and keep every matching project separate', () => {
+  const { projectCandidates, indexProjects } = load('project-match');
+  const projects = { north:'North', south:'南区' };
+  const history = {
+    titles:{ first:'Delivery review', second:'Ｄｅｌｉｖｅｒｙ    review', other:'交付例会', orphan:'Missing' },
+    members:{ first:'north', second:'north', other:'south' },
+  };
+  const find = title => projectCandidates(title, projects, indexProjects({series:projects, ...history}).byTitle);
+  const hits = find(' DELIVERY review ');
+  assert.equal(hits.length, 1);
+  assert.equal(hits[0].id, 'north');
+  assert.equal(hits[0].previous, true);
+  assert.equal(find('交付例会')[0].id, 'south');
+  for (const query of ['Delivery', 'Delivery review 2', 'Missing', '']) assert.equal(find(query).length, 0);
+
+  history.members.second = 'south';
+  assert.deepEqual(Array.from(find('Delivery review'), hit => hit.id), ['north','south']);
+  delete history.members.first;
+  assert.deepEqual(Array.from(find('Delivery review'), hit => hit.id), ['south']);
+  history.titles.second = 'North weekly';
+  assert.deepEqual(Array.from(find('North weekly'), hit => hit.id), ['north','south']);
+  history.members.second = 'north';
+  const direct = find('North weekly');
+  assert.equal(direct.length, 1);
+  assert.equal(direct[0].previous, false);
+});
+
 test('brief review keeps the last decision when a conflict is declined and excludes unchanged claims', () => {
   const { briefUpdates, reviewedUpdate } = load('brief-updates');
   const data = { items:['original','conflict','task','unchanged','uncertain'].map(key=>({key,sources:[]})),

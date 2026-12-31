@@ -13,7 +13,8 @@ export interface AgendaDraftItem {
 export const MAX_AGENDA_ITEMS = 12;
 export const MAX_AGENDA_TEXT = 200;
 
-export function matchReason(exact: boolean, tr: Translate) {
+export function matchReason({exact, previous}: {exact: boolean; previous: boolean}, tr: Translate) {
+  if (previous) return tr('与已关联的会议同名', 'Matches a linked meeting title');
   return exact
     ? tr('标题与项目名完全一致', 'Exact title match')
     : tr('标题包含项目名', 'Title contains project name');

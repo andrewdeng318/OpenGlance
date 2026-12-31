@@ -30,6 +30,8 @@ Try a call with synthetic audio on a Mac. Can you record both sides without shar
 
 [#88](https://github.com/andrewdeng318/OpenGlance/issues/88) · [Upcoming meeting brief](docs/meeting-series.md#prepare-from-calendar). Match project names locally with explicit choice on ambiguity, show bounded attendee display names locally, inspect dated approved decisions/commitments with verified citations, and edit or dismiss a private suggested agenda without auto-attaching, joining, recording, or uploading. Live macOS EventKit verification stays batched for release.
 
+[#177](https://github.com/andrewdeng318/OpenGlance/issues/177) · [Recognize a recurring meeting](docs/meeting-series.md#prepare-from-calendar) by a previously linked title in Calendar or manual preparation. Keep same-titled projects separate and wait for an explicit choice before showing a brief.
+
 [#153](https://github.com/andrewdeng318/OpenGlance/issues/153) · [Calendar agenda priorities](docs/meeting-series.md#prepare-from-calendar). Surface blocked and overdue work with its owner, due date and reason in the local preview. Suggest one topic per tracked task and use the latest repeated note to leave room for other work.
 
 [#44](https://github.com/andrewdeng318/OpenGlance/issues/44) · [Prepare from Calendar](docs/meeting-series.md#prepare-from-calendar) with an on-demand event picker, a checked joining link and a separate recording action.
