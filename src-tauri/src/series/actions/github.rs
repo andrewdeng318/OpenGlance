@@ -36,6 +36,7 @@ enum Operation {
         body: String,
         reference: Uuid,
     },
+    Find,
     Refresh {
         number: u64,
     },
@@ -153,6 +154,9 @@ impl SyncRequest {
                 self.persist(dir, None, Some(pending.clone()))?;
                 Ok((pending, Some(json!({"title":title,"body":body}))))
             }
+            (Operation::Find, Some(link)) if link.repo == self.repo && link.number.is_none() => {
+                Ok((link.clone(), None))
+            }
             (Operation::Refresh { number }, Some(link))
                 if link.repo == self.repo
                     && *number > 0
@@ -162,6 +166,16 @@ impl SyncRequest {
             }
             _ => Err("stale".into()),
         }
+    }
+}
+
+fn unique_match(search: &Value) -> Result<&Value, String> {
+    if search["incomplete_results"] != false || search["total_count"] != 1 {
+        return Err("unresolved".into());
+    }
+    match search["items"].as_array().map(Vec::as_slice) {
+        Some([issue]) => Ok(issue),
+        _ => Err("unresolved".into()),
     }
 }
 
@@ -181,6 +195,19 @@ async fn send(
     let path = format!("{api}/repos/{}/issues", link.repo);
     let (builder, expected, status) = match (&req.operation, payload) {
         (Operation::Create { .. }, Some(body)) => (client.post(path).json(&body), None, 201),
+        (Operation::Find, None) if link.number.is_none() => {
+            let query = format!(
+                r#"repo:{} is:issue in:body "{}""#,
+                link.repo, link.reference
+            );
+            (
+                client
+                    .get(format!("{api}/search/issues"))
+                    .query(&[("q", query.as_str()), ("per_page", "2")]),
+                None,
+                200,
+            )
+        }
         (Operation::Refresh { number }, None) => {
             (client.get(format!("{path}/{number}")), Some(*number), 200)
         }
@@ -204,7 +231,12 @@ async fn send(
         }
         bytes.extend_from_slice(&part);
     }
-    let issue: Value = serde_json::from_slice(&bytes).map_err(|_| "network")?;
+    let data: Value = serde_json::from_slice(&bytes).map_err(|_| "network")?;
+    let issue = if matches!(req.operation, Operation::Find) {
+        unique_match(&data)?
+    } else {
+        &data
+    };
     let number = issue["number"]
         .as_u64()
         .filter(|n| *n > 0)
@@ -284,6 +316,19 @@ mod tests {
         io::{BufRead, BufReader, Read, Write},
         net::TcpListener,
     };
+
+    #[test]
+    fn incomplete_or_ambiguous_search_does_not_establish_a_link() {
+        for (incomplete, count) in [(true, 1), (false, 2), (false, 0)] {
+            assert!(
+                unique_match(&json!({
+                    "incomplete_results": incomplete, "total_count": count,
+                    "items": [{"number": 42}]
+                }))
+                .is_err()
+            );
+        }
+    }
 
     #[tokio::test]
     async fn saved_action_posts_once_then_recovers_and_refreshes_without_overwriting() {
@@ -371,11 +416,26 @@ mod tests {
                 let mut reader = BufReader::new(&socket);
                 let mut line = String::new();
                 reader.read_line(&mut line).unwrap();
-                assert!(line.starts_with(if i == 0 {
-                    "POST /repos/demo/north/issues "
-                } else {
-                    "GET /repos/demo/north/issues/42 "
-                }));
+                match i {
+                    0 => assert!(line.starts_with("POST /repos/demo/north/issues ")),
+                    1 => {
+                        let path = line
+                            .strip_prefix("GET /search/issues?")
+                            .unwrap()
+                            .split_whitespace()
+                            .next()
+                            .unwrap();
+                        let params: Vec<_> = url::form_urlencoded::parse(path.as_bytes()).collect();
+                        assert_eq!(params.len(), 2);
+                        assert_eq!(params[0].0, "q");
+                        assert_eq!(
+                            params[0].1,
+                            format!(r#"repo:demo/north is:issue in:body "{reference}""#)
+                        );
+                        assert_eq!(params[1].1, "2");
+                    }
+                    _ => assert!(line.starts_with("GET /repos/demo/north/issues/42 ")),
+                }
                 let mut size = 0;
                 loop {
                     line.clear();
@@ -396,8 +456,14 @@ mod tests {
                     // Simulate an accepted issue whose response never arrives.
                     continue;
                 }
-                let reply=json!({"html_url":"https://github.com/demo/north/issues/42","number":42,"body":body,
-                    "state":if i==1{"open"}else{"closed"}}).to_string();
+                let issue = json!({"html_url":"https://github.com/demo/north/issues/42","number":42,"body":body,
+                    "state":if i==1{"open"}else{"closed"}});
+                let reply = if i == 1 {
+                    json!({"total_count": 1, "incomplete_results": false, "items": [issue]})
+                } else {
+                    issue
+                }
+                .to_string();
                 write!(
                     socket,
                     "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
@@ -409,7 +475,13 @@ mod tests {
         });
         assert!(send(&api, &req, &pending, payload).await.is_err());
         req.operation = Operation::Refresh { number: 42 };
+        assert!(req.prepare(&dir).is_ok());
         for closed in [false, true] {
+            req.operation = if closed {
+                Operation::Refresh { number: 42 }
+            } else {
+                Operation::Find
+            };
             let (current, payload) = req.prepare(&dir).unwrap();
             let link = send(&api, &req, &current, payload).await.unwrap();
             req.persist(&dir, Some(&current), Some(link)).unwrap();

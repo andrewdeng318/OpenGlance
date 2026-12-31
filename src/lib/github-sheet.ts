@@ -19,6 +19,7 @@ export function githubSheet(pop: HTMLDialogElement, sheet: (title:string,body:st
     sensitive:tr('标题或负责人可能包含密钥，请先修改待办。','Remove possible credentials from the action before sharing.'),
     mismatch:tr('无法核对 Issue 与待办标记。','The issue did not match the saved reference.'),
     network:tr('无法确认结果，请核实 GitHub 记录。','Result unknown. Check the issue on GitHub.'),
+    unresolved:tr('暂未找到唯一匹配。稍后刷新，或输入已核实的 Issue 编号。','No unique match yet. Refresh later or enter a verified issue number.'),
     busy:tr('请等待其他导出完成。','Wait for the other export to finish.'),
   };
   sheet('GitHub Issue', `<div class="github-sheet">
@@ -32,8 +33,8 @@ export function githubSheet(pop: HTMLDialogElement, sheet: (title:string,body:st
       ${conflict?`<div class="notice-bar">${tr('状态冲突。刷新不会覆盖本地待办。','Status conflict. Refresh never overwrites this action.')}
         <button class="btn compact" data-do="dismiss">${tr('保留本地','Keep local')}</button>
         <button class="btn compact" id="gh-adopt">${tr('采纳远端状态','Adopt GitHub status')}</button></div>`:''}`
-      : `<div class="notice-bar">${tr('创建结果待核实。请在仓库搜索以下标记，然后输入 Issue 编号。不会重复创建。','Creation unconfirmed. Search the repository for this reference and enter the issue number. No second issue will be created.')}<strong>${esc(reference)}</strong></div>
-        <label>${tr('核对 Issue 编号','Verify issue number')}<input class="text-input" id="gh-number" type="number" min="1"></label>`}
+      : `<div class="notice-bar">${tr('创建结果待核实。刷新时仅在此仓库查找以下标记，不会重复创建。','Creation unconfirmed. Refresh to find this reference in the selected repository. No second issue will be created.')}<strong>${esc(reference)}</strong></div>
+        <label>${tr('手动核对 Issue 编号（选填）','Verify issue number (optional)')}<input class="text-input" id="gh-number" type="number" min="1"></label>`}
     <label>${tr('一次性精细授权令牌','One-time fine-grained token')} · Issues ${link?'Read':'Read & Write'}
       <input class="text-input" type="password" id="gh-token" autocomplete="off" spellcheck="false"></label>
     </div>`);
@@ -58,10 +59,14 @@ export function githubSheet(pop: HTMLDialogElement, sheet: (title:string,body:st
     finally {pop.inert=false;}
   };
   submit.onclick=async()=>{
-    const number=link?.number ?? Number(pop.querySelector<HTMLInputElement>('#gh-number')?.value);
-    if (link && (!Number.isSafeInteger(number) || number<1)) {notice.textContent=errors.mismatch;return;}
+    const input=pop.querySelector<HTMLInputElement>('#gh-number');
+    const number=link?.number ?? (input?.value ? input.valueAsNumber : null);
+    if (input?.validity.badInput || (number!==null && (!Number.isSafeInteger(number) || number<1))) {
+      notice.textContent=errors.mismatch;
+      return;
+    }
     const request={seriesId,actionId:row.id,revision:board.revision,evidenceRevision:board.evidenceRevision,
-      repo:repo.value.trim(),token:token.value.trim(),operation:link?{kind:'refresh',number}:
+      repo:repo.value.trim(),token:token.value.trim(),operation:link?(number===null?{kind:'find'}:{kind:'refresh',number}):
         {kind:'create',title:row.title,body,reference,confirmed:true}};
     token.value='';
     if (!request.token) {notice.textContent=errors.permission;return;}
