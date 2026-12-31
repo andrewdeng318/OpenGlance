@@ -119,6 +119,8 @@ A series stores its membership, names, optional meeting titles and review decisi
 
 For a one-on-one, search **Actions** for `owner:Sam Lee` or `负责人：李明` to match the full saved name. A plain name also searches titles. Use `M1` for actions linked to the first meeting. Select a category such as **Blocked**, then choose **Draft follow-up**. Only matching unfinished actions with verified sources are eligible. Draft options narrow that list further. Clear the search and select **All** to return to the full list. **Project report** still uses the whole approved project for the selected dates.
 
+For a deadline handoff, try `due:next-week owner:Sam Lee` or `负责人：李明 到期：下周`. You can also combine a deadline with a meeting number or title, such as `due:today M3` or `due:2027-01-08 quote`. Weeks run Monday through Sunday in local time. The filter includes unfinished work only. Use `due:tomorrow`, `due:this-week` or `due:none` to check tomorrow, the current week or missing deadlines. Chinese equivalents include `到期：今天`, `到期：明天`, `到期：本周` and `到期：未设置`. Choose **Blocked** to narrow the list and the draft to blockers.
+
 ## Project reports
 
 Choose a series and open **Actions → Project report**. Choose today, Monday through today, or an inclusive custom date range. Meeting dates use the local time zone. Open and blocked actions also appear when their saved deadline falls in the selected range. A Friday task assigned on Monday appears in Friday’s report even without a Friday call. The citation still points to Monday. The weekly report lists the task once. Closed actions never carry forward on their due date alone. The draft cites meeting numbers and dates in the current series. Only approved notes can supply evidence. Unverified or deferred mentions stay out.

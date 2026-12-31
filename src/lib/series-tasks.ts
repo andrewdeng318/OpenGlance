@@ -35,7 +35,7 @@ export function mountActions(root: HTMLElement, board: ActionBoard, opts: Option
     [true,!r.owner,r.status==='blocked',r.overdue,r.refs.length>1][i]);
   const visibleRows = (results: SeriesAction[]) => results.filter(r=>matches(r,filter));
   function draw() {
-    const results = searchActions(rows,query.value);
+    const results = searchActions(rows,query.value,now);
     root.querySelector('.task-filters')!.innerHTML = filters.map((label,i) => button('filter-'+i,
       label+' '+results.filter(r=>matches(r,i)).length, i===filter?'es-tag':'es-link')).join('');
     const visible = visibleRows(results);
@@ -132,7 +132,7 @@ export function mountActions(root: HTMLElement, board: ActionBoard, opts: Option
       <textarea class="text-input" readonly rows="12" aria-label="${tr('跟进草稿','Draft')}"></textarea>
       ${button('select',tr('选中全文','Select all'))}`);
     const text=pop.querySelector('textarea')!;
-    const selection = visibleRows(searchActions(rows,query.value));
+    const selection = visibleRows(searchActions(rows,query.value,now));
     const checks=Array.from(pop.querySelectorAll<HTMLInputElement>('input'));
     const refresh=()=>{
       const [blocked,open,flagMissingOwners,overdueOnly]=checks.map(c=>c.checked);

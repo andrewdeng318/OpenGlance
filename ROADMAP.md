@@ -28,7 +28,7 @@ Try a call with synthetic audio on a Mac. Can you record both sides without shar
 
 ## Meeting preparation and record ownership
 
-[#198](https://github.com/andrewdeng318/OpenGlance/issues/198) · [Draft a focused follow-up](docs/meeting-series.md#follow-up-with-one-owner) for one owner, meeting or filtered set of actions. Project reports keep their full scope.
+[#198](https://github.com/andrewdeng318/OpenGlance/issues/198) · [Draft a focused follow-up](docs/meeting-series.md#follow-up-with-one-owner) for one owner, meeting or filtered set of actions. [#203](https://github.com/andrewdeng318/OpenGlance/issues/203) narrows both the list and draft by deadline or missing dates. Project reports keep their full scope.
 
 [#192](https://github.com/andrewdeng318/OpenGlance/issues/192) · [See upcoming deliveries in reports](docs/meeting-series.md#project-reports). Today and This week include approved work due in the next seven days, with its owner and original citations. Custom dates keep their own scope.
 
