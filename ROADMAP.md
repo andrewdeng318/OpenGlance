@@ -97,7 +97,9 @@ For v1.0, the aim is a stable installation and upgrade path, dependable capture 
 
 ## Interview practice
 
-[#135](https://github.com/andrewdeng318/OpenGlance/issues/135) · [Practice from a saved meeting](docs/guide.md#interview-practice) with role-specific questions and feedback on an explicit draft answer. Each review uses one meeting’s selected notes or transcript. Multi-meeting profiles remain open.
+[#135](https://github.com/andrewdeng318/OpenGlance/issues/135) · [Practice from a saved meeting](docs/guide.md#interview-practice) with role-specific questions and feedback on an explicit draft answer. Each review uses one meeting’s selected notes or transcript.
+
+[#139](https://github.com/andrewdeng318/OpenGlance/issues/139) · [Practice across meetings for one role](docs/meeting-series.md#practice-for-one-role) with selected notes and job description excerpts. Check cited coaching against the originals. Project exercises use only the configured local model.
 
 ## Contacts
 

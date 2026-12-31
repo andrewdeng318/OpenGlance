@@ -79,6 +79,17 @@ Review up to eight checked excerpts, the local model and its endpoint before cho
 
 Select an E number to inspect the exact text. Meeting links show the date and a short revision identifier even for renamed meetings. File rows show the revision date with the exact timestamp on hover. A changed source invalidates the request. If no local model is configured, search still shows original excerpts. This lookup never uses a cloud fallback.
 
+### Practice for one role
+
+Keep one series for each role. Link the mock meetings you want to revisit and add a reviewed job description in **Materials**. Open **Search & ask** and select the passages that matter. To keep a fixed set while typing, turn off **Auto-suggest** and check up to eight excerpts from meeting notes and approved files.
+
+- Enter `/practice Delivery lead` to request up to three practice questions with supporting evidence and points to cover.
+- Enter `/feedback How did you choose the pilot size? | I started with two teams.` to get feedback on your own draft. Include both the focus and the draft, separated by a vertical bar. The [Chinese commands](guide.md#interview-practice) work here too.
+
+Check the selection and choose **Ask locally**. Select each E number to compare the response with the original. A proposal in a meeting does not establish what you did. The existing citation check rejects missing or unselected references. It cannot guarantee that the model understood the passage.
+
+This request uses the configured local model and the checked excerpts. It does not include other projects or earlier answers. The series keeps its linked materials. The exercise does not save a coaching history or change the approved brief.
+
 ### Ask your materials
 
 Open **Meeting series → Materials → Ask materials**. The left column lists the current approved revisions in this series. Select a title to read its full text. A numbered citation opens the matching excerpt and its revision date. Hover over the date for the exact revision timestamp.
