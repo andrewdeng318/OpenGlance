@@ -14,6 +14,7 @@ pub(crate) enum Speech {
     Any,
     Questions,
     Promises,
+    Decisions,
 }
 
 pub(crate) fn topic(question: &str) -> Option<Query<'_>> {
@@ -23,6 +24,8 @@ pub(crate) fn topic(question: &str) -> Option<Query<'_>> {
         ("recall", "查发言"),
         ("questions", "查问题"),
         ("promises", "查承诺"),
+        ("decisions", "查决定"),
+        ("decisions", "查决策"),
     ] {
         let rest = if let Some(tail) = command.strip_prefix(zh) {
             tail
@@ -44,18 +47,108 @@ pub(crate) fn topic(question: &str) -> Option<Query<'_>> {
             "find" => Query::Materials(text),
             "questions" => Query::Transcript(text, Speech::Questions),
             "promises" => Query::Transcript(text, Speech::Promises),
+            "decisions" => Query::Transcript(text, Speech::Decisions),
             _ => Query::Transcript(text, Speech::Any),
         });
     }
     None
 }
 
-pub(crate) fn promise_notice(zh: bool) -> &'static str {
-    if zh {
-        "可能的承诺，请核对原话和后续变更。"
-    } else {
-        "Possible commitments. Check the original turns and any later changes."
+impl Speech {
+    pub(crate) fn notice(self, zh: bool) -> Option<&'static str> {
+        match (self, zh) {
+            (Self::Promises, true) => Some("可能的承诺，请核对原话和后续变更。"),
+            (Self::Promises, false) => {
+                Some("Possible commitments. Check the original turns and any later changes.")
+            }
+            (Self::Decisions, true) => Some("可能的决定，请核对原话和后续变更。"),
+            (Self::Decisions, false) => {
+                Some("Possible decisions. Check the original turns and any later changes.")
+            }
+            _ => None,
+        }
     }
+}
+
+// An explicit agreement may have been superseded. Never promote it to a brief.
+fn decision(text: &str) -> bool {
+    if super::should_auto_answer(text) {
+        return false;
+    }
+    let lower = text.to_ascii_lowercase().replace('’', "'");
+    lower.split(['.', '。', '!', '！', ';', '；']).any(|part| {
+        let clause = part.trim();
+        if [
+            "if ",
+            "unless ",
+            "pending",
+            "undecided",
+            "not final",
+            "subject to ",
+            "not yet",
+            "haven't ",
+            "还没",
+            "尚未",
+            "没有决定",
+            "决定不了",
+            "未决定",
+            "暂未",
+            "如果",
+            "假如",
+            "建议",
+            "待定",
+            "可能",
+            "尚待",
+            "还需",
+        ]
+        .iter()
+        .any(|w| clause.contains(w))
+        {
+            return false;
+        }
+        let statement = ["okay, ", "so, ", "好的，", "好，"]
+            .iter()
+            .find_map(|prefix| clause.strip_prefix(prefix))
+            .unwrap_or(clause);
+        [
+            "we decided ",
+            "we've decided ",
+            "we agreed ",
+            "we've agreed ",
+            "we approved ",
+            "the team agreed ",
+            "the team decided ",
+            "the team approved ",
+            "the decision is ",
+            "我们决定",
+            "我们已决定",
+            "大家一致同意",
+            "最终决定",
+            "决定采用",
+            "决定将",
+            "确定采用",
+            "我们同意",
+            "我们批准",
+            "就这么定",
+            "那就定在",
+        ]
+        .iter()
+        .any(|prefix| statement.starts_with(prefix))
+            || [
+                " is approved",
+                " was approved",
+                " has been approved",
+                " is confirmed",
+                "已获批准",
+                "已经批准",
+                "已批准",
+                "正式获批",
+                "已敲定",
+                "正式通过",
+            ]
+            .iter()
+            .any(|suffix| statement.ends_with(suffix))
+    })
 }
 
 // Look for a first-person offer to act. Quoting it never assigns work or infers progress.
@@ -150,7 +243,9 @@ pub(crate) fn rank_speech<'a>(
         {
             return None;
         }
-        if kind == Speech::Promises && !promise(text) {
+        if (kind == Speech::Promises && !promise(text))
+            || (kind == Speech::Decisions && !decision(text))
+        {
             return None;
         }
         Some((reference, text))
@@ -263,8 +358,8 @@ pub(super) fn answer(
             let (rows, limited) = spoken(session, topic, kind);
             (
                 rows,
-                if kind == Speech::Promises {
-                    promise_notice(guard.live().language == Language::Zh).to_owned()
+                if let Some(note) = kind.notice(guard.live().language == Language::Zh) {
+                    note.to_owned()
                 } else {
                     tr(
                         "Verify these quotes in this call’s transcript. Times are from meeting start.",
@@ -324,6 +419,34 @@ mod tests {
     use std::time::Instant;
 
     #[test]
+    fn decisions_require_agreement_instead_of_questions_and_proposals() {
+        for line in [
+            "We agreed to run a pilot.",
+            "We’ve decided on two teams.",
+            "The budget is approved.",
+            "好的，我们决定周五上线。",
+            "最终决定保留三十天。",
+            "试点预算已获批准。",
+        ] {
+            assert!(decision(line), "{line}");
+        }
+        for line in [
+            "We should approve the pilot.",
+            "Can we agree on Friday?",
+            "We have not yet decided.",
+            "If we agreed to the pilot, that would change things.",
+            "The budget is not approved.",
+            "The decision is pending.",
+            "我们还没决定。",
+            "我们决定周五上线吗？",
+            "我建议周五上线。",
+            "预算尚未获批。",
+        ] {
+            assert!(!decision(line), "{line}");
+        }
+    }
+
+    #[test]
     fn offers_to_act_are_distinct_from_questions_negation_and_other_peoples_plans() {
         for text in [
             "I'll check the samples.",
@@ -368,6 +491,7 @@ mod tests {
             (150, "I’ll send the pilot budget on Friday."),
             (160, "我来整理试点反馈。"),
             (170, "I will not send another budget."),
+            (175, "我们决定保留三十天。"),
         ] {
             session.segments.push(TranscriptSegment {
                 timestamp: session.started_at + chrono::Duration::seconds(sec),
@@ -378,6 +502,7 @@ mod tests {
         }
         session.speaker_names.insert("45".into(), "Sam Lee".into());
         session.speaker_names.insert("150".into(), "Sam Lee".into());
+        session.speaker_names.insert("51".into(), "Rae".into());
         guard.current_session = Some(session);
         guard.session_phase = SessionPhase::Paused;
         let request = |guard: &mut RuntimeInner, q, include| {
@@ -421,6 +546,24 @@ mod tests {
         let (_, hit) = answer(&guard, query, topic(query).unwrap(), true).unwrap();
         assert!(hit.content.contains("I’ll send") && hit.content.contains("Possible commitments"));
         assert!(!hit.content.contains("反馈") && !hit.content.contains("Who will approve"));
+
+        guard.ai_status = AiRequestStatus::Completed;
+        guard.active_request_id = None;
+        assert!(matches!(
+            request(&mut guard, "/decisions", false),
+            ReserveResult::ManualError(_)
+        ));
+        let ReserveResult::Local(_, all) = request(&mut guard, "/decisions", true) else {
+            panic!("decision lookup must stay local");
+        };
+        assert!(all.quotes_transcript && all.content.contains("我们决定保留三十天"));
+        assert!(all.content.contains("Possible decisions") && !all.content.contains("Who will"));
+        let query = "／查决定 ＠Rae：预算";
+        let (_, hit) = answer(&guard, query, topic(query).unwrap(), true).unwrap();
+        assert!(
+            hit.content.contains("00:00:51 · Rae") && hit.content.contains("budget is approved")
+        );
+        assert!(!hit.content.contains("三十天") && !hit.content.contains("send"));
     }
 
     #[tokio::test]

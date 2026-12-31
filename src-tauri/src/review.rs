@@ -229,8 +229,7 @@ fn saved_lookup(
     let zh = settings.language == Language::Zh;
     let answer = if hits.is_empty() {
         if zh { "本场已保存的转写中未找到匹配发言。" } else { "No match in this saved transcript." }.into()
-    } else if kind == Speech::Promises {
-        let note = crate::ai::lookup::promise_notice(zh);
+    } else if let Some(note) = kind.notice(zh) {
         format!("{note}\n\n{}", hits.join("\n\n"))
     } else {
         hits.join("\n\n")
@@ -1117,6 +1116,11 @@ mod tests {
             rec.speaker_names.insert(offer.segment_id.clone(), "Sam".into());
             rec.segments.push(turn);
             rec.segments.push(offer);
+            let mut agreement = rec.segments[0].clone();
+            agreement.segment_id = Uuid::new_v4().to_string();
+            agreement.text = "我们决定周五上线。".into();
+            rec.speaker_names.insert(agreement.segment_id.clone(), "Sam".into());
+            rec.segments.push(agreement);
             let s = Settings {
                 export_json: json, export_markdown: !json, model_mode: ModelMode::Hybrid,
                 ..Settings::default()
@@ -1162,8 +1166,14 @@ mod tests {
             assert!(hit.scope == Scope::Transcript && hit.answer.contains("[T3]"));
             assert!(hit.answer.contains("我来整理试点反馈") && !hit.answer.contains("approved"));
             req.revision = offers.revision;
+            req.action = ask(Scope::Transcript, "/decisions @Sam: 上线");
+            let decisions = run(&dir, &state, &req, &CancelHandle::new()).await.unwrap();
+            let hit = decisions.followups.last().unwrap();
+            assert!(hit.scope == Scope::Transcript && hit.answer.contains("[T4]"));
+            assert!(hit.answer.contains("我们决定周五上线") && !hit.answer.contains("我来整理"));
+            req.revision = decisions.revision;
             for (scope, text) in [(Scope::Summary, "/recall pilot"), (Scope::All, "/find pilot"),
-                (Scope::Summary, "/questions"), (Scope::Summary, "/查承诺")] {
+                (Scope::Summary, "/questions"), (Scope::Summary, "/查承诺"), (Scope::Summary, "/查决定")] {
                 req.action = ask(scope, text);
                 assert_eq!(run(&dir, &state, &req, &CancelHandle::new()).await.err().as_deref(), Some("lookup"));
             }
