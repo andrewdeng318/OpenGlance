@@ -141,3 +141,23 @@ test('calendar preparation puts tracked blockers and deadlines ahead of newer no
   assert.equal(items[1].text, 'Check loan');
   assert.ok(brief.rows.some(row => row.text === 'Check notes'));
 });
+
+test('repeated recap references leave space for other agenda topics without hiding evidence', () => {
+  const en = (_, english) => english;
+  const ids = ['a','b','c','d','e'];
+  const sources = ids.map((sessionId,i) => ({sessionId,startedAt:'2026-12-'+(21+i)+'T10:00:00',status:'ready'}));
+  const items = ids.map((key,i) => ({key,sources:[key],text:[
+    'Collect pilot feedback','Send a project update','Confirm budget [T2].','Confirm budget [T9].','Confirm budget [T7].',
+  ][i]}));
+  const approved = {version:'v1',sourceIds:ids,labels:Object.fromEntries(ids.map(k=>[k,'open'])),
+    openSources:Object.fromEntries(ids.map(k=>[k,[k]]))};
+  const brief = calendarBrief({items,sources,approved},en);
+  assert.deepEqual(brief.agenda.map(item=>item.key),['e','b','a']);
+  assert.match(brief.agenda[0].text,/Confirm budget \[T7\]/);
+  assert.deepEqual(brief.rows.map(row=>row.text),items.map(item=>item.text).reverse());
+  const draft = createAgendaDraft(brief);
+  assert.deepEqual(remainingAgenda(brief,removeAgendaDraftItem(draft,draft[0].id)),{version:'v1',keys:['b','a']});
+  approved.comparisons = {d:{mode:'separate',primary:'e'}};
+  approved.labels.c = 'check';
+  assert.deepEqual(calendarBrief({items,sources,approved},en).agenda.map(item=>item.key),['e','d','b']);
+});

@@ -82,6 +82,9 @@ export function calendarBrief(data: Evidence, tr: Translate, now = new Date()) {
 
   // Several notes can describe one task. Suggest its most recent note only.
   const suggested = new Set<CalendarAction>();
+  const suggestedNotes = new Set<string>();
+  const separate = new Set(Object.entries(approved.comparisons ?? {}).flatMap(([key, choice]) =>
+    choice.mode === 'merged' ? [] : [key, choice.primary]));
   const agenda = rows.flatMap(row => {
     if (row.label === 'retired') return [];
     const task = row.label === 'open' ? linked.get(row.key) : undefined;
@@ -94,6 +97,13 @@ export function calendarBrief(data: Evidence, tr: Translate, now = new Date()) {
         overdue && tr('已逾期', 'Overdue'), blocked && task.reason].filter(Boolean).join(' · ');
       if (suggested.has(task)) return [];
       suggested.add(task);
+    } else if (row.label !== 'conflicting' && !separate.has(row.key)) {
+      // Only deduplicate suggestions. Keep every dated original in the evidence list.
+      const words = row.text.replace(/\[T[1-9]\d*\]/g, ' ').trim().replace(/[.。]$/, '')
+        .trim().replace(/\s+/g, ' ').toLowerCase();
+      const topic = row.label + ':' + words;
+      if (words && suggestedNotes.has(topic)) return [];
+      suggestedNotes.add(topic);
     }
     const priority = row.label === 'conflicting' ? 0 : blocked ? 1 : overdue ? 2 :
       row.label === 'open' ? 3 : 4;
