@@ -47,7 +47,7 @@ Results stay in the answer history during the meeting. Archiving or checkpointin
 
 With **Transcript** enabled, type `/wrapup` or `/收尾` before ending a call or while paused. Review possible decisions, commitments and questions that may still need an answer together. Each matching section includes up to three original excerpts with times and speakers or channels. Try `/wrapup @Sam Lee: budget` for one speaker and topic, or `/收尾 试点` for a topic alone.
 
-This local check uses the same transcript window and saving rules as `/recall`. Only the next turn is checked for a reply. Missing sections mean the rules found no matches. Verify the original statements and later changes. No model, attached documents or other meetings are involved. The check leaves the recap and action list unchanged.
+This local check uses the same transcript window and saving rules as `/recall`. The [reply check](#check-for-missed-questions) skips up to two short pauses. Missing sections mean the rules found no matches. Verify the original statements and later changes. No model, attached documents or other meetings are involved. The check leaves the recap and action list unchanged.
 
 ## Check spoken decisions
 
@@ -67,11 +67,17 @@ With **Transcript** on, enter `/questions` or `/查问题` to see the latest thr
 
 The search uses the same local transcript window and saving rules as `/recall`. It looks for question marks and common English and Chinese prompts and skips familiar audio checks. It can miss incomplete or unpunctuated questions. Read the following turns to check whether someone already answered. You can also [search a saved meeting](guide.md#search-this-transcript).
 
+## Find a question and its reply
+
+With **Transcript** on, use `/replies` or `/查问答` to check up to three likely pairs in the current call. For example, `/replies @Sam Lee: pilot` can find “When does the pilot start?” and a teammate’s “Next Friday”, even though the reply does not repeat “pilot”. The name and topic apply to the question. Anyone can answer.
+
+Check the separate time and speaker on each excerpt. The [same local rules](#check-for-missed-questions) apply to live hints and wrap-up. A match does not establish agreement. No model is involved. The search uses the transcript window and retention settings of `/recall`.
+
 ## Check for missed questions
 
 Enter `/unanswered` or `/查漏答` before wrapping up. Try `/unanswered @Sam Lee: pilot` or `/查漏答 @李明：试点` to see up to three questions with their original times. The speaker filter applies to the question. Anyone can reply.
 
-The local search checks only the next nonempty turn for a direct reply, such as “Next Friday” after “When will we launch?”. It recognizes common English and Chinese dates, quantities, short confirmations and explicit offers to take ownership. The same check removes likely answered questions from live **Hints** without changing attached materials. It never marks a task or decision complete.
+The local search checks the next nonempty turn for a direct reply. It can skip up to two standalone pauses such as “Um”, “Let me check” or “我看一下”. Another question or an uncertain statement stops the check. It recognizes common English and Chinese dates, quantities, short confirmations and explicit offers to take ownership. The same check removes likely answered questions from live **Hints** without changing attached materials. It never marks a task or decision complete.
 
 Results are suggestions. A delayed answer can still leave a question in the list, and an unrelated reply can hide one. Use `/questions` to include questions regardless of reply, then verify the surrounding turns. Both commands use the same transcript limits and saving rules.
 

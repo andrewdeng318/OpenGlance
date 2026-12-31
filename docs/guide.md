@@ -116,7 +116,9 @@ Enter `/decisions` or `/查决定` for up to three possible decisions, or narrow
 
 Enter `/promises` or `/查承诺` for up to three possible commitments in the original words. Use `/promises @Sam Lee: pilot` to check a confirmed speaker and topic. Check the cited turn and later changes before adding any task. This [local lookup](live-catch-up.md#check-spoken-commitments) quotes first-person offers. Use `/actions` separately to request a checklist from the configured model.
 
-Use `/unanswered` or `/查漏答` to [check for missed questions](live-catch-up.md#check-for-missed-questions) in this saved transcript. Try `/unanswered @Sam Lee: pilot` to narrow by questioner and topic. Only the next turn is checked for a direct reply. Follow the original turn reference to verify later answers.
+Use `/replies` or `/查问答` to [find a question and its reply](live-catch-up.md#find-a-question-and-its-reply) in this saved transcript. Try `/replies @Sam Lee: pilot` to match the question by speaker and topic. Each likely pair has separate turn references for the question and answer. Verify both in the original meeting.
+
+Use `/unanswered` or `/查漏答` to [check for missed questions](live-catch-up.md#check-for-missed-questions) in this saved transcript. Try `/unanswered @Sam Lee: pilot` to narrow by questioner and topic. The next turn is checked for a direct reply after skipping up to two short pauses. Follow the original turn reference to verify later answers.
 
 Enter `/questions` or `/查问题` without a topic to review up to three recent questions from the same transcript. Use `/questions @Sam Lee: budget` or `/查问题 @李明：预算` to filter by confirmed speaker and topic. The local search uses punctuation and common question phrases. Check the following turns for an answer. The same [question search](live-catch-up.md#review-earlier-questions) works during a call.
 

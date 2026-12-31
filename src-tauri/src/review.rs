@@ -1121,7 +1121,7 @@ mod tests {
             agreement.text = "我们决定周五上线。".into();
             rec.speaker_names.insert(agreement.segment_id.clone(), "Sam".into());
             rec.segments.push(agreement);
-            for text in ["试点预算是多少？", "试点预算定为五万元。"] {
+            for text in ["试点预算是多少？", "稍等。", "试点预算定为五万元。[T1]"] {
                 let mut turn = rec.segments[0].clone();
                 turn.segment_id = Uuid::new_v4().to_string();
                 turn.text = text.into();
@@ -1173,6 +1173,13 @@ mod tests {
             assert!(quote.contains("[T1]") && quote.contains("When will we launch?"));
             assert!(!quote.contains("[T5]") && !quote.contains("试点预算"));
             req.revision = pending.revision;
+            req.action = ask(Scope::All, "/replies budget");
+            let pairs = run(&dir, &state, &req, &CancelHandle::new()).await.unwrap();
+            let hit = pairs.followups.last().unwrap();
+            assert!(hit.scope == Scope::Transcript && hit.answer.contains("[T5]"));
+            assert!(hit.answer.contains("[T7]") && hit.answer.contains("五万元"));
+            assert!(!hit.answer.contains("[T6]") && !hit.answer.contains("[T1]"));
+            req.revision = pairs.revision;
             req.action = ask(Scope::All, "/promises @Sam: pilot");
             let offers = run(&dir, &state, &req, &CancelHandle::new()).await.unwrap();
             let hit = offers.followups.last().unwrap();
@@ -1194,7 +1201,7 @@ mod tests {
             req.revision = wrap.revision;
             for (scope, text) in [(Scope::Summary, "/recall pilot"), (Scope::All, "/find pilot"),
                 (Scope::Summary, "/questions"), (Scope::Summary, "/查漏答"), (Scope::Summary, "/查承诺"), (Scope::Summary, "/查决定"),
-                (Scope::Summary, "/wrapup")] {
+                (Scope::Summary, "/wrapup"), (Scope::Summary, "/查问答")] {
                 req.action = ask(scope, text);
                 assert_eq!(run(&dir, &state, &req, &CancelHandle::new()).await.err().as_deref(), Some("lookup"));
             }

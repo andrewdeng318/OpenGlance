@@ -1,5 +1,5 @@
 //! Explicit local search. Keep the current call and attached materials separate.
-use super::live_cues::{passages, rank_passages};
+use super::live_cues::{ReplyWindow, clip, has_reply, passages, rank_passages};
 use super::{AiRequestStatus, AnswerRecord, SessionPhase, Utc, Uuid};
 use crate::state::{Language, RuntimeInner, SessionRecord};
 
@@ -13,6 +13,7 @@ pub(crate) enum Query<'a> {
 pub(crate) enum Speech {
     Any,
     Questions,
+    Replies,
     Unanswered,
     Promises,
     Decisions,
@@ -25,6 +26,7 @@ pub(crate) fn topic(question: &str) -> Option<Query<'_>> {
         ("find", "查资料"),
         ("recall", "查发言"),
         ("questions", "查问题"),
+        ("replies", "查问答"),
         ("unanswered", "查漏答"),
         ("wrapup", "收尾"),
         ("promises", "查承诺"),
@@ -51,6 +53,7 @@ pub(crate) fn topic(question: &str) -> Option<Query<'_>> {
             "find" => Query::Materials(text),
             "wrapup" => Query::Transcript(text, Speech::WrapUp),
             "questions" => Query::Transcript(text, Speech::Questions),
+            "replies" => Query::Transcript(text, Speech::Replies),
             "unanswered" => Query::Transcript(text, Speech::Unanswered),
             "promises" => Query::Transcript(text, Speech::Promises),
             "decisions" => Query::Transcript(text, Speech::Decisions),
@@ -63,15 +66,17 @@ pub(crate) fn topic(question: &str) -> Option<Query<'_>> {
 impl Speech {
     pub(crate) fn notice(self, zh: bool) -> Option<&'static str> {
         match (self, zh) {
-            (Self::WrapUp, true) => Some("请核对原话和后续变更。漏答判断只看紧接着的一句。"),
+            (Self::Replies, true) => Some("以下问答可能相关，请核对两条原话。"),
+            (Self::Replies, false) => Some("Possible matches. Verify each question and reply."),
+            (Self::WrapUp, true) => Some("请核对原话和后续变更。漏答判断最多跳过两句停顿语。"),
             (Self::WrapUp, false) => {
-                Some("Check later changes and replies. Only the next turn was checked for answers.")
+                Some("Check later changes and replies. The reply check skips up to two brief pauses.")
             }
             (Self::Unanswered, true) => {
-                Some("可能漏答的问题。只检查了紧接着的一句，请核对后续发言。")
+                Some("可能漏答的问题。检查时最多跳过两句停顿语，请核对后续发言。")
             }
             (Self::Unanswered, false) => {
-                Some("Possibly unanswered. Only the next turn was checked. Verify later replies.")
+                Some("Possibly unanswered. Up to two brief pauses were skipped. Verify later replies.")
             }
             (Self::Promises, true) => Some("可能的承诺，请核对原话和后续变更。"),
             (Self::Promises, false) => {
@@ -237,7 +242,7 @@ pub(crate) fn rank_speech<'a>(
     zh: bool,
 ) -> Vec<String> {
     if kind != Speech::WrapUp {
-        return rank_category(query, kind, rows);
+        return rank_category(query, kind, rows, zh);
     }
     // Keep headings separate so each quote still starts with its own source marker.
     let mut results = Vec::new();
@@ -246,7 +251,7 @@ pub(crate) fn rank_speech<'a>(
         (Speech::Promises, "Possible commitments", "可能的承诺"),
         (Speech::Unanswered, "Possibly unanswered", "可能漏答的问题"),
     ] {
-        let hits = rank_category(query, category, rows.clone());
+        let hits = rank_category(query, category, rows.clone(), zh);
         if !hits.is_empty() {
             results.push(if zh { cn } else { en }.to_owned());
             results.extend(hits);
@@ -261,6 +266,7 @@ fn rank_category<'a>(
     query: &str,
     kind: Speech,
     rows: impl Iterator<Item = (Option<&'a str>, String, &'a str)>,
+    zh: bool,
 ) -> Vec<String> {
     let (speaker, topic) = match query.strip_prefix(['@', '＠']) {
         Some(filter) => {
@@ -273,19 +279,21 @@ fn rank_category<'a>(
         None => (None, query),
     };
     // Rows arrive newest first. A different speaker may have replied.
-    let mut next_turn = None;
+    let mut replies = ReplyWindow::default();
+    let paired = matches!(kind, Speech::Replies | Speech::Unanswered);
     let matches = rows.filter_map(|(label, reference, text)| {
-        let reply = next_turn.replace(text);
+        let reply = if paired {
+            replies.observe(reference.clone(), text)
+        } else {
+            None
+        };
         if let Some(name) = &speaker
             && label?.trim().to_lowercase() != *name
         {
             return None;
         }
-        if matches!(kind, Speech::Questions | Speech::Unanswered)
-            && (!super::should_auto_answer(text)
-                || super::small_talk(&super::question_key(text))
-                || (kind == Speech::Unanswered
-                    && reply.is_some_and(|answer| super::live_cues::has_reply(text, answer))))
+        if (kind == Speech::Questions || paired)
+            && (!super::should_auto_answer(text) || super::small_talk(&super::question_key(text)))
         {
             return None;
         }
@@ -294,15 +302,23 @@ fn rank_category<'a>(
         {
             return None;
         }
-        Some((reference, text))
+        let reply = reply.filter(|(_, answer)| has_reply(text, answer));
+        if paired && reply.is_some() != (kind == Speech::Replies) {
+            return None;
+        }
+        Some(((reference, reply), text))
     });
-    if !topic.trim().is_empty() {
-        return rank_passages(topic.trim(), matches);
+    let mut hits = Vec::new();
+    for ((reference, reply), text) in rank_passages(topic.trim(), matches) {
+        if let Some((source, answer)) = reply {
+            let (q, a) = if zh { ("问", "答") } else { ("Question", "Reply") };
+            hits.push(format!("{reference} · {q}\n{text}"));
+            hits.push(format!("{source} · {a}\n{}", clip(answer)));
+        } else {
+            hits.push(format!("{reference}\n{text}"));
+        }
     }
-    matches
-        .take(3)
-        .map(|(reference, text)| format!("{reference}\n{}", super::live_cues::clip(text)))
-        .collect()
+    hits
 }
 
 const CALL_TURNS: usize = 1200;
@@ -518,6 +534,17 @@ mod tests {
         }
     }
 
+    #[test]
+    fn replies_stop_at_another_question_or_uncertain_turn() {
+        for middle in ["When do we ship?", "I'm not sure.", "Let's discuss the budget."] {
+            let rows = ["Friday.", middle, "When will we launch?"]
+                .into_iter()
+                .map(|line| (None, String::new(), line));
+            let hits = rank_speech("", Speech::Replies, rows, false);
+            assert!(!hits.iter().any(|hit| hit.contains("launch")));
+        }
+    }
+
     #[tokio::test]
     async fn questions_find_earlier_prompts_without_sending_or_guessing_answer_status() {
         let state = AppState::new(Settings {
@@ -532,6 +559,8 @@ mod tests {
             (45, "Who will approve the pilot budget?"),
             (51, "The pilot budget is approved."),
             (85, "试点什么时候开始？"),
+            (86, "嗯。"),
+            (87, "我看一下。"),
             (88, "试点下周五开始。"),
             (95, "How do we test the demo"),
             (133, "Can you hear me?"),
@@ -552,6 +581,7 @@ mod tests {
         session.speaker_names.insert("85".into(), "Sam Lee".into());
         session.speaker_names.insert("150".into(), "Sam Lee".into());
         session.speaker_names.insert("51".into(), "Rae".into());
+        session.speaker_names.insert("88".into(), "Rae".into());
         guard.current_session = Some(session);
         guard.session_phase = SessionPhase::Paused;
         let request = |guard: &mut RuntimeInner, q, include| {
@@ -599,6 +629,20 @@ mod tests {
                 && pending.content.contains("Who will approve")
         );
         assert!(!pending.content.contains("试点什么时候") && !pending.content.contains("demo"));
+
+        guard.ai_status = AiRequestStatus::Completed;
+        guard.active_request_id = None;
+        assert!(matches!(
+            request(&mut guard, "/replies", false),
+            ReserveResult::ManualError(_)
+        ));
+        let ReserveResult::Local(_, pair) = request(&mut guard, "／查问答 ＠Sam Lee：试点", true)
+        else {
+            panic!("question and reply lookup must stay local");
+        };
+        assert!(pair.quotes_transcript && pair.content.contains("00:01:25 · Sam Lee"));
+        assert!(pair.content.contains("00:01:28 · Rae") && pair.content.contains("试点下周五开始"));
+        assert!(!pair.content.contains("我看一下") && !pair.content.contains("approve"));
 
         // The first reserved local result has been displayed before the next lookup.
         guard.ai_status = AiRequestStatus::Completed;

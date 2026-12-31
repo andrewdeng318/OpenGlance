@@ -207,12 +207,19 @@ pub(super) fn passages(mount: &MountedContext, topic: &str) -> Vec<String> {
             .map(move |(number, line)| (format!("{title} · L{number}"), line))
     });
     rank_passages(topic, rows)
+        .into_iter()
+        .map(|(reference, text)| format!("{reference}\n{text}"))
+        .collect()
 }
 
-pub(crate) fn rank_passages<'a>(
+// Keep source metadata separate until the display excerpt is chosen.
+pub(super) fn rank_passages<'a, T>(
     topic: &str,
-    rows: impl Iterator<Item = (String, &'a str)>,
-) -> Vec<String> {
+    rows: impl Iterator<Item = (T, &'a str)>,
+) -> Vec<(T, String)> {
+    if topic.is_empty() {
+        return rows.take(3).map(|(source, line)| (source, clip(line))).collect();
+    }
     let query = ExcerptTerms::from_text(topic);
     let literal = topic.to_lowercase();
     let mut ranked = Vec::new();
@@ -241,7 +248,7 @@ pub(crate) fn rank_passages<'a>(
             }
         }
         if let Some((score, text)) = best {
-            ranked.push((std::cmp::Reverse(score), format!("{reference}\n{text}")));
+            ranked.push((std::cmp::Reverse(score), (reference, text)));
         }
     }
     ranked.sort_by_key(|row| row.0);
@@ -658,8 +665,29 @@ fn is_casual_check(lower: &str) -> bool {
     .any(|term| lower.contains(term))
 }
 
-// Check only the next spoken turn. Skipping ahead could associate another
-// question's answer with this one. Never change the transcript or project.
+// Read newest first, before filtering by speaker. Only standalone pauses
+// can separate a question from the next turn. Keep the original reply source.
+#[derive(Default)]
+pub(super) struct ReplyWindow<'a, R> {
+    next: Option<(R, &'a str)>,
+    skipped: u8,
+}
+
+impl<'a, R> ReplyWindow<'a, R> {
+    pub(super) fn observe(&mut self, source: R, text: &'a str) -> Option<(R, &'a str)> {
+        if self.skipped < 2 && text.len() <= 48 && !text.contains(['?', '？'])
+            && matches!(super::question_key(text).as_str(),
+                "um" | "uh" | "hmm" | "let me check" | "one moment" | "just a second"
+                | "嗯" | "呃" | "稍等" | "等一下" | "我看一下" | "我查一下")
+        {
+            self.skipped += 1;
+            return None;
+        }
+        self.skipped = 0;
+        self.next.replace((source, text))
+    }
+}
+
 pub(super) fn has_reply(question: &str, reply: &str) -> bool {
     if !super::should_auto_answer(question) || super::should_auto_answer(reply) {
         return false;
@@ -990,14 +1018,14 @@ pub(crate) fn suggestions(
         }
 
         // 3. Open questions from the current call (skipping turns already flagged above).
-        let mut next_turn = None;
+        let mut replies = ReplyWindow::default();
         for row in &recent {
-            let reply = next_turn.replace(row.text.as_str());
+            let reply = replies.observe((), &row.text);
             let call_terms = topic_terms(&row.text);
             let call_quote = clip(&row.text);
             if flagged_quotes.contains(&call_quote.to_lowercase())
                 || !is_open_question(&row.text, &call_terms)
-                || reply.is_some_and(|text| has_reply(&row.text, text))
+                || reply.is_some_and(|(_, text)| has_reply(&row.text, text))
             {
                 continue;
             }
@@ -1282,6 +1310,7 @@ mod tests {
             (30, "3", "Who will own onboarding after rollout?"),
             (20, "4", "Can we move the launch date to 2027-01-25?"),
             (10, "5", "When will the pilot start?"),
+            (8, "pause", "Let me check."),
             (5, "6", "The pilot starts next Friday."),
         ] {
             session.segments.push(TranscriptSegment {
