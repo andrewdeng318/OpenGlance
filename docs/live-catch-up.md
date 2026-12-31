@@ -5,11 +5,19 @@ Use the buttons below the transcript divider in an active or paused meeting. The
 | Shortcut | Sources | Processing |
 | --- | --- | --- |
 | Last 5 min | Current call only, with **Transcript** selected | Same as `/catchup 5`. The button shows Local or Cloud. |
-| Next question | A recent caption and a selected material excerpt when available | Local question templates. Review each excerpt separately. |
+| Next question | Latest caption in the last five minutes and one matching excerpt from attached materials | Local question templates. Review each excerpt separately. |
 | Open actions | Recent action phrases and selected task lines, including open work from the attached brief | Local candidates for review. Check the owner, date and completion status. |
 | Hints | Recent call turns (when **Transcript** is enabled) and approved decision or open-work lines from mounted materials | Local rule matching only (off by default per meeting). Verify every quote. |
 
-**Next question** and **Open actions** show up to three excerpts per source group. Call times are offsets from the meeting start. Project references use the mounted title and may include the original meeting markers. Turning off **Transcript** clears the local result and leaves only attached material available. Choose the active shortcut again to return to the previous answer. These tools do not search the archive, infer missing commitments or modify the task list.
+**Open actions** shows up to three excerpts per source group. Call times are offsets from the meeting start. Turning off **Transcript** clears the local result and leaves only attached material available. Choose the active shortcut again to return to the previous answer. These tools do not search the archive, infer missing commitments or modify the task list.
+
+## Match a follow-up to the conversation
+
+Choose **Next question** after someone asks about a topic such as the pilot budget. The shortcut looks for shared English words or Chinese character pairs in the latest displayed excerpt and up to 200 eligible lines per attached source. A line mentioning both pilot and budget takes priority over a line about pilot travel. Ties follow attachment and line order.
+
+Check the title and line number against the attached version. For example, “Brief · L3” means the third line of the selected brief. A marker such as [M2] in the excerpt refers to a meeting in that brief. Verify the claim before relying on a keyword match.
+
+If nothing matches, only the call excerpt is shown. Without a recent caption or with **Transcript** off, the shortcut uses the first eligible attached line alone. Only materials attached to this meeting participate. No question, excerpt or result goes to a model.
 
 ## Opt-in proactive hints
 

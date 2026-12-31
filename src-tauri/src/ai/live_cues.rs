@@ -1,6 +1,6 @@
 //! Short local excerpts for the overlay. No archive, inference or outbound requests.
 use super::QuestionScope;
-use crate::state::{RuntimeInner, SessionPhase};
+use crate::state::{MountedContext, RuntimeInner, SessionPhase};
 use chrono::{DateTime, Duration, Utc};
 use std::collections::{BTreeSet, HashSet};
 
@@ -96,28 +96,57 @@ fn closed(text: &str) -> bool {
     false
 }
 
-fn project_rows(out: &mut Vec<Cue>, title: &str, body: &str, series: bool, tasks: bool) {
+fn project_lines(body: &str, series: bool, tasks: bool) -> impl Iterator<Item = (usize, &str)> {
     let mut open = false;
-    for line in body.lines().map(str::trim) {
+    body.lines().enumerate().filter_map(move |(index, raw)| {
+        let line = raw.trim();
         if line.starts_with('#') {
-            open = matches!(line, "## Open work and questions" | "## 待办与待确认问题");
-            continue;
+            open = is_open_heading(line);
+            return None;
         }
         if line.is_empty() || (!series && closed(line)) || (series && !line.starts_with("- ")) {
-            continue;
+            return None;
         }
         if tasks && !(if series { open } else { action(line) }) {
-            continue;
+            return None;
         }
-        out.push(Cue {
-            project: true,
-            reference: clip(title),
-            quote: clip(line),
-        });
-        if out.len() == 3 || !tasks {
-            break;
+        Some((index + 1, line))
+    })
+}
+
+fn project_cues(mount: &MountedContext, tasks: bool, caption: Option<&str>) -> Vec<Cue> {
+    // Multi-source mounts also have a joined copy. Always cite the individual part.
+    let direct = mount.parts.is_empty().then_some((&mount.title, &mount.content, false));
+    let parts = mount.parts.iter().map(|p| (&p.title, &p.content, p.source_kind == "series"));
+    let terms = caption.filter(|_| !tasks).map(topic_terms);
+    let limit = if tasks { 3 } else { 1 };
+    let full_score = terms.as_ref().map_or(0, BTreeSet::len);
+    let mut best = 0;
+    let mut rows = Vec::new();
+    for (title, body, series) in direct.into_iter().chain(parts) {
+        for (number, line) in project_lines(body, series, tasks).take(MAX_PROJECT_LINES_PER_DOC) {
+            let quote = clip(line);
+            if let Some(query) = &terms {
+                // Only match words the user can verify in the displayed excerpt.
+                let score = overlap_score(query, &topic_terms(&quote));
+                if score <= best {
+                    continue;
+                }
+                best = score;
+                rows.clear();
+            }
+            let reference = if tasks {
+                clip(title)
+            } else {
+                format!("{} · L{number}", clip(title))
+            };
+            rows.push(Cue { project: true, reference, quote });
+            if rows.len() == limit && best == full_score {
+                return rows;
+            }
         }
     }
+    rows
 }
 
 pub(crate) fn cues(
@@ -163,23 +192,8 @@ pub(crate) fn cues(
         }
     }
     if let Some(mount) = &guard.mounted_context {
-        let mut project = Vec::new();
-        if mount.parts.is_empty() {
-            project_rows(&mut project, &mount.title, &mount.content, false, tasks);
-        }
-        for pack in &mount.parts {
-            project_rows(
-                &mut project,
-                &pack.title,
-                &pack.content,
-                pack.source_kind == "series",
-                tasks,
-            );
-            if project.len() == 3 || (!tasks && !project.is_empty()) {
-                break;
-            }
-        }
-        out.extend(project);
+        let caption = out.first().map(|row| row.quote.as_str());
+        out.extend(project_cues(mount, tasks, caption));
     }
     Ok(out)
 }
@@ -887,18 +901,69 @@ mod tests {
         assert!(cues(&guard, &current, true, false, now).is_err());
     }
 
+    #[tokio::test]
+    async fn next_question_matches_visible_evidence_across_selected_materials() {
+        use crate::meeting::{Attachment, assemble};
+        use crate::state::ContextPack;
+
+        let state = AppState::new(Settings::default());
+        let mut guard = state.inner.lock().await;
+        let mut session = SessionRecord::new(ModelMode::Local);
+        let now = session.started_at + Duration::seconds(45);
+        session.segments.push(TranscriptSegment {
+            timestamp: now,
+            channel: "system_audio".into(),
+            text: "What is the pilot budget?".into(),
+            segment_id: "1".into(),
+        });
+        guard.current_session = Some(session);
+        guard.session_phase = SessionPhase::Active;
+        let pack = |title: &str, kind: &str, content: &str| ContextPack {
+            id: title.into(),
+            title: title.into(),
+            source_kind: kind.into(),
+            source_label: "Test".into(),
+            content: content.into(),
+            redacted_count: 0,
+            estimated_tokens: 20,
+            over_budget: false,
+            updated_at: "v1".into(),
+        };
+        let packs = [
+            pack("Excluded", "text", "Pilot budget is confidential"),
+            pack("Travel", "text", "Meet at the station\nPilot travel plan"),
+            pack("Brief", "series", "## Decisions\n- Pilot budget is $45k [M1]\n- 试点预算为三万元 [M2]"),
+        ];
+        let selected = packs[1..]
+            .iter()
+            .map(|p| Attachment { id: p.id.clone(), updated_at: p.updated_at.clone() })
+            .collect();
+        guard.mounted_context = assemble(selected, &packs, false, None).unwrap();
+        let scope = QuestionScope::current(&guard);
+        let rows = cues(&guard, &scope, true, false, now).unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].reference, "00:45");
+        assert_eq!(rows[1].quote, "- Pilot budget is $45k [M1]");
+        assert_eq!(rows[1].reference, "Brief · L2");
+        let off = cues(&guard, &scope, false, false, now).unwrap();
+        assert_eq!(off.len(), 1);
+        assert_eq!(off[0].quote, "Meet at the station");
+
+        guard.current_session.as_mut().unwrap().segments[0].text = "试点预算是多少？".into();
+        let rows = cues(&guard, &scope, true, false, now).unwrap();
+        assert_eq!(rows[1].reference, "Brief · L3");
+        assert_eq!(rows[1].quote, "- 试点预算为三万元 [M2]");
+        guard.current_session.as_mut().unwrap().segments[0].text = "Where is the warehouse?".into();
+        let rows = cues(&guard, &scope, true, false, now).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert!(!rows[0].project);
+    }
+
     #[test]
     fn project_tasks_exclude_decisions_and_keep_approved_source_markers() {
-        let mut out = Vec::new();
-        project_rows(
-            &mut out,
-            "Pilot",
-            "## Current decisions\n- Need to exclude [M1]\n## Open work and questions\n- Demo not done [M2]",
-            true,
-            true,
-        );
-        assert_eq!(out.len(), 1);
-        assert_eq!(out[0].quote, "- Demo not done [M2]");
+        let body = "## Current decisions\n- Need to exclude [M1]\n## Open work and questions\n- Demo not done [M2]";
+        let lines: Vec<_> = project_lines(body, true, true).collect();
+        assert_eq!(lines, [(4, "- Demo not done [M2]")]);
     }
 
     #[tokio::test]
