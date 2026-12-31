@@ -26,8 +26,6 @@ Try a call with synthetic audio on a Mac. Can you record both sides without shar
 
 [Prepare a meeting #32](https://github.com/andrewdeng318/OpenGlance/issues/32) and [protect a recording #33](https://github.com/andrewdeng318/OpenGlance/issues/33) share one [opt-in setting](docs/guide.md#call-reminders). A local activity check offers a choice at each end of a call. Recording and saving always require a user action. See the issues for verification and supported apps.
 
-[#90](https://github.com/andrewdeng318/OpenGlance/issues/90) · [GitHub Issues](docs/meeting-series.md#link-an-action-to-github) adds confirmed creation, a private action link, read-only completion refresh and explicit conflict handling. Live integration verification remains pending.
-
 ## Meeting preparation and record ownership
 
 [#88](https://github.com/andrewdeng318/OpenGlance/issues/88) · [Upcoming meeting brief](docs/meeting-series.md#prepare-from-calendar). Match project names locally with explicit choice on ambiguity, show bounded attendee display names locally, inspect dated approved decisions/commitments with verified citations, and edit or dismiss a private suggested agenda without auto-attaching, joining, recording, or uploading. Live macOS EventKit verification stays batched for release.
@@ -47,6 +45,8 @@ Try a call with synthetic audio on a Mac. Can you record both sides without shar
 ### Follow-ups
 
 [#46](https://github.com/andrewdeng318/OpenGlance/issues/46) · [Track commitments](docs/meeting-series.md#track-commitments) with linked evidence and a local follow-up draft. Closing an action excludes its linked mentions from the next meeting without hiding a later request.
+
+[#90](https://github.com/andrewdeng318/OpenGlance/issues/90) · [GitHub Issues](docs/meeting-series.md#link-an-action-to-github) adds confirmed creation, a private action link, read-only completion refresh and explicit conflict handling. Live integration verification remains pending.
 
 ## Context sharing
 
