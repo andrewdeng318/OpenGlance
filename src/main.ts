@@ -3,6 +3,7 @@ import './styles/app.css';
 import { api } from './lib/api';
 import { switchProvider } from './lib/model-selection';
 import { chooseMeeting } from './lib/meeting';
+import type { SeriesQuote } from './lib/series-speech';
 import { openSeries } from './lib/series';
 import { openAudioImport } from './lib/audio-workspace';
 import { openVoiceNotes } from './lib/voice-notes';
@@ -1635,14 +1636,21 @@ function meetingTime(value: string): string {
   });
 }
 
-async function openSavedSession(id: string, justEnded = false): Promise<void> {
+function jumpSpeech(line: number) {
+  replay?.jump(line);
+  const row = document.getElementById('speech-' + line);
+  row?.focus({ preventScroll: true });
+  row?.scrollIntoView({ block: 'center' });
+}
+
+async function openSavedSession(id: string, justEnded = false, quote?: SeriesQuote): Promise<void> {
   state.meeting?.panel?.leave();
   const view: MeetingView = { id, detail: null, failed: false };
   state.meeting = view;
   state.deleteConfirm = null;
   render();
   try {
-    const detail = await api.readSavedSession(id);
+    const detail = await api.readSavedSession(id, quote);
     if (state.meeting !== view || state.tab !== 'archive') return;
     if (detail.format === 'json' && detail.data.sessionId !== id) throw new Error('Unexpected meeting ID');
     if (detail.review && detail.review.sessionId !== id) throw new Error('Unexpected review ID');
@@ -1663,7 +1671,8 @@ async function openSavedSession(id: string, justEnded = false): Promise<void> {
   }
   if (state.meeting !== view || state.tab !== 'archive') return;
   render();
-  document.getElementById('meeting-title')?.focus();
+  if (quote && view.detail) jumpSpeech(quote.line);
+  else document.getElementById('meeting-title')?.focus();
   if (justEnded) view.panel?.auto();
 }
 
@@ -2577,10 +2586,7 @@ root.addEventListener('click', async (event) => {
       return;
     }
     case 'jump-speech': {
-      replay?.jump(Number(target.dataset.line));
-      const row = document.getElementById('speech-' + target.dataset.line);
-      row?.focus({ preventScroll: true });
-      row?.scrollIntoView({ block: 'center' });
+      jumpSpeech(Number(target.dataset.line));
       return;
     }
     case 'back-sessions': {
@@ -2785,7 +2791,7 @@ root.addEventListener('click', async (event) => {
       break;
     case 'open-series':
       try {
-        await openSeries({sessionId:target.dataset.id, open:id=>{state.tab='archive';void openSavedSession(id);},
+        await openSeries({sessionId:target.dataset.id, open:(id,quote)=>{state.tab='archive';void openSavedSession(id,false,quote);},
           continue:(id,focusId)=>void newMeeting(undefined,id,focusId)});
       } catch { showToast(s.language==='zh'?'无法读取会议系列，请检查本地归档。':'Could not load meeting series. Check your archive.'); }
       break;

@@ -22,7 +22,9 @@ export function playback(host: HTMLElement, id: string, turns: TranscriptSegment
   let gone = false;
   let context: AudioContext | undefined;
   let stop = () => {};
-  let jump = (_line: number) => {};
+  // Opening a search result can precede the local recording metadata.
+  let requestedLine: number | undefined;
+  let jump = (line: number) => { requestedLine = line; };
   function clear() {
     stop();
     for (const el of document.querySelectorAll('.meeting-lines .replay-link')) el.remove();
@@ -213,6 +215,9 @@ export function playback(host: HTMLElement, id: string, turns: TranscriptSegment
     if (!total) {
       for (const control of [play, slider, clock, speed]) control.remove();
       status.textContent = tr('录音未保存完整，仍可单独删除。','Incomplete recording. You can still delete the audio separately.');
+    } else if (requestedLine !== undefined) {
+      refresh();
+      jump(requestedLine);
     } else refresh();
   }
   const pauseOnHide = () => { if (document.hidden) stop(); };

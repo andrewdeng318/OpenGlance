@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { open } from '@tauri-apps/plugin-dialog';
+import type { SeriesQuote } from './series-speech';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import type {
   AnswerRecord,
@@ -133,7 +134,8 @@ export const api = {
   previewDraft: (sessionId: string) => invoke<DraftPreview>('preview_draft', { sessionId }),
   recoverDraft: (sessionId: string) => invoke<ArchiveOutcome>('recover_draft', { sessionId }),
   discardDraft: (sessionId: string) => invoke<boolean>('discard_draft', { sessionId }),
-  readSavedSession: (sessionId: string) => invoke<SavedDetail>('read_saved_session', { sessionId }),
+  readSavedSession: (sessionId: string, quote?: SeriesQuote) =>
+    invoke<SavedDetail>('read_saved_session', { sessionId, quote }),
   notionExport: (request: {
     sessionId:string; revision:string; fingerprint:string;
     write:{page:string;block:string;token:string;confirmed:boolean;text:string}|null;

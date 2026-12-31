@@ -71,6 +71,12 @@ Open **Meeting series → Materials → Link from library**. Review a context pa
 
 Editing a linked pack excludes it from automatic selection until you compare the revisions in **Materials** and approve the new one for this series. The local library retains the redacted text of an older revision only while a series references it. Unlinking keeps the original pack. Deleting the pack removes its links and retained revisions.
 
+### Find original speech
+
+In **Search & ask**, enter `transcript:replacement devices` or `原话：替换设备` in the search field and press Enter. All words must occur in the same turn. Search covers completed meetings in this series, including ones without a recap. It reads saved JSON or OpenGlance Markdown transcripts locally and requires both **Save transcripts** and **Save answers**. It creates no index and keeps the excerpts out of model requests, briefs and answer history.
+
+The latest three matches per meeting appear first, up to 30 across the series. Select a meeting and turn number to open the source. When a local recording has a matching time marker, the player moves there without starting playback. If the meeting moved or the turn changed, reopen the series and search again. Clear the field to return to notes and files.
+
 ### Compare meeting notes and files
 
 In **Search & ask**, filter by meeting notes or approved files. Both filters start on. Type a question to suggest up to four matching passages on this device. Ranking uses keywords, common English and Chinese meeting terms and this project's glossary. Pin an excerpt to keep it selected as the question changes, or exclude a suggestion until you restore it. Turn off **Auto-suggest** to use just your manual selections. **Clear** resets pins and exclusions and switches to manual mode. Filters hide pins from the selection until you restore the scope.

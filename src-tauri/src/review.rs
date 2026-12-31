@@ -53,6 +53,15 @@ pub struct SavedMeeting {
     review: Option<Review>,
 }
 
+impl SavedMeeting {
+    pub(crate) fn typed_turns(&self) -> &[crate::state::TranscriptSegment] {
+        match &self.detail {
+            SavedDetail::Json(record) => &record.segments,
+            SavedDetail::Markdown(_) => &self.markdown.turns,
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq)]
 #[serde(rename_all = "lowercase")]
 enum Scope {
