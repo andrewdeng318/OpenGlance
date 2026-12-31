@@ -15,6 +15,7 @@ pub struct Question {
     version: Option<String>,
     keys: Vec<String>,
     meetings: Option<BTreeSet<usize>>,
+    status: Option<super::Label>,
     #[serde(default)]
     files: Vec<FileExcerpt>,
     question: String,
@@ -56,6 +57,9 @@ fn input(
     {
         return Err("invalid".into());
     }
+    if req.status.is_some() && (!req.files.is_empty() || data.approved.is_none()) {
+        return Err("stale".into());
+    }
     if let Some(meetings) = &req.meetings {
         if !req.files.is_empty() || meetings.is_empty() {
             return Err("invalid".into());
@@ -81,6 +85,12 @@ fn input(
                 .as_ref()
                 .is_none_or(|m| m.contains(&(index + 1)))
                 && item.sources.contains(&source.session_id)
+                && req.status.is_none_or(|status| {
+                    source.status == "ready"
+                        && data.approved.as_ref().is_some_and(|view| {
+                            view.includes_status(&item.key, source.session_id, status)
+                        })
+                })
         });
         let first = occurrences.next().ok_or("stale")?;
         let last = occurrences.next_back().unwrap_or(first);
@@ -305,6 +315,7 @@ mod tests {
             },
             version: None,
             meetings: None,
+            status: None,
             files: Vec::new(),
             keys: vec![data.items[0].key.clone(), data.items[2].key.clone()],
             question: "What was the final pilot size and how did it change?".into(),
@@ -398,6 +409,42 @@ mod tests {
         assert_eq!(items[0]["last"]["meeting"], 3);
         assert_eq!(items[0]["last"]["date"], items[1]["last"]["date"]);
         assert!(!body.contains(&last.to_string()));
+    }
+
+    #[test]
+    fn status_search_uses_only_approved_occurrences_of_each_selected_item() {
+        use crate::series::{brief::Label, edition, link_saved};
+        let (root, mut req, _) = fixture(&Settings::default());
+        let project = req.target.series_id;
+        let later = add(
+            &root,
+            0,
+            "## Weekly\n- The pilot was proposed for one team.",
+        );
+        link_saved(&root, project, &later.to_string(), "Pilot").unwrap();
+        let data = evidence(&root, project).unwrap();
+        let key = req.keys[0].clone();
+        let approval = serde_json::from_value(json!({
+            "seriesId": project, "revision": data.revision, "expected": null,
+            "labels": { (key.clone()): "open", (data.items[1].key.clone()): "check",
+                        (req.keys[1].clone()): "current" },
+            "deferred": { (key.clone()): [later] }
+        }))
+        .unwrap();
+        req.version = Some(edition::confirm(&root, approval, Language::En).unwrap());
+        let data = evidence(&root, project).unwrap();
+        fs::remove_dir_all(root).unwrap();
+        req.status = Some(Label::Open);
+        assert_eq!(input(&data, &req, &[]).unwrap_err(), "stale");
+        req.keys.truncate(1);
+        let body = input(&data, &req, &[]).unwrap().0;
+        let parsed: serde_json::Value = serde_json::from_str(&body).unwrap();
+        let entry = &parsed["evidence"][0];
+        assert_eq!(entry["status"], "open");
+        assert_eq!(entry["first"]["meeting"], 1);
+        assert_eq!(entry["last"]["meeting"], 1);
+        req.meetings = Some(BTreeSet::from([3]));
+        assert_eq!(input(&data, &req, &[]).unwrap_err(), "stale");
     }
 
     #[test]

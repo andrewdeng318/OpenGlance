@@ -51,3 +51,33 @@ test('calendar weeks use local meeting dates and combine with the literal search
   assert.deepEqual(search('2026-12-14').matches.map(r => r.number), [1]);
   assert.equal(search('', 'Is the deadline 2026-12-14?').matches.length, 4);
 });
+
+test('approved state filters hide closed mentions and keep original references across meeting scopes', () => {
+  const project = {
+    sources,
+    items: [
+      {key:'done',heading:'Work',text:'Finish training',sources:['m2']},
+      {key:'send',heading:'Work',text:'Send budget',sources:['m1','m2','m3','m4']},
+      {key:'plan',heading:'Decisions',text:'Start pilot',sources:['m1','m2']},
+      {key:'cost',heading:'Decision',text:'Review costs',sources:['m3']},
+      {key:'file',heading:'Work',text:'Open source review',sources:[],file:{id:'f'}},
+    ],
+    approved: {labels:{done:'open',send:'open',plan:'current',cost:'conflicting'},
+      sourceIds:['m1','m2','m3'],openSources:{send:['m2']},deferred:{send:['m3'],plan:['m1']}},
+  };
+  const lookup = (q, filter='') => scopedSearch(project,filter,q,now);
+  for (const q of ['What is still open?', '还有哪些待办？', 'What are our open tasks?', '上周会议有哪些待办？']) {
+    const result = lookup(q);
+    assert.equal(result.status,'open');
+    assert.ok(result.summary);
+    assert.deepEqual(result.matches.map(row=>[row.number,row.sources]),[[2,['m2']]]);
+  }
+  assert.deepEqual(lookup('','status:open budget').matches.map(r=>r.number),[2]);
+  assert.deepEqual(lookup('','状态：决定 上周会议').matches.map(r=>r.sources),[['m2']]);
+  assert.deepEqual(lookup('What are our current decisions?').matches.map(r=>r.number),[3]);
+  assert.deepEqual(lookup('有哪些分歧？').matches.map(r=>r.number),[4]);
+  assert.deepEqual(lookup('What is still open in the last meeting?').matches,[]);
+  assert.deepEqual(lookup('有哪些待办？','status:current').matches,[]);
+  assert.equal(lookup('What about open source?').matches.length,5);
+  assert.deepEqual(scopedSearch({...project,approved:null},'status:open','',now).matches,[]);
+});

@@ -253,6 +253,19 @@ impl Edition {
     }
 }
 
+impl View {
+    // Project search quotes original excerpts. A closed or deferred occurrence cannot
+    // supply a date for an outstanding action, even if the same text is still open elsewhere.
+    pub(super) fn includes_status(&self, key: &str, id: Uuid, status: Label) -> bool {
+        matches!(status, Label::Current | Label::Conflicting | Label::Open)
+            && self.labels.get(key) == Some(&status)
+            && self.source_ids.contains(&id)
+            && !self.deferred.get(key).is_some_and(|ids| ids.contains(&id))
+            && !self.comparisons.get(key).is_some_and(|choice| choice.mode == Mode::Merged)
+            && (status != Label::Open || self.open_sources.get(key).is_some_and(|ids| ids.contains(&id)))
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Approval {
@@ -530,6 +543,8 @@ mod tests {
         approve();
         assert_eq!(view().open_sources[&key], [later]);
         assert_eq!(view().text, "## Open work and questions\n- Prepare demo [M4]");
+        assert!(!view().includes_status(&key, first, Label::Open));
+        assert!(view().includes_status(&key, later, Label::Open));
         assert!(scoped_evidence(&root, id, Some(first), None).is_err());
         std::fs::remove_dir_all(root).unwrap();
     }

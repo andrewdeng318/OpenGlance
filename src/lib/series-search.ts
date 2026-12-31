@@ -63,13 +63,13 @@ export function mountSearch(root: HTMLElement, { id, data, local, tr, names, hea
   const chip = (n: number) => `<button type="button" class="es-tag" data-ref="${n}">E${n}</button>`;
   const notes = root.querySelector<HTMLInputElement>('[data-notes]')!;
   const files = root.querySelector<HTMLInputElement>('[data-files]')!;
-  let meetings: number[] | undefined;
+  let scope: ReturnType<typeof scopedSearch>;
+  let visibleSources = new Map<number, string[]>();
   const sources = (n: number) => {
-    const { file, heading: title, sources } = data.items[n - 1];
+    const { file, heading: title } = data.items[n - 1];
     if (file) return `<span title="${esc(file.updatedAt)}">${esc(title)} · ${esc(date(file.updatedAt))}</span>`;
-    return sources.map(s => {
+    return (visibleSources.get(n) ?? []).map(s => {
       const i = data.sources.findIndex(item => item.sessionId === s);
-      if (meetings && !meetings.includes(i + 1)) return '';
       const start = data.sources[i]?.startedAt;
       const version = data.sources[i]?.digest?.slice(0,8);
       const when = start ? date(start) : '';
@@ -94,8 +94,8 @@ export function mountSearch(root: HTMLElement, { id, data, local, tr, names, hea
   function list() {
     answer = undefined;
     if (stale) return;
-    const scope = scopedSearch(data, query.value, auto.checked ? question.value : '');
-    meetings = scope.meetings;
+    scope = scopedSearch(data, query.value, auto.checked ? question.value : '');
+    visibleSources = new Map(scope.matches.map(row => [row.number, row.sources]));
     const matches = scope.matches.filter(item => item.file ? files.checked : notes.checked);
     const ranked = rankPassages(matches, scope.question, glossary);
     if (scope.summary) for (const match of ranked) match.score = 1;
@@ -217,7 +217,7 @@ export function mountSearch(root: HTMLElement, { id, data, local, tr, names, hea
       const selected = [...chosen].map(n => data.items[n-1]);
       const result = await seriesApi.ask(id, data, request, local.key,
         selected.flatMap(item => item.file ? [] : [item.key]), prompt,
-        selected.flatMap(item => item.file ? [item.file] : []), meetings);
+        selected.flatMap(item => item.file ? [item.file] : []), scope.meetings, scope.status);
       if (pending !== request || stopping) return;
       showAnswer(result, prompt);
       status.textContent = tr('回答已生成，点击编号核对原文。','Answer ready. Select a citation to check its source.');

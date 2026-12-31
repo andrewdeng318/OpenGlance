@@ -79,6 +79,10 @@ In **Search & ask**, filter by meeting notes or approved files. Both filters sta
 
 Ask “How has the pilot changed?” or “试点后来有什么变化？” to compare the earliest and latest matching meetings. When space permits, suggestions also include statements you marked as current or conflicting in the approved brief. A newer proposal does not replace a confirmed decision. A statement repeated across meetings uses one slot. File revisions can match the question but do not set the meeting dates. Use specific terms such as “pilot budget” to narrow the comparison. If the wording varies, add an alias to the glossary or select the excerpts yourself.
 
+To check the approved project state, search for `status:open`, `status:current` or `status:conflicting`. The Chinese equivalents are `状态:待办`, `状态:决定` and `状态:分歧`. Add a topic or meeting filter, such as `status:open budget` or `status:current last meeting`. These filters show the current status of original notes from those meetings. They do not reconstruct a past version of the brief.
+
+With **Auto-suggest** enabled, ask “What is still open?”, “What are our current decisions?”, “What are the unresolved disagreements?” or “还有哪些待办？” to see matching evidence before submitting. Only approved mentions qualify. Closed occurrences, deferred sources, project files and notes awaiting review stay out. A completed task can still appear in a regular text search. Clear the status filter or turn off automatic suggestions for a broader search.
+
 To narrow the search, enter `last meeting pilot`, `last week's meetings` or `meeting:2026-12-08` in the search field. With **Auto-suggest** on, you can also ask “What did we decide in the last meeting?” or “上周会议的试点预算是多少？” The search and question filters apply together. Last week runs from Monday through Sunday in local time. A date on its own still searches the text.
 
 A meeting filter hides files and out-of-range pins. It keeps the original E and M numbers and limits repeated excerpts to the matching meetings, including in the local model request. If the last meeting has no usable notes, review the gaps or clear the filter to see older meetings.
