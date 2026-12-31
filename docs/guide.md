@@ -114,6 +114,8 @@ Enter `/decisions` or `/查决定` for up to three possible decisions, or narrow
 
 Enter `/promises` or `/查承诺` for up to three possible commitments in the original words. Use `/promises @Sam Lee: pilot` to check a confirmed speaker and topic. Check the cited turn and later changes before adding any task. This [local lookup](live-catch-up.md#check-spoken-commitments) quotes first-person offers. Use `/actions` separately to request a checklist from the configured model.
 
+Use `/unanswered` or `/查漏答` to [check for missed questions](live-catch-up.md#check-for-missed-questions) in this saved transcript. Try `/unanswered @Sam Lee: pilot` to narrow by questioner and topic. Only the next turn is checked for a direct reply. Follow the original turn reference to verify later answers.
+
 Enter `/questions` or `/查问题` without a topic to review up to three recent questions from the same transcript. Use `/questions @Sam Lee: budget` or `/查问题 @李明：预算` to filter by confirmed speaker and topic. The local search uses punctuation and common question phrases. Check the following turns for an answer. The same [question search](live-catch-up.md#review-earlier-questions) works during a call.
 
 Search one speaker with `/recall @Sam Lee: budget` or `/查发言 @李明：预算`. Omit the colon and topic to see up to three of their last entries in transcript order. Use the full confirmed label, including spaces. This works with JSON speaker labels and with OpenGlance Markdown labels printed beside the time. An input channel alone does not identify a speaker. A missing label returns no matches. Original turn numbers stay the same.

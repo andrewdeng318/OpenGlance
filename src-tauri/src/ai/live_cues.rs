@@ -639,6 +639,63 @@ fn is_casual_check(lower: &str) -> bool {
     .any(|term| lower.contains(term))
 }
 
+// Check only the next spoken turn. Skipping ahead could associate another
+// question's answer with this one. Never change the transcript or project.
+pub(super) fn has_reply(question: &str, reply: &str) -> bool {
+    if !super::should_auto_answer(question) || super::should_auto_answer(reply) {
+        return false;
+    }
+    let q = super::question_key(question);
+    let a = super::question_key(reply);
+    let asks = |terms: &[&str]| terms.iter().any(|word| q.contains(word));
+    if a.is_empty() || [
+        "not sure", "don't know", "don’t know", "not yet", "maybe", "might ", "probably",
+        "depends", "let me", "check", "pending", "tentative", "i think", "unsure",
+        "不确定", "不知道", "不清楚", "再确认", "还没", "没定", "待定", "可能", "大概", "也许",
+    ].iter().any(|word| a.contains(word)) {
+        return false;
+    }
+
+    // A bare yes or no cannot answer who, when or how much.
+    let polar = ["is ", "are ", "do ", "did ", "does ", "has ", "have ", "can ", "will ", "should "]
+        .iter().any(|prefix| q.starts_with(prefix)) || q.ends_with('吗') || q.contains("是否");
+    if polar {
+        return matches!(a.as_str(), "yes" | "no" | "confirmed" | "yes, we can" | "no, we can't"
+            | "是的" | "不是" | "可以" | "不可以" | "没问题" | "已确认");
+    }
+    let same_topic = || {
+        let left = ExcerptTerms::from_text(&q);
+        let right = ExcerptTerms::from_text(&a);
+        let subjects = left.hint_subjects();
+        if subjects.is_empty() {
+            !left.words.is_disjoint(&right.words)
+        } else {
+            subjects.is_subset(&right.hint_subjects())
+        }
+    };
+    if asks(&["who ", "谁"]) {
+        return (a.starts_with("i will own ") || a.starts_with("i'll own ")
+            || a.starts_with("我来负责") || a.starts_with("我负责")) && same_topic();
+    }
+    let dated = extract_markers(&a).iter().any(|marker| {
+        marker.starts_with("date:") || marker.starts_with("wd:") || marker.starts_with("rel:")
+    });
+    if asks(&["when ", "what date", "which day", "什么时候", "何时", "哪天", "几号"]) {
+        // A standalone weekday is a common complete answer.
+        let day = a.strip_prefix("next ").or_else(|| a.strip_prefix('下')).unwrap_or(&a);
+        return dated && (same_topic() || matches!(day, "monday" | "tuesday" | "wednesday"
+            | "thursday" | "friday" | "saturday" | "sunday" | "tomorrow" | "明天"
+            | "周一" | "周二" | "周三" | "周四" | "周五" | "周六" | "周日"));
+    }
+    if asks(&["how many ", "how much ", "多少"]) {
+        let quantity = a.contains(|c: char| c.is_ascii_digit())
+            || a.contains(['十', '百', '千', '万', '亿']);
+        let bare = a.trim_start_matches(['$', '¥', '￥']).trim_end_matches(['元', '人']);
+        return quantity && !dated && (same_topic() || bare.chars().all(|c| c.is_ascii_digit()));
+    }
+    false
+}
+
 fn is_open_question(text: &str, terms: &BTreeSet<String>) -> bool {
     let lower = text.to_lowercase();
     if is_casual_check(&lower) {
@@ -914,11 +971,14 @@ pub(crate) fn suggestions(
         }
 
         // 3. Open questions from the current call (skipping turns already flagged above).
+        let mut next_turn = None;
         for row in &recent {
+            let reply = next_turn.replace(row.text.as_str());
             let call_terms = topic_terms(&row.text);
             let call_quote = clip(&row.text);
             if flagged_quotes.contains(&call_quote.to_lowercase())
                 || !is_open_question(&row.text, &call_terms)
+                || reply.is_some_and(|text| has_reply(&row.text, text))
             {
                 continue;
             }
@@ -1167,6 +1227,20 @@ mod tests {
         }
     }
 
+    #[test]
+    fn only_direct_replies_hide_question_candidates() {
+        assert!(has_reply("When will we launch?", "Next Friday."));
+        assert!(has_reply("试点预算是多少？", "试点预算定为五万元。"));
+        assert!(has_reply("Who owns the pilot?", "I'll own the pilot."));
+        assert!(has_reply("Can we run the pilot?", "Yes."));
+        assert!(has_reply("可以提前上线吗？", "不可以。"));
+        assert!(!has_reply("试点什么时候开始？", "试点可能下周五开始。"));
+        assert!(!has_reply("When is the launch?", "The budget was approved on Friday."));
+        assert!(!has_reply("Who approves the pilot?", "The pilot is approved."));
+        assert!(!has_reply("When will we launch?", "Friday?"));
+        assert!(!has_reply("How much is the budget?", "I'll check the budget on Friday."));
+    }
+
     #[tokio::test]
     async fn detects_date_contradiction_objection_and_open_questions_with_sources() {
         let state = AppState::new(Settings::default());
@@ -1178,6 +1252,8 @@ mod tests {
             (60, "2", "I am worried the budget looks too tight right now."),
             (30, "3", "Who will own onboarding after rollout?"),
             (20, "4", "Can we move the launch date to 2027-01-25?"),
+            (10, "5", "When will the pilot start?"),
+            (5, "6", "The pilot starts next Friday."),
         ] {
             session.segments.push(TranscriptSegment {
                 timestamp: now - Duration::seconds(age),
@@ -1230,6 +1306,8 @@ mod tests {
             .filter(|s| s.kind == SuggestionKind::OpenQuestion)
             .collect();
         assert_eq!(open_items.len(), 2);
+        assert!(open_items.iter().any(|item| item.call_quote.as_deref() == Some("Who will own onboarding after rollout?")));
+        assert!(!open_items.iter().any(|item| item.call_quote.as_deref() == Some("When will the pilot start?")));
 
         // Disabling transcript keeps only approved project open items.
         let project_only = suggestions(&guard, &scope, false, &HashSet::new(), now).unwrap();

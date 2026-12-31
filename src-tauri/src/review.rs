@@ -1121,6 +1121,12 @@ mod tests {
             agreement.text = "我们决定周五上线。".into();
             rec.speaker_names.insert(agreement.segment_id.clone(), "Sam".into());
             rec.segments.push(agreement);
+            for text in ["试点预算是多少？", "试点预算定为五万元。"] {
+                let mut turn = rec.segments[0].clone();
+                turn.segment_id = Uuid::new_v4().to_string();
+                turn.text = text.into();
+                rec.segments.push(turn);
+            }
             let s = Settings {
                 export_json: json, export_markdown: !json, model_mode: ModelMode::Hybrid,
                 ..Settings::default()
@@ -1157,9 +1163,16 @@ mod tests {
             req.action = ask(Scope::Transcript, "/查问题");
             let questions = run(&dir, &state, &req, &CancelHandle::new()).await.unwrap();
             let quote = &questions.followups.last().unwrap().answer;
-            assert!(quote.starts_with("[T1]") && quote.contains("When will we launch?"));
+            assert!(quote.contains("[T1]") && quote.contains("When will we launch?"));
+            assert!(quote.contains("[T5]") && quote.contains("试点预算是多少"));
             assert!(!quote.contains("approved"));
             req.revision = questions.revision;
+            req.action = ask(Scope::Transcript, "/unanswered");
+            let pending = run(&dir, &state, &req, &CancelHandle::new()).await.unwrap();
+            let quote = &pending.followups.last().unwrap().answer;
+            assert!(quote.contains("[T1]") && quote.contains("When will we launch?"));
+            assert!(!quote.contains("[T5]") && !quote.contains("试点预算"));
+            req.revision = pending.revision;
             req.action = ask(Scope::All, "/promises @Sam: pilot");
             let offers = run(&dir, &state, &req, &CancelHandle::new()).await.unwrap();
             let hit = offers.followups.last().unwrap();
@@ -1173,7 +1186,7 @@ mod tests {
             assert!(hit.answer.contains("我们决定周五上线") && !hit.answer.contains("我来整理"));
             req.revision = decisions.revision;
             for (scope, text) in [(Scope::Summary, "/recall pilot"), (Scope::All, "/find pilot"),
-                (Scope::Summary, "/questions"), (Scope::Summary, "/查承诺"), (Scope::Summary, "/查决定")] {
+                (Scope::Summary, "/questions"), (Scope::Summary, "/查漏答"), (Scope::Summary, "/查承诺"), (Scope::Summary, "/查决定")] {
                 req.action = ask(scope, text);
                 assert_eq!(run(&dir, &state, &req, &CancelHandle::new()).await.err().as_deref(), Some("lookup"));
             }

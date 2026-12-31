@@ -59,6 +59,14 @@ With **Transcript** on, enter `/questions` or `/查问题` to see the latest thr
 
 The search uses the same local transcript window and saving rules as `/recall`. It looks for question marks and common English and Chinese prompts and skips familiar audio checks. It can miss incomplete or unpunctuated questions. Read the following turns to check whether someone already answered. You can also [search a saved meeting](guide.md#search-this-transcript).
 
+## Check for missed questions
+
+Enter `/unanswered` or `/查漏答` before wrapping up. Try `/unanswered @Sam Lee: pilot` or `/查漏答 @李明：试点` to see up to three questions with their original times. The speaker filter applies to the question. Anyone can reply.
+
+The local search checks only the next nonempty turn for a direct reply, such as “Next Friday” after “When will we launch?”. It recognizes common English and Chinese dates, quantities, short confirmations and explicit offers to take ownership. The same check removes likely answered questions from live **Hints** without changing attached materials. It never marks a task or decision complete.
+
+Results are suggestions. A delayed answer can still leave a question in the list, and an unrelated reply can hide one. Use `/questions` to include questions regardless of reply, then verify the surrounding turns. Both commands use the same transcript limits and saving rules.
+
 ## Opt-in proactive hints
 
 Choose **Hints** in the shortcut bar to turn on quiet, per-meeting hints for possible contradictions against approved decision lines, objections or risks, and open questions. **Hints** starts turned off for every meeting and stays strictly local: it does not invoke a model, send outbound data, speak into the call, post messages, or modify the project brief.

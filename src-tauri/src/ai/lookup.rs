@@ -13,6 +13,7 @@ pub(crate) enum Query<'a> {
 pub(crate) enum Speech {
     Any,
     Questions,
+    Unanswered,
     Promises,
     Decisions,
 }
@@ -23,6 +24,7 @@ pub(crate) fn topic(question: &str) -> Option<Query<'_>> {
         ("find", "查资料"),
         ("recall", "查发言"),
         ("questions", "查问题"),
+        ("unanswered", "查漏答"),
         ("promises", "查承诺"),
         ("decisions", "查决定"),
         ("decisions", "查决策"),
@@ -46,6 +48,7 @@ pub(crate) fn topic(question: &str) -> Option<Query<'_>> {
         return Some(match en {
             "find" => Query::Materials(text),
             "questions" => Query::Transcript(text, Speech::Questions),
+            "unanswered" => Query::Transcript(text, Speech::Unanswered),
             "promises" => Query::Transcript(text, Speech::Promises),
             "decisions" => Query::Transcript(text, Speech::Decisions),
             _ => Query::Transcript(text, Speech::Any),
@@ -57,6 +60,12 @@ pub(crate) fn topic(question: &str) -> Option<Query<'_>> {
 impl Speech {
     pub(crate) fn notice(self, zh: bool) -> Option<&'static str> {
         match (self, zh) {
+            (Self::Unanswered, true) => {
+                Some("可能漏答的问题。只检查了紧接着的一句，请核对后续发言。")
+            }
+            (Self::Unanswered, false) => {
+                Some("Possibly unanswered. Only the next turn was checked. Verify later replies.")
+            }
             (Self::Promises, true) => Some("可能的承诺，请核对原话和后续变更。"),
             (Self::Promises, false) => {
                 Some("Possible commitments. Check the original turns and any later changes.")
@@ -231,15 +240,20 @@ pub(crate) fn rank_speech<'a>(
         }
         None => (None, query),
     };
+    // Rows arrive newest first. A different speaker may have replied.
+    let mut next_turn = None;
     let matches = rows.filter_map(|(label, reference, text)| {
+        let reply = next_turn.replace(text);
         if let Some(name) = &speaker
             && label?.trim().to_lowercase() != *name
         {
             return None;
         }
-        // These are question candidates. A later answer can still exist.
-        if kind == Speech::Questions
-            && (!super::should_auto_answer(text) || super::small_talk(&super::question_key(text)))
+        if matches!(kind, Speech::Questions | Speech::Unanswered)
+            && (!super::should_auto_answer(text)
+                || super::small_talk(&super::question_key(text))
+                || (kind == Speech::Unanswered
+                    && reply.is_some_and(|answer| super::live_cues::has_reply(text, answer))))
         {
             return None;
         }
@@ -485,6 +499,7 @@ mod tests {
             (45, "Who will approve the pilot budget?"),
             (51, "The pilot budget is approved."),
             (85, "试点什么时候开始？"),
+            (88, "试点下周五开始。"),
             (95, "How do we test the demo"),
             (133, "Can you hear me?"),
             (134, "听得到吗？"),
@@ -501,6 +516,7 @@ mod tests {
             });
         }
         session.speaker_names.insert("45".into(), "Sam Lee".into());
+        session.speaker_names.insert("85".into(), "Sam Lee".into());
         session.speaker_names.insert("150".into(), "Sam Lee".into());
         session.speaker_names.insert("51".into(), "Rae".into());
         guard.current_session = Some(session);
@@ -528,8 +544,29 @@ mod tests {
             assert!(
                 hit.content.contains("Who will approve") && !hit.content.contains("is approved.")
             );
-            assert!(!hit.content.contains("demo") && !hit.content.contains("试点什么时候"));
+            assert!(!hit.content.contains("demo"));
+            assert_eq!(
+                hit.content.contains("试点什么时候"),
+                command == "/questions @Sam Lee"
+            );
         }
+        guard.ai_status = AiRequestStatus::Completed;
+        guard.active_request_id = None;
+        assert!(matches!(
+            request(&mut guard, "/unanswered", false),
+            ReserveResult::ManualError(_)
+        ));
+        let ReserveResult::Local(_, pending) = request(&mut guard, "／查漏答 ＠Sam Lee", true)
+        else {
+            panic!("expected local unanswered question search");
+        };
+        assert!(pending.quotes_transcript && pending.content.contains("Possibly unanswered"));
+        assert!(
+            pending.content.contains("00:00:45 · Sam Lee")
+                && pending.content.contains("Who will approve")
+        );
+        assert!(!pending.content.contains("试点什么时候") && !pending.content.contains("demo"));
+
         // The first reserved local result has been displayed before the next lookup.
         guard.ai_status = AiRequestStatus::Completed;
         guard.active_request_id = None;

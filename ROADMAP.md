@@ -24,6 +24,8 @@ Try a call with synthetic audio on a Mac. Can you record both sides without shar
 
 [#157](https://github.com/andrewdeng318/OpenGlance/issues/157) · [Check spoken commitments](docs/live-catch-up.md#check-spoken-commitments) by topic or confirmed speaker in the current call or [a saved meeting](docs/guide.md#search-this-transcript). Use `/promises` to verify the original words locally before creating tasks.
 
+[#162](https://github.com/andrewdeng318/OpenGlance/issues/162) · [Check for missed questions](docs/live-catch-up.md#check-for-missed-questions) with `/unanswered` in a live or [saved meeting](docs/guide.md#search-this-transcript). A direct reply in the next turn also filters opt-in question hints. Use `/questions` for the unfiltered search.
+
 [#155](https://github.com/andrewdeng318/OpenGlance/issues/155) · [Review earlier questions](docs/live-catch-up.md#review-earlier-questions) during the call or in [one saved transcript](docs/guide.md#search-this-transcript). Use `/questions` alone or narrow by speaker and topic. Check the original turns to see which questions still need an answer.
 
 [#150](https://github.com/andrewdeng318/OpenGlance/issues/150) · Filter [live](docs/live-catch-up.md#find-an-earlier-statement) and [saved](docs/guide.md#search-this-transcript) transcript searches by a confirmed speaker label. Review their last three statements or narrow by topic while keeping original references.
