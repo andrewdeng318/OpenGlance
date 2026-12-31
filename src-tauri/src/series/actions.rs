@@ -28,6 +28,8 @@ struct Fields {
     reason: Option<String>,
     #[serde(default, rename = "completedOn", skip_serializing_if = "Option::is_none")]
     completed_on: Option<NaiveDate>,
+    #[serde(default, rename = "blockedOn", skip_serializing_if = "Option::is_none")]
+    blocked_on: Option<NaiveDate>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -191,12 +193,15 @@ pub(super) fn board(dir: &Path, req: Request) -> Result<Board, String> {
                 }
                 sources.insert(key, bound.clone());
             }
-            // A local status transition supplies this date. Never trust a date from the form
-            // or invent one when editing a closed action saved by an earlier version.
-            fields.completed_on = match (&fields.status, original.map(|task| &task.fields)) {
-                (Status::Closed, Some(old)) if old.status == Status::Closed => old.completed_on,
-                (Status::Closed, _) => Some(chrono::Local::now().date_naive()),
-                _ => None,
+            // Only a local transition sets a date. Ignore form dates and preserve
+            // missing dates on unchanged actions saved by earlier versions.
+            let previous = original.map(|task| &task.fields);
+            (fields.completed_on, fields.blocked_on) = match (&fields.status, previous) {
+                (Status::Closed, Some(old)) if old.status == Status::Closed => (old.completed_on, None),
+                (Status::Blocked, Some(old)) if old.status == Status::Blocked => (None, old.blocked_on),
+                (Status::Closed, _) => (Some(chrono::Local::now().date_naive()), None),
+                (Status::Blocked, _) => (None, Some(chrono::Local::now().date_naive())),
+                (Status::Open, _) => (None, None),
             };
             fields.title = checked(Some(fields.title), 240)?.ok_or("invalid")?;
             fields.owner = checked(fields.owner, 100)?;
@@ -327,6 +332,7 @@ mod tests {
                 status,
                 reason: Some("Waiting for access".into()),
                 completed_on: NaiveDate::from_ymd_opt(1999, 1, 1),
+                blocked_on: NaiveDate::from_ymd_opt(1999, 1, 1),
                 owner: None,
                 due: None,
             },
@@ -335,11 +341,18 @@ mod tests {
         };
         let result = query(first, Some(put(None, Status::Blocked))).unwrap();
         let id = *result.actions.keys().next().unwrap();
+        let today = chrono::Local::now().date_naive();
+        assert_eq!(result.actions[&id].fields.blocked_on, Some(today));
+        assert!(result.actions[&id].fields.completed_on.is_none());
+        let saved = query(first, None).unwrap();
+        assert_eq!(serde_json::to_value(&saved.actions[&id]).unwrap()["blockedOn"], today.to_string());
+        let edited = query(first, Some(put(Some(id), Status::Blocked))).unwrap();
+        assert_eq!(edited.actions[&id].fields.blocked_on, Some(today));
         assert!(query(first, Some(put(None, Status::Open))).is_err());
         assert!(query(groups[1].0, None).unwrap().actions.is_empty());
         let result = query(first, Some(put(Some(id), Status::Closed))).unwrap();
         assert!(result.actions[&id].fields.reason.is_none());
-        let today = chrono::Local::now().date_naive();
+        assert!(result.actions[&id].fields.blocked_on.is_none());
         assert_eq!(result.actions[&id].fields.completed_on, Some(today));
         let saved = query(first, None).unwrap();
         assert_eq!(serde_json::to_value(&saved.actions[&id]).unwrap()["completedOn"], today.to_string());

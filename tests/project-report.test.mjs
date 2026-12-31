@@ -96,3 +96,23 @@ test('deadlines bring unresolved actions into a quiet day with their earlier cit
   const week = projectReport('North', data, board, '2026-12-28', due, en);
   assert.equal(week.text.match(/North job/g).length, 1);
 });
+
+test('a new blocker appears on its own day with prior evidence, even before its deadline', () => {
+  const {data, board} = project('North');
+  const job = board.actions.job;
+  job.blockedOn = '2026-12-30';
+  board.approved.deferred.job = ['North0'];
+  const day = date => projectReport('North', data, board, date, date, en);
+  const report = day(job.blockedOn);
+  assert.ok(report);
+  assert.equal(report.count, 1);
+  assert.match(report.text, /Blockers\n- North job · Kai · 2027-01-03 · Marked blocked 2026-12-30 · Waiting for samples \[M2 · 2026-12-28\]/);
+  assert.doesNotMatch(report.text, /M1|M3|M4/);
+  assert.doesNotMatch(day('2026-12-28').text, /Marked blocked|Waiting for samples/);
+  assert.match(day(job.due).text, /North job/);
+  const week = projectReport('North', data, board, '2026-12-28', job.due, en);
+  assert.equal(week.text.match(/North job/g).length, 1);
+  job.status = 'open';
+  delete job.blockedOn;
+  assert.equal(day('2026-12-30'), null);
+});

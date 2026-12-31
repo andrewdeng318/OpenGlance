@@ -121,6 +121,8 @@ Choose a series and open **Actions → Project report**. Choose today, Monday th
 
 The report shows decisions, completed commitments, blockers, next steps and disputed updates. For linked actions it shows the current saved status, owner and due date. Repeated mentions of a tracked commitment share a line. The report includes disputes marked in the approved brief. It also flags possible conflicts when same-title actions in the date range differ in status, named owner or explicit deadline. Review the cited versions before copying. A shared title can describe separate tasks. The report never merges or changes the underlying actions.
 
+Mark a Monday task **Blocked** on Wednesday and Wednesday’s report shows the blocker, the recorded date, any saved reason and the Monday citation. Editing the reason keeps the original date. Reports ending before Wednesday leave the later reason out. Clearing the blocker removes its date. Older blocked tasks without a recorded date still appear by meeting or deadline.
+
 Mark an action **Done** on Wednesday and it appears in Wednesday’s progress even if its approved source meeting was on Monday. The draft shows both the local date you marked it done and the original meeting citation. Editing a closed action keeps that date. Reopening clears it. Older completions with no recorded date still use their source meetings. Regenerating a historical report reflects the current actions, so keep a copy if you need a fixed record.
 
 Edit the plain text before copying. Regenerating replaces your edits. Closing discards the draft. Reports never update the approved brief, invoke a model, email anyone or publish automatically.

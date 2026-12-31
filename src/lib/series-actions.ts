@@ -12,6 +12,7 @@ export interface ActionFields {
 
 export interface TrackedAction extends ActionFields {
   completedOn?: string;
+  blockedOn?: string;
   keys: string[];
   sessions: string[];
   coveredSources: Record<string, string[]>;

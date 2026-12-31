@@ -46,12 +46,15 @@ export function projectReport(title: string, data: Evidence, board: ActionBoard,
   const groups = new Map<string, {action: TrackedAction; refs: string[]}[]>();
   for (const action of Object.values(board.actions)) {
     if (action.needsRelink || !action.keys.every(key => open.has(key))) continue;
-    // A deadline or completion can fall on a day with no meeting. Only unfinished
-    // actions carry forward to a deadline. Always consume the tracked mentions.
+    // A later blocker must not backdate its reason. Keep the approved note available.
+    const blocked = action.status === 'blocked' && action.blockedOn;
+    if (blocked && blocked > end) continue;
     const completed = action.status === 'closed' && action.completedOn;
     const due = action.status !== 'closed' && action.due && includesDay(action.due);
+    // A status change or deadline can fall on a day with no meeting.
+    const carry = due || (blocked && includesDay(blocked));
     const refs = action.keys.flatMap(key => (action.coveredSources[key] ?? [])
-      .filter(id => open.get(key)!.delete(id) && (completed ? includesDay(completed) : due || inRange.has(id))));
+      .filter(id => open.get(key)!.delete(id) && (completed ? includesDay(completed) : carry || inRange.has(id))));
     if (!refs.length) continue;
     const title = normalize(action.title);
     const group = groups.get(title) ?? [];
@@ -71,6 +74,7 @@ export function projectReport(title: string, data: Evidence, board: ActionBoard,
       const details = [action.title, disputed && status[action.status],
         action.owner || tr('负责人待确认','Owner unconfirmed'), action.due,
         action.status === 'closed' && action.completedOn && tr('标记完成于 ', 'Marked done ') + action.completedOn,
+        action.status === 'blocked' && action.blockedOn && tr('标记受阻于 ', 'Marked blocked ') + action.blockedOn,
         action.status === 'blocked' && action.reason].filter(Boolean).join(' · ');
       const section = action.status === 'closed' ? 'progress' : action.status === 'blocked' ? 'blockers' : 'next';
       add(disputed ? 'conflicts' : section, details, refs);
