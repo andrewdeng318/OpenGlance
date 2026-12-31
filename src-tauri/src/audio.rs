@@ -375,15 +375,19 @@ pub fn start_session_capture(app: AppHandle, state: Arc<AppState>, expected_sess
             )
         };
 
+        let echo_ref = (mic_enabled && !matches!(sys_mode, SystemAudioMode::Disabled))
+            .then(|| Arc::new(std::sync::Mutex::new(crate::echo::EchoRef::default())));
+
         if mic_enabled {
             let mic_app = app.clone();
             let mic_state = state_clone.clone();
             let mic_rt = rt.clone();
             let mic_session = expected_session_id.clone();
             let mic_reader = reader.clone();
+            let mic_echo_ref = echo_ref.clone();
             std::thread::spawn(move || {
                 let _device = mic_reader;
-                run_cpal_worker(mic_app, mic_state, mic_rt, "microphone", mic_session, mic_device, mic_stop);
+                run_cpal_worker(mic_app, mic_state, mic_rt, "microphone", mic_session, mic_device, mic_stop, mic_echo_ref);
             });
         }
 
@@ -402,6 +406,7 @@ pub fn start_session_capture(app: AppHandle, state: Arc<AppState>, expected_sess
                     sys_session,
                     loopback_device,
                     sys_stop,
+                    echo_ref,
                 );
             });
         } else if matches!(sys_mode, SystemAudioMode::ScreenCaptureKit) {
@@ -415,11 +420,11 @@ pub fn start_session_capture(app: AppHandle, state: Arc<AppState>, expected_sess
                     let drops = Arc::new(AtomicU64::new(0));
                     let count = drops.clone();
                     Ok(process_pcm(app.clone(), state_clone.clone(), rt.clone(), channel,
-                        expected_session_id.clone(), sys_stop.clone(), stream.rate, drops,
+                        expected_session_id.clone(), sys_stop.clone(), stream.rate, drops, echo_ref.clone(),
                         move |drain| stream.next(&count, drain)))
                 });
                 #[cfg(not(target_os = "macos"))]
-                let result: Result<(), _> = { let _ = exclude_process; Err("sck_failed") };
+                let result: Result<(), _> = { let _ = (exclude_process, echo_ref); Err("sck_failed") };
                 if let Err(error) = result {
                     input_failure(&app, &state_clone, channel, &expected_session_id, &sys_stop, error);
                 }
@@ -558,6 +563,7 @@ fn run_cpal_worker(
     expected_session_id: String,
     preferred_device: Option<String>,
     stop_flag: Arc<AtomicBool>,
+    echo_ref: Option<Arc<std::sync::Mutex<crate::echo::EchoRef>>>,
 ) {
     let result = follow_stream(&stop_flag, "device_disconnected", |reopening| {
         // Only the default microphone can request a CPAL reopen. Never prompt on retry.
@@ -566,7 +572,7 @@ fn run_cpal_worker(
         }
         read_cpal_input(
             app.clone(), state.clone(), rt.clone(), channel, expected_session_id.clone(),
-            &preferred_device, stop_flag.clone(),
+            &preferred_device, stop_flag.clone(), echo_ref.clone(),
         )
     });
     if let Err(error) = result {
@@ -661,6 +667,7 @@ pub(crate) fn microphone_stream(
 fn read_cpal_input(
     app: AppHandle, state: Arc<AppState>, rt: tokio::runtime::Handle, channel: &'static str,
     expected_session_id: String, preferred_device: &Option<String>, stop_flag: Arc<AtomicBool>,
+    echo_ref: Option<Arc<std::sync::Mutex<crate::echo::EchoRef>>>,
 ) -> Result<bool, &'static str> {
     if stop_flag.load(Ordering::Acquire) { return Ok(false); }
     let (tx, rx) = sync_channel::<(Instant, Vec<f32>)>(CHANNEL_CAPACITY);
@@ -679,7 +686,7 @@ fn read_cpal_input(
 
     let mut last_check = Instant::now();
     let mut stream = Some(stream);
-    Ok(process_pcm(app, state, rt, channel, expected_session_id, stop_flag, input_rate, drops, move |drain| {
+    Ok(process_pcm(app, state, rt, channel, expected_session_id, stop_flag, input_rate, drops, echo_ref, move |drain| {
         if drain {
             drop(stream.take());
             return Ok(rx.try_recv().ok());
@@ -728,6 +735,7 @@ fn signal_status(elapsed: Duration, heard_audio: bool) -> ChannelStatus {
 fn process_pcm(
     app: AppHandle, state: Arc<AppState>, rt: tokio::runtime::Handle, channel: &'static str,
     expected_session_id: String, stop_flag: Arc<AtomicBool>, input_rate: u32, drops: Arc<AtomicU64>,
+    echo_ref: Option<Arc<std::sync::Mutex<crate::echo::EchoRef>>>,
     mut next: impl FnMut(bool) -> Result<Option<(Instant, Vec<f32>)>, &'static str>,
 ) -> bool {
     let mut reopen = false;
@@ -740,16 +748,40 @@ fn process_pcm(
         }
         let local_auto = speech_language(&inner.live().model_mode, &inner.live().stt_language)
             == Some("auto");
-        Some((inner.capture_tasks.as_ref()?.subscribe(), local_auto, inner.playback.clone(), inner.recording_clock.clone()))
+        Some((
+            inner.capture_tasks.as_ref()?.subscribe(),
+            local_auto,
+            inner.playback.clone(),
+            inner.recording_clock.clone(),
+        ))
     }) else {
         return false;
     };
-    let submit = |samples: &[f32], timestamp: chrono::DateTime<Utc>, audio_ms: Option<u64>| {
+    let mut echo_canceller = crate::echo::EchoCanceller::default();
+    let is_mic = channel == "microphone";
+    let is_sys = channel == "system_audio";
+    let mut submit = |samples: &[f32], started_at: Instant, discontinuous: bool, timestamp: chrono::DateTime<Utc>, audio_ms: Option<u64>| {
         if samples.is_empty() || tasks.has_changed().is_err() {
             return;
         }
+        let wav = if is_mic && !discontinuous {
+            if let Some(echo_ref) = &echo_ref {
+                let far_window = echo_ref
+                    .lock()
+                    .unwrap()
+                    .extract_window(started_at, samples.len(), input_rate);
+                match echo_canceller.process(far_window.as_ref(), samples, input_rate, VAD_RMS_THRESHOLD) {
+                    crate::echo::EchoResult::Suppress => return,
+                    crate::echo::EchoResult::Keep(clean_16k) => pcm_wav(&crate::echo::f32_to_i16(&clean_16k)),
+                    crate::echo::EchoResult::Passthrough => encode_wav_16k_mono(samples, input_rate),
+                }
+            } else {
+                encode_wav_16k_mono(samples, input_rate)
+            }
+        } else {
+            encode_wav_16k_mono(samples, input_rate)
+        };
         let mut pending = tasks.clone();
-        let wav = encode_wav_16k_mono(samples, input_rate);
         // Submit in capture order before async STT tasks can reorder chunks.
         let local_diarizer = {
             let guard = state.inner.blocking_lock();
@@ -793,6 +825,10 @@ fn process_pcm(
     let mut speech_active = false;
     let mut last_voice_at = Instant::now();
     let mut speech_started_at = Instant::now();
+    let mut speech_buf_start = Instant::now();
+    let mut speech_discontinuous = false;
+    let mut last_drops = drops.load(Ordering::Relaxed);
+    let mut last_frame_end: Option<Instant> = None;
     let mut timestamp = Utc::now();
     let mut audio_ms = None;
 
@@ -800,6 +836,13 @@ fn process_pcm(
         match next(false) {
             // A queued frame belongs to the previous capture, never a new STT request.
             Ok(Some((captured, mono))) if stop_flag.load(Ordering::Acquire) => {
+                if is_sys && let Some(ref_buf) = &echo_ref {
+                    let mut guard = ref_buf.lock().unwrap();
+                    if drops.load(Ordering::Relaxed) > last_drops {
+                        guard.break_continuity();
+                    }
+                    guard.push(captured, &mono, input_rate);
+                }
                 if let Some(capture) = &recording && tasks.has_changed().is_ok() {
                     capture.lock().unwrap().append(channel, clock.elapsed_at(captured), &mono, input_rate);
                 }
@@ -807,6 +850,27 @@ fn process_pcm(
             }
             _ if stop_flag.load(Ordering::Acquire) => break,
             Ok(Some((captured, mono))) => {
+                let cur_drops = drops.load(Ordering::Relaxed);
+                let dropped = cur_drops > last_drops;
+                last_drops = cur_drops;
+                let frame_dur = Duration::from_secs_f64(mono.len() as f64 / input_rate.max(1) as f64);
+                let frame_start = captured.checked_sub(frame_dur).unwrap_or(captured);
+                let frame_gap = last_frame_end.is_some_and(|prev| {
+                    let gap = if frame_start >= prev {
+                        frame_start.duration_since(prev)
+                    } else {
+                        prev.duration_since(frame_start)
+                    };
+                    gap > crate::echo::MAX_CONTIGUOUS_GAP
+                });
+                last_frame_end = Some(captured);
+                if is_sys && let Some(ref_buf) = &echo_ref {
+                    let mut guard = ref_buf.lock().unwrap();
+                    if dropped {
+                        guard.break_continuity();
+                    }
+                    guard.push(captured, &mono, input_rate);
+                }
                 let offset = recording.as_ref().and_then(|capture| {
                     capture.lock().unwrap().append(channel, clock.elapsed_at(captured), &mono, input_rate)
                 });
@@ -822,10 +886,16 @@ fn process_pcm(
                     if !speech_active {
                         speech_active = true;
                         speech_started_at = Instant::now();
+                        speech_buf_start = frame_start;
+                        speech_discontinuous = false;
                         timestamp = captured_utc(captured);
                         audio_ms = offset;
+                    } else if is_mic && (dropped || frame_gap) {
+                        speech_discontinuous = true;
                     }
                     last_voice_at = Instant::now();
+                } else if is_mic && speech_active && (dropped || frame_gap) {
+                    speech_discontinuous = true;
                 }
                 if speech_active {
                     speech_buf.extend_from_slice(&mono);
@@ -848,9 +918,10 @@ fn process_pcm(
             let chunk_ms = speech_started_at.elapsed().as_millis() as u64;
             let silence_ms = last_voice_at.elapsed().as_millis() as u64;
             if should_flush_speech(chunk_ms, silence_ms, local_auto) {
-                submit(&speech_buf, timestamp, audio_ms);
+                submit(&speech_buf, speech_buf_start, speech_discontinuous, timestamp, audio_ms);
                 speech_buf.clear();
                 speech_active = false;
+                speech_discontinuous = false;
             }
         }
 
@@ -879,10 +950,19 @@ fn process_pcm(
     // Pause and Save keep only the bounded backlog from before the stop signal.
     // Discard closes the task channel and drops the anonymous recording.
     if stop_flag.load(Ordering::Acquire) && tasks.has_changed().is_ok()
-        && let Some(capture) = &recording
     {
         while let Ok(Some((captured, mono))) = next(true) {
-            capture.lock().unwrap().append(channel, clock.elapsed_at(captured), &mono, input_rate);
+            if is_sys && let Some(ref_buf) = &echo_ref {
+                let mut guard = ref_buf.lock().unwrap();
+                if drops.load(Ordering::Relaxed) > last_drops {
+                    guard.break_continuity();
+                    last_drops = drops.load(Ordering::Relaxed);
+                }
+                guard.push(captured, &mono, input_rate);
+            }
+            if let Some(capture) = &recording {
+                capture.lock().unwrap().append(channel, clock.elapsed_at(captured), &mono, input_rate);
+            }
         }
     }
     // Release the input before encoding the final sentence on pause or save.
@@ -892,7 +972,10 @@ fn process_pcm(
         emit_channel_state(&app, channel, 0.0, ChannelStatus::Starting, 0, None);
     }
     if speech_active {
-        submit(&speech_buf, timestamp, audio_ms);
+        submit(&speech_buf, speech_buf_start, speech_discontinuous, timestamp, audio_ms);
+    }
+    if reopen && is_sys && let Some(ref_buf) = &echo_ref {
+        ref_buf.lock().unwrap().break_continuity();
     }
     reopen
 }
