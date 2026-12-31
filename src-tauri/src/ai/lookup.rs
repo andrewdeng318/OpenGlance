@@ -16,6 +16,7 @@ pub(crate) enum Speech {
     Unanswered,
     Promises,
     Decisions,
+    WrapUp,
 }
 
 pub(crate) fn topic(question: &str) -> Option<Query<'_>> {
@@ -25,6 +26,7 @@ pub(crate) fn topic(question: &str) -> Option<Query<'_>> {
         ("recall", "查发言"),
         ("questions", "查问题"),
         ("unanswered", "查漏答"),
+        ("wrapup", "收尾"),
         ("promises", "查承诺"),
         ("decisions", "查决定"),
         ("decisions", "查决策"),
@@ -47,6 +49,7 @@ pub(crate) fn topic(question: &str) -> Option<Query<'_>> {
         let text = rest.trim_start_matches([':', '：']).trim();
         return Some(match en {
             "find" => Query::Materials(text),
+            "wrapup" => Query::Transcript(text, Speech::WrapUp),
             "questions" => Query::Transcript(text, Speech::Questions),
             "unanswered" => Query::Transcript(text, Speech::Unanswered),
             "promises" => Query::Transcript(text, Speech::Promises),
@@ -60,6 +63,10 @@ pub(crate) fn topic(question: &str) -> Option<Query<'_>> {
 impl Speech {
     pub(crate) fn notice(self, zh: bool) -> Option<&'static str> {
         match (self, zh) {
+            (Self::WrapUp, true) => Some("请核对原话和后续变更。漏答判断只看紧接着的一句。"),
+            (Self::WrapUp, false) => {
+                Some("Check later changes and replies. Only the next turn was checked for answers.")
+            }
             (Self::Unanswered, true) => {
                 Some("可能漏答的问题。只检查了紧接着的一句，请核对后续发言。")
             }
@@ -223,9 +230,34 @@ fn promise_clause(clause: &str) -> bool {
         .any(|w| rest.contains(w))
 }
 
+pub(crate) fn rank_speech<'a>(
+    query: &str,
+    kind: Speech,
+    rows: impl Iterator<Item = (Option<&'a str>, String, &'a str)> + Clone,
+    zh: bool,
+) -> Vec<String> {
+    if kind != Speech::WrapUp {
+        return rank_category(query, kind, rows);
+    }
+    // Keep headings separate so each quote still starts with its own source marker.
+    let mut results = Vec::new();
+    for (category, en, cn) in [
+        (Speech::Decisions, "Possible decisions", "可能的决定"),
+        (Speech::Promises, "Possible commitments", "可能的承诺"),
+        (Speech::Unanswered, "Possibly unanswered", "可能漏答的问题"),
+    ] {
+        let hits = rank_category(query, category, rows.clone());
+        if !hits.is_empty() {
+            results.push(if zh { cn } else { en }.to_owned());
+            results.extend(hits);
+        }
+    }
+    results
+}
+
 // Keep the confirmed label separate from the display reference. A channel,
 // provisional ID or mention in the spoken words cannot identify a speaker.
-pub(crate) fn rank_speech<'a>(
+fn rank_category<'a>(
     query: &str,
     kind: Speech,
     rows: impl Iterator<Item = (Option<&'a str>, String, &'a str)>,
@@ -275,7 +307,7 @@ pub(crate) fn rank_speech<'a>(
 
 const CALL_TURNS: usize = 1200;
 
-fn spoken(session: &SessionRecord, topic: &str, kind: Speech) -> (Vec<String>, bool) {
+fn spoken(session: &SessionRecord, topic: &str, kind: Speech, zh: bool) -> (Vec<String>, bool) {
     let now = Utc::now();
     let mut turns: Vec<_> = session
         .segments
@@ -285,7 +317,7 @@ fn spoken(session: &SessionRecord, topic: &str, kind: Speech) -> (Vec<String>, b
     // Input channels can deliver turns out of order.
     turns.sort_by_key(|s| std::cmp::Reverse(s.timestamp));
     let limited = turns.len() > CALL_TURNS;
-    let rows = turns.into_iter().take(CALL_TURNS).map(|s| {
+    let rows = turns.iter().take(CALL_TURNS).map(|s| {
         let elapsed = (s.timestamp - session.started_at).num_seconds();
         let label = session.speaker_names.get(&s.segment_id).map(String::as_str);
         let name = crate::context::redact_secrets(label.unwrap_or(&s.channel)).0;
@@ -297,7 +329,7 @@ fn spoken(session: &SessionRecord, topic: &str, kind: Speech) -> (Vec<String>, b
         );
         (label, reference, s.text.as_str())
     });
-    (rank_speech(topic, kind, rows), limited)
+    (rank_speech(topic, kind, rows, zh), limited)
 }
 
 pub(super) fn answer(
@@ -369,7 +401,8 @@ pub(super) fn answer(
                     "请先勾选「附带转写」再查询本场发言。",
                 ));
             }
-            let (rows, limited) = spoken(session, topic, kind);
+            let (rows, limited) =
+                spoken(session, topic, kind, guard.live().language == Language::Zh);
             (
                 rows,
                 if let Some(note) = kind.notice(guard.live().language == Language::Zh) {
@@ -601,6 +634,33 @@ mod tests {
             hit.content.contains("00:00:51 · Rae") && hit.content.contains("budget is approved")
         );
         assert!(!hit.content.contains("三十天") && !hit.content.contains("send"));
+
+        guard.ai_status = AiRequestStatus::Completed;
+        guard.active_request_id = None;
+        assert!(matches!(
+            request(&mut guard, "/wrapup", false),
+            ReserveResult::ManualError(_)
+        ));
+        let ReserveResult::Local(_, wrap) = request(&mut guard, "／收尾", true) else {
+            panic!("wrap-up must use local transcript search");
+        };
+        assert!(wrap.quotes_transcript && wrap.content.contains("Possible decisions"));
+        assert!(
+            wrap.content.contains("Possible commitments")
+                && wrap.content.contains("Possibly unanswered")
+        );
+        assert!(
+            wrap.content.contains("00:00:51 · Rae") && wrap.content.contains("我来整理试点反馈")
+        );
+        assert!(
+            wrap.content.contains("Who will approve") && !wrap.content.contains("试点什么时候")
+        );
+        let query = "/wrapup @Sam Lee: budget";
+        let (_, scoped) = answer(&guard, query, topic(query).unwrap(), true).unwrap();
+        assert!(
+            scoped.content.contains("I’ll send") && scoped.content.contains("Who will approve")
+        );
+        assert!(!scoped.content.contains("Possible decisions") && !scoped.content.contains("反馈"));
     }
 
     #[tokio::test]
@@ -671,9 +731,14 @@ mod tests {
         }
         for filter in ["@Sam", "@system_audio: pilot", "@: pilot"] {
             assert!(
-                spoken(guard.current_session.as_ref().unwrap(), filter, Speech::Any)
-                    .0
-                    .is_empty()
+                spoken(
+                    guard.current_session.as_ref().unwrap(),
+                    filter,
+                    Speech::Any,
+                    false
+                )
+                .0
+                .is_empty()
             );
         }
         let session = guard.current_session.as_mut().unwrap();

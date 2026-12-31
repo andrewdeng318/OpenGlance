@@ -110,6 +110,8 @@ Closing a window hides it. Use the Dock icon to return to the meeting or prefere
 
 In **Ask about this meeting**, select **Transcript only** or the option including the transcript. Enter `/recall pilot budget` or `/查发言 试点预算`. The search checks only this saved transcript and returns up to three excerpts. JSON results link to the original turn. OpenGlance Markdown results include the printed UTC time and a reference such as [T2] for the second timestamped turn. The same numbering applies to new transcript-based answers and recaps. With topic chapters available, select a reference to jump to its line. Verify names and wording against the source.
 
+Use `/wrapup` or `/收尾` for a [local wrap-up](live-catch-up.md#wrap-up-a-call) with up to three possible decisions, three commitments and three potentially unanswered questions. Try `/wrapup @Sam Lee: pilot` to narrow the results. Check the cited turns in the saved transcript. A later response may have answered a question.
+
 Enter `/decisions` or `/查决定` for up to three possible decisions, or narrow the search with `/decisions @Sam Lee: pilot`. The [local search](live-catch-up.md#check-spoken-decisions) finds explicit agreement and approval phrases in English and Chinese. Check the cited turns and later changes before relying on a result.
 
 Enter `/promises` or `/查承诺` for up to three possible commitments in the original words. Use `/promises @Sam Lee: pilot` to check a confirmed speaker and topic. Check the cited turn and later changes before adding any task. This [local lookup](live-catch-up.md#check-spoken-commitments) quotes first-person offers. Use `/actions` separately to request a checklist from the configured model.

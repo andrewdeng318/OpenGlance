@@ -218,7 +218,8 @@ fn saved_lookup(
     if rows.is_empty() {
         return Err("empty".into());
     }
-    let mut hits = rank_speech(topic, kind, rows.into_iter());
+    let zh = settings.language == Language::Zh;
+    let mut hits = rank_speech(topic, kind, rows.iter().cloned(), zh);
     // Only the generated prefix can link to a turn. Quoted markers stay text.
     for hit in &mut hits {
         *hit = match hit.strip_prefix("[T") {
@@ -226,7 +227,6 @@ fn saved_lookup(
             None => hit.replace("[T", "［T"),
         };
     }
-    let zh = settings.language == Language::Zh;
     let answer = if hits.is_empty() {
         if zh { "本场已保存的转写中未找到匹配发言。" } else { "No match in this saved transcript." }.into()
     } else if let Some(note) = kind.notice(zh) {
@@ -1185,8 +1185,16 @@ mod tests {
             assert!(hit.scope == Scope::Transcript && hit.answer.contains("[T4]"));
             assert!(hit.answer.contains("我们决定周五上线") && !hit.answer.contains("我来整理"));
             req.revision = decisions.revision;
+            req.action = ask(Scope::All, "/收尾");
+            let wrap = run(&dir, &state, &req, &CancelHandle::new()).await.unwrap();
+            let hit = wrap.followups.last().unwrap();
+            assert!(hit.scope == Scope::Transcript && hit.answer.contains("[T4]"));
+            assert!(hit.answer.contains("[T3]") && hit.answer.contains("[T1]"));
+            assert!(!hit.answer.contains("[T5]") && !hit.answer.contains("approved"));
+            req.revision = wrap.revision;
             for (scope, text) in [(Scope::Summary, "/recall pilot"), (Scope::All, "/find pilot"),
-                (Scope::Summary, "/questions"), (Scope::Summary, "/查漏答"), (Scope::Summary, "/查承诺"), (Scope::Summary, "/查决定")] {
+                (Scope::Summary, "/questions"), (Scope::Summary, "/查漏答"), (Scope::Summary, "/查承诺"), (Scope::Summary, "/查决定"),
+                (Scope::Summary, "/wrapup")] {
                 req.action = ask(scope, text);
                 assert_eq!(run(&dir, &state, &req, &CancelHandle::new()).await.err().as_deref(), Some("lookup"));
             }

@@ -13,7 +13,7 @@ const messages = {
     privacy: '只发送以下文字和本次问题，不包含图片、音频或其他会议。服务商可能计费。', overwrite: '确认重新生成',
     noAuto: '云端不会自动生成纪要。每次发送前都需要确认。', wait: '正在生成纪要…', asking: '正在查阅本场会议…', saving: '正在保存修改…',
     errors: {
-      lookup: '请开启转写保存，选择包含转写的范围，再用 /查发言、/查问题、/查漏答、/查承诺 或 /查决定 检索本场会议。/查资料 仅在会中可用。',
+      lookup: '请开启转写保存，选择包含转写的范围，再用 /查发言、/查问题、/查漏答、/查承诺、/查决定 或 /收尾 检索本场会议。/查资料 仅在会中可用。',
       config: '请先到「模型与音频」配置可用的模型并保存。', key: '请检查当前模型的 API 密钥与访问权限。',
       network: '模型连接失败，请检查服务后重试。原记录已保留。', incomplete: '模型未返回完整内容，原记录已保留。请重试。',
       stale: '会议或设置已更新，请返回列表再打开这场会议。', storage: '无法读写本地纪要。原会议仍可查看。',
@@ -31,7 +31,7 @@ const messages = {
     privacy: 'Only the selected text and current question will be sent. No images, audio or other meetings. Provider charges may apply.', overwrite: 'Confirm regeneration',
     noAuto: 'Cloud generation is manual. Confirm each request before sending.', wait: 'Generating notes…', asking: 'Reviewing this meeting…', saving: 'Saving edits…',
     errors: {
-      lookup: 'Enable transcript saving and select a transcript scope to use /recall, /questions, /unanswered, /promises or /decisions. Use /find during a live meeting.',
+      lookup: 'Enable transcript saving and select a transcript scope to use /recall, /questions, /unanswered, /promises, /decisions or /wrapup. Use /find during a live meeting.',
       config: 'Configure and save a model in Audio & AI first.', key: 'Check your API key and model access.',
       network: 'Model unavailable. Check the connection and retry. Your record is safe.', incomplete: 'Incomplete response. Try again. Original record retained.',
       stale: 'Meeting or settings changed. Reopen this meeting from the list.', storage: 'Cannot access local notes. The original record is still available.',
@@ -106,7 +106,7 @@ export class ReviewPanel {
     const dest = this.snapshot().llmDestination;
     this.error = '';
     // The native review handler reserves these local commands before model selection.
-    const lookup = action.kind === 'ask' && /^[／/](?:查发言|查资料|查问题|查漏答|查承诺|查决定|查决策|(?:recall|find|questions|unanswered|promises|decisions)(?![a-z0-9]))/i.test(action.question.trim());
+    const lookup = action.kind === 'ask' && /^[／/](?:查发言|查资料|查问题|查漏答|查承诺|查决定|查决策|收尾|(?:recall|find|questions|unanswered|promises|decisions|wrapup)(?![a-z0-9]))/i.test(action.question.trim());
     if (action.kind !== 'edit' && !lookup && !confirmed && (dest.isCloud || (action.kind === 'summarize' && review.summary))) {
       if (action.kind === 'summarize' && action.automatic) return;
       this.pending = { action, key: dest.key };

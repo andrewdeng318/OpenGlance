@@ -41,6 +41,12 @@ Each time is a wall-clock offset from meeting start, including pauses. The label
 
 Results stay in the answer history during the meeting. Archiving or checkpointing a transcript lookup requires both transcript and answer saving, even if you pin it. Later reviews use the original speech under its own transcript setting and omit duplicate lookup quotes. Existing saved copies are unaffected by later changes to your settings.
 
+## Wrap up a call
+
+With **Transcript** enabled, type `/wrapup` or `/收尾` before ending a call or while paused. Review possible decisions, commitments and questions that may still need an answer together. Each matching section includes up to three original excerpts with times and speakers or channels. Try `/wrapup @Sam Lee: budget` for one speaker and topic, or `/收尾 试点` for a topic alone.
+
+This local check uses the same transcript window and saving rules as `/recall`. Only the next turn is checked for a reply. Missing sections mean the rules found no matches. Verify the original statements and later changes. No model, attached documents or other meetings are involved. The check leaves the recap and action list unchanged.
+
 ## Check spoken decisions
 
 With **Transcript** enabled, type `/decisions` or `/查决定` to find up to three possible agreements in the current meeting. Try `/decisions budget`, `/decisions @Sam Lee` or `/查决定 @李明：预算`. The alias `/查决策` works too. Each result has the original wording, a time from meeting start and the confirmed speaker or channel.
