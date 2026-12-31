@@ -11,11 +11,11 @@ This development target uses the existing OpenGlance desktop views. Start with a
 
 ## Build and verify
 
-Use a Windows x64 development machine with the Tauri prerequisites, WebView2, stable Rust, Node 24 and pnpm 11.0.3. Run from the repository root.
+Use a Windows x64 development machine with the Tauri prerequisites, WebView2, stable Rust, Node 24 and pnpm 11.0.3. Run in Git Bash from the repository root.
 
-```powershell
+```bash
 pnpm install --frozen-lockfile
-pnpm exec tauri build --ci --debug --no-sign --bundles nsis -- --locked
+node node_modules/@tauri-apps/cli/tauri.js build --ci --debug --no-sign --bundles nsis -- --locked
 ```
 
 CI checks the NSIS output under `src-tauri/target/debug/bundle/nsis/`. It does not publish, install or run the installer.

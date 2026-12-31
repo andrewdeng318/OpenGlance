@@ -43,8 +43,10 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cargo test --locked --manifest-path src-tauri/Cargo.toml --lib -- platform::endpoints:: meeting::tests:: archive::tests::
       - name: Build an unsigned installer without publishing
+        # Pass the argument separator through to Tauri unchanged.
+        shell: bash
         run: |
-          pnpm exec tauri build --ci --debug --no-sign --bundles nsis -- --locked
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          if (!(Test-Path "src-tauri/target/debug/bundle/nsis/*-setup.exe")) { throw "Missing NSIS installer" }
+          set -euo pipefail
+          node node_modules/@tauri-apps/cli/tauri.js build --ci --debug --no-sign --bundles nsis -- --locked
+          compgen -G 'src-tauri/target/debug/bundle/nsis/*-setup.exe' >/dev/null
           git diff --exit-code -- pnpm-lock.yaml src-tauri/Cargo.lock

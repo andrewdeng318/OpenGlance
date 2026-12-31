@@ -22,10 +22,6 @@ OpenGlance helps people follow a conversation, ask a question, and revisit a sav
 
 Place a 26px microphone between the question field and its existing controls. Use the same row in the overlay and both project composers, including the series shadow root. On start, replace the controls with an emerald listening indicator, elapsed seconds, Stop and Cancel. Show the live meeting label when sharing its input. Keep Cancel available while transcribing and bind Escape to this row first. An amber inline message returns the user to their unchanged draft on failure. Preserve the selection across overlay updates. Never send on Stop.
 
-## Windows audio controls
-
-Use the existing audio and permissions cards. Keep playback off by default. Show capture endpoints in the microphone picker and render endpoints under WASAPI. The permissions card opens Windows microphone settings without a macOS grant badge. Hide Mac-only call reminders and ScreenCaptureKit on Windows.
-
 ## Meeting setup
 
 Use a two-column chooser with a preset rail, explicit interview role, four behavior cards and a persistent action row. Present the input source, trigger, reply style and recap sections before capture. Keep the meeting-only system audio control separate from the saved device setting. Synthetic trials never activate the microphone or send a prompt. A new selection resets materials and cloud permission. The overlay preserves the active trigger and live-only indicator at narrow widths.
@@ -39,6 +35,10 @@ In meeting setup, use the existing segmented control for the entire series or a 
 In **Ask materials**, keep the series selector and numbered approved sources in the rail. Show the answer above the selected excerpt, with a timestamp and a text badge for its status. Keep the question field and destination visible while scrolling. Blue citation buttons select an exact passage. Amber flags incomplete evidence or keyword-only matches. Clear the question and answer when switching series.
 
 In **Search & ask**, rank passages as the question changes. Keep pins first, explicit exclusions visible, and the question, checked references and local destination together. Use a text warning for date discrepancies or missing support. Keep a manual mode.
+
+## Windows audio controls
+
+Use the existing audio and permissions cards. Keep playback off by default. Show capture endpoints in the microphone picker and render endpoints under WASAPI. The permissions card opens Windows microphone settings without a macOS grant badge. Hide Mac-only call reminders and ScreenCaptureKit on Windows.
 
 ## Acceptance
 
