@@ -813,7 +813,7 @@ fn try_reserve_request_locked(
                 "Close the snapshot preview and search in the regular question field.".into()
             });
         }
-        let (session_id, answer) = match lookup::answer(guard, trimmed_q, topic) {
+        let (session_id, answer) = match lookup::answer(guard, trimmed_q, topic, include_transcript) {
             Ok(result) => result,
             Err(message) => return ReserveResult::ManualError(message),
         };
@@ -1304,6 +1304,7 @@ async fn execute_reserved(
             status: AiRequestStatus::Cancelled,
             error: Some("Cancelled by user.".into()),
             pinned: false,
+            quotes_transcript: false,
             context_pack_title: None,
             snapshot_id,
             snapshot_source_label,
@@ -1328,6 +1329,7 @@ async fn execute_reserved(
         status: AiRequestStatus::Queued,
         error: None,
         pinned: false,
+        quotes_transcript: false,
         context_pack_title: None,
         snapshot_id,
         snapshot_source_label,

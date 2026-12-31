@@ -1,28 +1,77 @@
-//! An explicit overlay search. Only selected text is eligible, independent of the current caption.
-use super::live_cues::passages;
+//! Explicit local search. Keep the current call and attached materials separate.
+use super::live_cues::{passages, rank_passages};
 use super::{AiRequestStatus, AnswerRecord, SessionPhase, Utc, Uuid};
-use crate::state::{Language, RuntimeInner};
+use crate::state::{Language, RuntimeInner, SessionRecord};
 
-pub(super) fn topic(question: &str) -> Option<&str> {
+#[derive(Debug, PartialEq)]
+pub(super) enum Query<'a> {
+    Materials(&'a str),
+    Transcript(&'a str),
+}
+
+pub(super) fn topic(question: &str) -> Option<Query<'_>> {
     let command = question.strip_prefix(['/', '／'])?;
-    let rest = if let Some(tail) = command.strip_prefix("查资料") {
-        tail
-    } else if command.get(..4)?.eq_ignore_ascii_case("find") {
-        let rest = &command[4..];
-        if rest.starts_with(|c: char| c.is_ascii_alphanumeric()) {
-            return Some("");
-        }
-        rest
-    } else {
-        return None;
-    };
-    Some(rest.trim_start_matches([':', '：']).trim())
+    for (en, zh, from_call) in [("find", "查资料", false), ("recall", "查发言", true)] {
+        let rest = if let Some(tail) = command.strip_prefix(zh) {
+            tail
+        } else if command
+            .get(..en.len())
+            .is_some_and(|v| v.eq_ignore_ascii_case(en))
+        {
+            let tail = &command[en.len()..];
+            if tail.starts_with(|c: char| c.is_ascii_alphanumeric()) {
+                ""
+            } else {
+                tail
+            }
+        } else {
+            continue;
+        };
+        let text = rest.trim_start_matches([':', '：']).trim();
+        return Some(if from_call {
+            Query::Transcript(text)
+        } else {
+            Query::Materials(text)
+        });
+    }
+    None
+}
+
+const CALL_TURNS: usize = 1200;
+
+fn spoken(session: &SessionRecord, topic: &str) -> (Vec<String>, bool) {
+    let now = Utc::now();
+    let mut turns: Vec<_> = session
+        .segments
+        .iter()
+        .filter(|s| (session.started_at..=now).contains(&s.timestamp) && !s.text.trim().is_empty())
+        .collect();
+    // Input channels can deliver turns out of order.
+    turns.sort_by_key(|s| std::cmp::Reverse(s.timestamp));
+    let limited = turns.len() > CALL_TURNS;
+    let rows = turns.into_iter().take(CALL_TURNS).map(|s| {
+        let elapsed = (s.timestamp - session.started_at).num_seconds();
+        let speaker = session
+            .speaker_names
+            .get(&s.segment_id)
+            .unwrap_or(&s.channel);
+        let name = crate::context::redact_secrets(speaker).0;
+        let reference = format!(
+            "{:02}:{:02}:{:02} · {name}",
+            elapsed / 3600,
+            elapsed / 60 % 60,
+            elapsed % 60
+        );
+        (reference, s.text.as_str())
+    });
+    (rank_passages(topic, rows), limited)
 }
 
 pub(super) fn answer(
     guard: &RuntimeInner,
     question: &str,
-    topic: &str,
+    query: Query<'_>,
+    include_transcript: bool,
 ) -> Result<(String, AnswerRecord), String> {
     let tr = |en: &str, zh: &str| {
         if guard.live().language == Language::Zh {
@@ -31,10 +80,13 @@ pub(super) fn answer(
             en.to_owned()
         }
     };
+    let topic = match query {
+        Query::Materials(t) | Query::Transcript(t) => t,
+    };
     if topic.is_empty() || topic.chars().count() > 200 {
         return Err(tr(
-            "Use /find with a topic of up to 200 characters.",
-            "请在 /查资料 后输入最多 200 字的主题。",
+            "Enter a search topic of up to 200 characters.",
+            "请输入最多 200 字的检索主题。",
         ));
     }
     let session = guard
@@ -48,29 +100,64 @@ pub(super) fn answer(
         })
         .ok_or_else(|| {
             tr(
-                "Start or pause a meeting to search its materials.",
-                "请在会议进行中或暂停时查询资料。",
+                "Search during an active or paused meeting.",
+                "请在会议进行中或暂停时检索。",
             )
         })?;
-    let mount = guard.mounted_context.as_ref().ok_or_else(|| {
-        tr(
-            "Attach meeting materials to search them.",
-            "请先挂载本场会议的资料。",
-        )
-    })?;
-    let rows = passages(mount, topic);
-    let content = if rows.is_empty() {
-        tr(
-            "No matching excerpts found in the selected materials.",
-            "在所选资料中未找到匹配片段。",
-        )
+    let (rows, header, missing, limited) = match query {
+        Query::Materials(_) => {
+            let mount = guard.mounted_context.as_ref().ok_or_else(|| {
+                tr(
+                    "Attach meeting materials to search them.",
+                    "请先挂载本场会议的资料。",
+                )
+            })?;
+            (
+                passages(mount, topic),
+                tr(
+                    "Check these excerpts against the attached originals.",
+                    "请对照本场挂载的原文核实以下片段。",
+                ),
+                tr(
+                    "No matching excerpts found in the selected materials.",
+                    "在所选资料中未找到匹配片段。",
+                ),
+                false,
+            )
+        }
+        Query::Transcript(_) => {
+            if !include_transcript {
+                return Err(tr(
+                    "Enable Transcript to search this call.",
+                    "请先勾选「附带转写」再查询本场发言。",
+                ));
+            }
+            let (rows, limited) = spoken(session, topic);
+            (
+                rows,
+                tr(
+                    "Verify these quotes in this call’s transcript. Times are from meeting start.",
+                    "请核对本场转写原文。时间从会议开始计算。",
+                ),
+                tr(
+                    "No matching speech found in this call.",
+                    "在本场转写中未找到匹配发言。",
+                ),
+                limited,
+            )
+        }
+    };
+    let mut content = if rows.is_empty() {
+        missing
     } else {
-        let header = tr(
-            "Check these excerpts against the attached originals.",
-            "请对照本场挂载的原文核实以下片段。",
-        );
         format!("{header}\n\n{}", rows.join("\n\n"))
     };
+    if limited {
+        content.push_str(&tr(
+            &format!("\n\nSearched the latest {CALL_TURNS} turns only."),
+            &format!("\n\n仅检索了最近 {CALL_TURNS} 条发言。"),
+        ));
+    }
     Ok((
         session.session_id.clone(),
         AnswerRecord {
@@ -84,6 +171,7 @@ pub(super) fn answer(
             status: AiRequestStatus::Completed,
             error: None,
             pinned: false,
+            quotes_transcript: matches!(query, Query::Transcript(_)),
             context_pack_title: None,
             snapshot_id: None,
             snapshot_source_label: None,
@@ -102,6 +190,100 @@ mod tests {
         AppState, ContextPack, ModelMode, SessionRecord, Settings, TranscriptSegment,
     };
     use std::time::Instant;
+
+    #[tokio::test]
+    async fn recall_finds_an_early_turn_and_requires_transcript_retention_to_save_it() {
+        use crate::archive::{self, SavedDetail};
+        use std::{collections::HashMap, fs};
+
+        let state = AppState::new(Settings {
+            model_mode: ModelMode::Cloud,
+            language: Language::En,
+            ..Settings::default()
+        });
+        let mut guard = state.inner.lock().await;
+        let mut session = SessionRecord::new(ModelMode::Cloud);
+        session.started_at = Utc::now() - chrono::Duration::hours(2);
+        let turn = |sec, text: &str| TranscriptSegment {
+            timestamp: session.started_at + chrono::Duration::seconds(sec),
+            channel: "system_audio".into(),
+            text: text.into(),
+            segment_id: sec.to_string(),
+        };
+        session
+            .segments
+            .push(turn(3700, "Pilot budget now includes training."));
+        session
+            .segments
+            .push(turn(45, "Pilot budget was provisional."));
+        session.speaker_names.insert("45".into(), "Sam".into());
+        session
+            .segments
+            .extend((0..25).map(|i| turn(3800 + i, "Travel arrangements")));
+        guard.current_session = Some(session);
+        guard.session_phase = SessionPhase::Active;
+        let request = "/recall pilot budget";
+        let search = |guard: &mut RuntimeInner, include| {
+            try_reserve_request_locked(guard, request, include, None, None, Instant::now())
+        };
+        assert!(matches!(
+            search(&mut guard, false),
+            ReserveResult::ManualError(_)
+        ));
+        let ReserveResult::Local(_, record) = search(&mut guard, true) else {
+            panic!("expected call quotes")
+        };
+        assert!(record.quotes_transcript);
+        assert!(
+            record
+                .content
+                .contains("00:00:45 · Sam\nPilot budget was provisional.")
+        );
+        assert!(record.content.contains("01:01:40 · system_audio"));
+        assert!(record.content.find("01:01:40") < record.content.find("00:00:45"));
+        assert!(!record.content.contains("Travel"));
+        let zh = "/查发言 试点预算";
+        let (_, translated) = answer(&guard, zh, topic(zh).unwrap(), true).unwrap();
+        assert!(translated.content.contains("provisional"));
+
+        let session = guard.current_session.as_mut().unwrap();
+        session.answers.push(*record);
+        let dir = std::env::temp_dir().join(format!("og-recall-{}", Uuid::new_v4()));
+        fs::create_dir(&dir).unwrap();
+        for (save_transcripts, save_answers) in [(true, true), (false, true), (true, false)] {
+            let settings = Settings {
+                save_transcripts,
+                save_answers,
+                export_json: true,
+                export_markdown: true,
+                ..Settings::default()
+            };
+            let (out, _) =
+                archive::persist_session_in_dir(&dir, session, &settings, &HashMap::new());
+            assert_eq!(out.status, crate::state::ArchiveStatus::Saved);
+            let SavedDetail::Json(saved) =
+                archive::read_session_in_dir(&dir, &session.session_id).unwrap()
+            else {
+                panic!()
+            };
+            assert_eq!(
+                saved.answers.len(),
+                usize::from(save_transcripts && save_answers)
+            );
+            if let Some(first) = saved.answers.first() {
+                assert!(first.quotes_transcript);
+            }
+            for file in fs::read_dir(&dir).unwrap() {
+                let contents = fs::read_to_string(file.unwrap().path()).unwrap();
+                assert_eq!(
+                    contents.contains("/recall"),
+                    save_transcripts && save_answers
+                );
+                assert_eq!(contents.contains("provisional"), save_transcripts);
+            }
+        }
+        fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[tokio::test]
     async fn local_lookup_precedes_cloud_routing_and_ignores_the_call_and_excluded_files() {
@@ -185,11 +367,18 @@ mod tests {
             guard.ai_status = AiRequestStatus::Completed;
         }
         guard.session_phase = SessionPhase::Active;
-        let (_, no_match) = answer(&guard, "/find volcano", "volcano").unwrap();
+        let (_, no_match) =
+            answer(&guard, "/find volcano", Query::Materials("volcano"), false).unwrap();
         assert!(no_match.content.starts_with("No matching excerpts"));
         let long = format!("{}Final contract value: $30k", "Background. ".repeat(28));
         guard.mounted_context.as_mut().unwrap().parts[0].content = long;
-        let (_, contract) = answer(&guard, "/find contract", "contract").unwrap();
+        let (_, contract) = answer(
+            &guard,
+            "/find contract",
+            Query::Materials("contract"),
+            false,
+        )
+        .unwrap();
         assert!(contract.content.contains("Proposal · L1"));
         assert!(contract.content.contains("Final contract value: $30k"));
         guard.mounted_context = None;

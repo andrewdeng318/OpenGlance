@@ -170,46 +170,51 @@ fn attachments(mount: &MountedContext) -> impl Iterator<Item = (&str, &str, bool
 
 // A lookup may cite completed work. Rank visible passages and keep one excerpt per line.
 pub(super) fn passages(mount: &MountedContext, topic: &str) -> Vec<String> {
+    let rows = attachments(mount).flat_map(|(title, body, series)| {
+        let title = clip(title);
+        body.lines()
+            .enumerate()
+            .map(|(i, line)| (i + 1, line.trim()))
+            .filter(move |(_, line)| !line.is_empty() && (!series || line.starts_with("- ")))
+            .take(MAX_PROJECT_LINES_PER_DOC)
+            .map(move |(number, line)| (format!("{title} · L{number}"), line))
+    });
+    rank_passages(topic, rows)
+}
+
+pub(super) fn rank_passages<'a>(
+    topic: &str,
+    rows: impl Iterator<Item = (String, &'a str)>,
+) -> Vec<String> {
     let query = ExcerptTerms::from_text(topic);
     let literal = topic.to_lowercase();
     let mut ranked = Vec::new();
-    for (title, body, series) in attachments(mount) {
-        let lines = body
-            .lines()
-            .enumerate()
-            .map(|(i, line)| (i + 1, line.trim()))
-            .filter(|(_, line)| !line.is_empty() && (!series || line.starts_with("- ")));
-        for (number, line) in lines.take(MAX_PROJECT_LINES_PER_DOC) {
-            let clean = crate::context::redact_secrets(line).0;
-            // Overlap windows so a term crossing the display boundary is still visible.
-            let mut best = None;
-            for (start, _) in clean.char_indices().step_by(160) {
-                let tail = &clean[start..];
-                let end = tail.char_indices().nth(220).map_or(tail.len(), |(i, _)| i);
-                let text = &tail[..end];
-                let lower = text.to_lowercase();
-                let word = |c: char| c.is_ascii_alphanumeric();
-                let exact = lower.match_indices(&literal).any(|(i, _)| {
-                    (!literal.starts_with(word) || !lower[..i].ends_with(word))
-                        && (!literal.ends_with(word)
-                            || !lower[i + literal.len()..].starts_with(word))
-                });
-                let score = (exact, query.score(&ExcerptTerms::from_text(text)));
-                if score > (false, 0) && best.as_ref().is_none_or(|(prior, _)| score > *prior) {
-                    let before = if start == 0 { "" } else { "…" };
-                    let after = if end == tail.len() { "" } else { "…" };
-                    best = Some((score, format!("{before}{text}{after}")));
-                }
-                if end == tail.len() {
-                    break;
-                }
+    for (reference, line) in rows {
+        let clean = crate::context::redact_secrets(line).0;
+        // Overlap windows so a term crossing the display boundary is still visible.
+        let mut best = None;
+        for (start, _) in clean.char_indices().step_by(160) {
+            let tail = &clean[start..];
+            let end = tail.char_indices().nth(220).map_or(tail.len(), |(i, _)| i);
+            let text = &tail[..end];
+            let lower = text.to_lowercase();
+            let word = |c: char| c.is_ascii_alphanumeric();
+            let exact = lower.match_indices(&literal).any(|(i, _)| {
+                (!literal.starts_with(word) || !lower[..i].ends_with(word))
+                    && (!literal.ends_with(word) || !lower[i + literal.len()..].starts_with(word))
+            });
+            let score = (exact, query.score(&ExcerptTerms::from_text(text)));
+            if score > (false, 0) && best.as_ref().is_none_or(|(prior, _)| score > *prior) {
+                let before = if start == 0 { "" } else { "…" };
+                let after = if end == tail.len() { "" } else { "…" };
+                best = Some((score, format!("{before}{text}{after}")));
             }
-            if let Some((score, text)) = best {
-                ranked.push((
-                    std::cmp::Reverse(score),
-                    format!("{} · L{number}\n{text}", clip(title)),
-                ));
+            if end == tail.len() {
+                break;
             }
+        }
+        if let Some((score, text)) = best {
+            ranked.push((std::cmp::Reverse(score), format!("{reference}\n{text}")));
         }
     }
     ranked.sort_by_key(|row| row.0);

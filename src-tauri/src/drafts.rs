@@ -245,6 +245,7 @@ pub fn checkpoint_in_dir(
             gaps.push(DraftGap::TranscriptsOmitted);
         }
         filtered.segments.clear();
+        filtered.answers.retain(|a| !a.quotes_transcript);
         filtered.speaker_names.clear();
         filtered.transcription_issue = None;
     } else {
@@ -614,6 +615,7 @@ mod tests {
             status: AiRequestStatus::Completed,
             error: None,
             pinned: false,
+            quotes_transcript: false,
             context_pack_title: None,
             snapshot_id: None,
             snapshot_source_label: None,
@@ -628,6 +630,10 @@ mod tests {
         let root = temp_root("retention");
         let drafts = root.join("drafts");
         let mut rec = synthetic_session();
+        let mut quote = rec.answers[0].clone();
+        quote.quotes_transcript = true;
+        quote.content = "Quoted speech".into();
+        rec.answers.push(quote);
         let mut settings = Settings::default();
         settings.save_transcripts = false;
         settings.save_answers = true;
@@ -667,6 +673,7 @@ mod tests {
         assert_eq!(preview.segments.len(), 0);
         assert_eq!(preview.snapshots.len(), 0);
         assert_eq!(preview.answers.len(), 1);
+        assert!(!preview.answers[0].quotes_transcript);
         assert_eq!(preview.summary.mounted_context_title.as_deref(), Some("Synthetic Pack"));
         assert!(preview.summary.gaps.contains(&DraftGap::Interrupted));
         assert!(preview.summary.gaps.contains(&DraftGap::AudioNotRetained));

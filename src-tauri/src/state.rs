@@ -364,6 +364,8 @@ pub struct AnswerRecord {
     pub status: AiRequestStatus,
     pub error: Option<String>,
     pub pinned: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub quotes_transcript: bool,
     #[serde(default)]
     pub context_pack_title: Option<String>,
     #[serde(default)]

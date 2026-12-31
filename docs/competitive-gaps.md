@@ -34,7 +34,7 @@ The [meeting series guide](meeting-series.md) covers existing workflows. Use the
 ## Available in the source tree
 
 - [Meeting templates and saved reviews](https://github.com/andrewdeng318/OpenGlance/pull/1) provide the starting point for individual calls. The [series workspace](https://github.com/andrewdeng318/OpenGlance/pull/7) groups related meetings. [Focused follow-ups](https://github.com/andrewdeng318/OpenGlance/pull/8) keep current decisions in view while revisiting unresolved items from one meeting. Users can also link a meeting without bringing in its history.
-- [Live catch-up](live-catch-up.md) supports requests such as `/catchup 5` for the current meeting. It uses a time range and excludes prior meetings.
+- [Live catch-up](live-catch-up.md) summarizes a time range of the current meeting. [Topic lookup](live-catch-up.md#find-an-earlier-statement) searches earlier speech on this device. Neither command reads prior meetings.
 
 ## Candidate and verification
 

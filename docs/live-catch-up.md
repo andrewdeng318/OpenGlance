@@ -29,6 +29,16 @@ The lookup runs locally, including when a cloud model is selected. It reads no s
 
 The question and quoted text enter the usual answer history. If you save answers, copies may remain in drafts, saved meetings, exports and later reviews that include answers. Detaching a source stops future lookups without removing earlier answers. For a temporary suggestion based on the current caption, use **Next question** instead.
 
+## Find an earlier statement
+
+Turn on **Transcript** and type `/recall pilot budget` or `/查发言 试点预算` in the ordinary overlay question field. This works in an active or paused meeting. You can look up a specific topic beyond the last five minutes. No attachment is required.
+
+The local search returns up to three matching excerpts from the latest 1,200 nonempty turns in this call. It reports when that limit applies. Exact wording takes priority, then shared words and English or Chinese topics. A newer turn wins a tie. Check the wording in the live transcript. The displayed text can reflect active glossary corrections. A missing result does not establish that nobody mentioned the topic.
+
+Each time is a wall-clock offset from meeting start, including pauses. The label uses the confirmed speaker name when available and the input channel otherwise. Provisional identities are excluded. The lookup reads no attached materials, prior answers, screenshots or earlier meetings. It does not start a model request.
+
+Results stay in the answer history during the meeting. Archiving or checkpointing a transcript lookup requires both transcript and answer saving, even if you pin it. Later reviews use the original speech under its own transcript setting and omit duplicate lookup quotes. Existing saved copies are unaffected by later changes to your settings.
+
 ## Opt-in proactive hints
 
 Choose **Hints** in the shortcut bar to turn on quiet, per-meeting hints for possible contradictions against approved decision lines, objections or risks, and open questions. **Hints** starts turned off for every meeting and stays strictly local: it does not invoke a model, send outbound data, speak into the call, post messages, or modify the project brief.

@@ -193,6 +193,8 @@ fn source(
                 if scope == Scope::All && s.save_answers {
                     for a in &rec.answers {
                         if a.status == AiRequestStatus::Completed
+                            // Quoted turns already have their own references in the transcript.
+                            && !a.quotes_transcript
                             && a.snapshot_id.is_none()
                             && !a.content.trim().is_empty()
                         {

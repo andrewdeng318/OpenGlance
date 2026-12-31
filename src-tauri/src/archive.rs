@@ -278,6 +278,7 @@ pub fn persist_session_in_dir(
     let mut filtered = session.clone();
     if !settings.save_transcripts {
         filtered.segments.clear();
+        filtered.answers.retain(|a| !a.quotes_transcript);
         filtered.speaker_names.clear();
         filtered.transcription_issue = None;
     } else {
@@ -1115,6 +1116,7 @@ mod tests {
             status: AiRequestStatus::Completed,
             error: None,
             pinned: false,
+            quotes_transcript: false,
             context_pack_title: None,
             snapshot_id: None,
             snapshot_source_label: None,
@@ -1171,6 +1173,7 @@ mod tests {
             status: AiRequestStatus::Completed,
             error: None,
             pinned: false,
+            quotes_transcript: false,
             context_pack_title: None,
             snapshot_id: None,
             snapshot_source_label: None,
@@ -1188,6 +1191,7 @@ mod tests {
             status: AiRequestStatus::Completed,
             error: None,
             pinned: false,
+            quotes_transcript: false,
             context_pack_title: None,
             snapshot_id: Some("snap-1".into()),
             snapshot_source_label: Some("Meeting App — Screen Share".into()),
@@ -1359,6 +1363,7 @@ mod tests {
             status: AiRequestStatus::Completed,
             error: None,
             pinned: false,
+            quotes_transcript: false,
             context_pack_title: None,
             snapshot_id: Some("snap-1".into()),
             snapshot_source_label: Some("Browser — Specs".into()),
