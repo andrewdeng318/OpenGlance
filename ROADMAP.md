@@ -26,6 +26,8 @@ Try a call with synthetic audio on a Mac. Can you record both sides without shar
 
 [Prepare a meeting #32](https://github.com/andrewdeng318/OpenGlance/issues/32) and [protect a recording #33](https://github.com/andrewdeng318/OpenGlance/issues/33) share one [opt-in setting](docs/guide.md#call-reminders). A local activity check offers a choice at each end of a call. Recording and saving always require a user action. See the issues for verification and supported apps.
 
+[#89](https://github.com/andrewdeng318/OpenGlance/issues/89) · [Topic chapters](docs/guide.md#topic-chapters) group saved turns locally with editable boundaries and transcript or playback navigation. Chapter writes respect transcript and answer retention. Packaged interaction checks remain pending.
+
 ## Meeting preparation and record ownership
 
 [#88](https://github.com/andrewdeng318/OpenGlance/issues/88) · [Upcoming meeting brief](docs/meeting-series.md#prepare-from-calendar). Match project names locally with explicit choice on ambiguity, show bounded attendee display names locally, inspect dated approved decisions/commitments with verified citations, and edit or dismiss a private suggested agenda without auto-attaching, joining, recording, or uploading. Live macOS EventKit verification stays batched for release.

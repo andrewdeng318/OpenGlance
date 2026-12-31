@@ -144,7 +144,18 @@ export async function savedChapters(
     if (active) return;
 
     const genBtn = host.querySelector<HTMLButtonElement>('[data-chapter-generate]');
-    if (genBtn) genBtn.onclick = () => void runEdit({ kind: 'generate' }, tr('已按发言间隔生成本地章节。', 'Generated local chapters from pacing.'));
+    if (genBtn) genBtn.onclick = () => {
+      if (chapters.length && !genBtn.dataset.confirm) {
+        genBtn.dataset.confirm = '1';
+        genBtn.textContent = tr('确认覆盖全部章节和编辑', 'Replace all chapters and edits?');
+        genBtn.onblur = () => {
+          delete genBtn.dataset.confirm;
+          genBtn.textContent = tr('重新生成', 'Regenerate');
+        };
+        return;
+      }
+      void runEdit({ kind: 'generate' }, tr('已按发言间隔生成本地章节。', 'Generated local chapters from pacing.'));
+    };
 
     const addBtn = host.querySelector<HTMLButtonElement>('[data-chapter-add]');
     if (addBtn) addBtn.onclick = () => {
@@ -222,8 +233,10 @@ export async function savedChapters(
       chapters = await request(edit);
       editingId = null;
       message = successText;
-    } catch {
-      message = tr('未能保存章节，请重试。', 'Could not save chapter. Try again.');
+    } catch (error) {
+      message = String(error) === 'disabled'
+        ? tr('请先开启保存转写和保存回答。', 'Enable Save transcripts and Save answers first.')
+        : tr('未能保存章节，请重试。', 'Could not save chapter. Try again.');
     } finally {
       busy = false;
       host.inert = false;

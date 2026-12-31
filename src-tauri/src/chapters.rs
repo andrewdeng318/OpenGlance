@@ -2,7 +2,7 @@
 use crate::{
     archive::{self, SavedDetail},
     context,
-    state::{AppState, SessionRecord, TranscriptSegment},
+    state::{AppState, SessionRecord, Settings, TranscriptSegment},
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -273,6 +273,17 @@ fn apply_edit(
     Ok(())
 }
 
+fn check_retention(settings: &Settings, edit: &ChapterEdit) -> Result<(), String> {
+    // Disabling retention must not prevent erasure of existing chapters.
+    if matches!(edit, ChapterEdit::Remove { .. })
+        || (settings.save_transcripts && settings.save_answers)
+    {
+        Ok(())
+    } else {
+        Err("disabled".into())
+    }
+}
+
 #[tauri::command]
 pub async fn meeting_chapters(
     app: AppHandle,
@@ -283,16 +294,16 @@ pub async fn meeting_chapters(
 ) -> Result<Vec<Chapter>, String> {
     crate::require_main_window(&window)?;
     let _archive = state.archive_lock.lock().await;
-    if edit.is_some()
-        && state
-            .inner
-            .lock()
-            .await
+    if let Some(change) = &edit {
+        let inner = state.inner.lock().await;
+        if inner
             .current_session
             .as_ref()
             .is_some_and(|r| r.session_id == session_id)
-    {
-        return Err("active".into());
+        {
+            return Err("active".into());
+        }
+        check_retention(&inner.settings, change)?;
     }
     let dir = archive::sessions_dir(&app)?;
     let mut chapters = read(&dir, &session_id)?;
@@ -332,12 +343,42 @@ mod tests {
     fn sample_record() -> SessionRecord {
         let mut rec = SessionRecord::new(ModelMode::Local);
         rec.segments = vec![
-            seg("s1", "Kickoff and goals for Q1 planning", "2026-12-30T09:00:00Z"),
-            seg("s2", "Review timeline milestones and owners", "2026-12-30T09:00:30Z"),
-            seg("s3", "Budget review for cloud inference spend", "2026-12-30T09:03:00Z"),
-            seg("s4", "Confirm cap and monthly alert thresholds", "2026-12-30T09:03:45Z"),
+            seg(
+                "s1",
+                "Kickoff and goals for Q1 planning",
+                "2026-12-30T09:00:00Z",
+            ),
+            seg(
+                "s2",
+                "Review timeline milestones and owners",
+                "2026-12-30T09:00:30Z",
+            ),
+            seg(
+                "s3",
+                "Budget review for cloud inference spend",
+                "2026-12-30T09:03:00Z",
+            ),
+            seg(
+                "s4",
+                "Confirm cap and monthly alert thresholds",
+                "2026-12-30T09:03:45Z",
+            ),
         ];
         rec
+    }
+
+    #[test]
+    fn retention_blocks_derived_text_but_allows_removal() {
+        let mut settings = Settings::default();
+        for (transcripts, answers) in [(true, false), (false, true), (true, true)] {
+            settings.save_transcripts = transcripts;
+            settings.save_answers = answers;
+            assert_eq!(
+                check_retention(&settings, &ChapterEdit::Generate).is_ok(),
+                transcripts && answers
+            );
+            check_retention(&settings, &ChapterEdit::Remove { id: Uuid::new_v4() }).unwrap();
+        }
     }
 
     #[test]
