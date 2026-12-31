@@ -119,6 +119,19 @@ fn render_markdown(session: &SessionRecord, save_transcripts: bool, save_answers
     }
     out.push_str(&format!("- Mode: `{:?}`\n\n", session.mode));
 
+    for gap in &session.recovery_gaps {
+        use crate::drafts::DraftGap;
+        let warning = match gap {
+            DraftGap::Interrupted => "Recovered from the last checkpoint. Later content may be missing.",
+            DraftGap::AudioNotRetained => "Audio was not retained in the draft.",
+            DraftGap::TranscriptsOmitted => "Transcript omitted by retention settings.",
+            DraftGap::AnswersOmitted => "Answers omitted by retention settings.",
+            DraftGap::SnapshotsOmitted => "Snapshots omitted by retention settings.",
+            DraftGap::SnapshotImagesOmitted => "Snapshot images were not retained.",
+            DraftGap::TranscriptionTimeout => "Final transcription timed out.",
+        };
+        out.push_str(&format!("> {warning}\n\n"));
+    }
     if save_transcripts {
         match session.transcription_issue {
             Some(crate::state::TranscriptionIssue::Interrupted) =>

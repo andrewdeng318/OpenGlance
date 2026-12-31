@@ -1676,6 +1676,10 @@ function renderMeeting(d: ReturnType<typeof getDict>, view: MeetingView, banner:
   if (record?.transcriptionIssue && !banner) {
     banner = `<div class="notice notice-amber" role="status">${esc(d.ovIncomplete)}</div>`;
   }
+  if (record?.recoveryGaps?.length && record.endedAt) {
+    banner += `<div class="notice notice-amber" role="status">${esc(d.draftLastSaved(meetingTime(record.endedAt)))}
+      <div class="row-wrap">${renderDraftGapBadges(d, record.recoveryGaps)}</div></div>`;
+  }
   const tx = record?.segments ?? [];
   const answers = record?.answers ?? [];
   const snaps = record?.snapshots ?? [];

@@ -403,6 +403,32 @@ pub fn recover_in_dir(
     let mut record = draft.session;
     record.ended_at = Some(draft.checkpointed_at);
     record.annotations = draft.annotations;
+    // Preserve the checkpoint warnings even after the draft file is removed.
+    let mut gaps = draft.gaps;
+    if effective.snapshot_archive_mode == SnapshotArchiveMode::Disabled {
+        gaps.retain(|gap| *gap != DraftGap::SnapshotImagesOmitted);
+    }
+    for (gap, omitted) in [
+        (DraftGap::Interrupted, true),
+        (DraftGap::TranscriptsOmitted, !effective.save_transcripts && !record.segments.is_empty()),
+        (DraftGap::AnswersOmitted, !effective.save_answers && !record.answers.is_empty()),
+        (DraftGap::SnapshotsOmitted, mode_rank == 0 && !record.snapshots.is_empty()),
+    ] {
+        if omitted && !gaps.contains(&gap) {
+            gaps.push(gap);
+        }
+    }
+    record.recovery_gaps = gaps;
+
+    // Interrupted requests cannot resume. Keep partial text under the original retention rules.
+    use crate::state::AiRequestStatus;
+    for status in record.answers.iter_mut().map(|a| &mut a.status)
+        .chain(record.snapshots.iter_mut().map(|s| &mut s.status))
+    {
+        if matches!(status, AiRequestStatus::Queued | AiRequestStatus::Streaming) {
+            *status = AiRequestStatus::Cancelled;
+        }
+    }
 
     let empty_blobs = std::collections::HashMap::new();
     let (mut outcome, _) =
@@ -847,6 +873,41 @@ mod tests {
             _ => panic!("expected json detail"),
         }
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn reopening_a_recovered_record_shows_the_checkpoint_and_retention_gaps() {
+        let root = temp_root("recovery-gaps");
+        let sessions = root.join("sessions");
+        let drafts = root.join("drafts");
+        fs::create_dir_all(&sessions).unwrap();
+        let mut rec = synthetic_session();
+        let id = &rec.session_id;
+        let at = Utc::now();
+        rec.answers[0].status = AiRequestStatus::Streaming;
+        let settings = Settings {
+            export_json: true, export_markdown: true, ..Settings::default()
+        };
+        assert!(checkpoint_in_dir(&drafts, &rec, &settings, None, None, &[], true, at).unwrap());
+        let stricter = Settings { save_transcripts: false, ..settings };
+        let saved = recover_in_dir(&sessions, &drafts, id, &stricter, None).unwrap();
+        assert_eq!(saved.status, ArchiveStatus::Saved);
+        let archive::SavedDetail::Json(record) = archive::read_session_in_dir(&sessions, id).unwrap()
+            else { panic!("expected restored record") };
+        assert_eq!(record.ended_at, Some(at));
+        let json = serde_json::to_value(&record).unwrap();
+        assert_eq!(json["recoveryGaps"], serde_json::json!([
+            "interrupted", "audio_not_retained", "transcripts_omitted"
+        ]));
+        assert!(record.segments.is_empty());
+        assert_eq!(record.answers[0].status, AiRequestStatus::Cancelled);
+        assert_eq!(record.answers[0].content, rec.answers[0].content);
+        let md = fs::read_to_string(Path::new(saved.local_path.as_ref().unwrap()).with_extension("md")).unwrap();
+        assert!(md.contains("Recovered from the last checkpoint") && md.contains(&at.to_rfc3339()));
+        assert!(md.contains("Audio was not retained") && md.contains("Transcript omitted"));
+        assert!(md.contains("Cancelled") && !md.contains("Synthetic review point"));
+        assert!(list_in_dir(&drafts, None).is_empty());
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

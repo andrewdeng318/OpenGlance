@@ -327,6 +327,7 @@ export type SavedDetail = { fingerprint: string; review: MeetingReview | null } 
       startedAt: string;
       endedAt: string | null;
       transcriptionIssue?: ArchiveOutcome['transcriptionIssue'];
+      recoveryGaps?: DraftGap[];
       speakerNames?: Record<string, string>;
       segments: TranscriptSegment[];
       answers: AnswerRecord[];

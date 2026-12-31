@@ -112,6 +112,8 @@ New transcript turns, notes, highlights and answers trigger checkpoints without 
 
 After an unexpected exit, the next launch shows a recovery banner and a **Recoverable Drafts** card in Archive & Privacy so you can **Preview**, **Recover & save**, or **Discard** each draft. Recovery keeps the original meeting ID and timestamp, notes any gaps, never mirrors or uploads implicitly, and never restarts capture or runs a summary automatically. Normal save and discard delete stale checkpoints.
 
+When you reopen a newly recovered meeting, its end time marks the last checkpoint. JSON and Markdown records identify the interruption and any content excluded from recovery, including audio or a transcript omitted by stricter settings. Queued and streaming requests are marked cancelled. Partial text can remain when saving it is enabled. Recovery never retries these requests.
+
 **Pause** stops both inputs immediately. With transcript saving enabled, audio already collected can finish transcription using the configured speech service. You can resume without waiting. Late text stays in the original meeting in speech order and does not trigger a new automatic answer. Saving while paused waits up to eight seconds for pending speech. If a paused save times out, its copy is marked incomplete and a later save can include the remaining text.
 
 If an input disconnects, the other input keeps running. OpenGlance transcribes the last buffered speech from the stopped input without generating a new automatic answer. When transcript saving is enabled, the archive flags the interruption and skips automatic notes. Check the selected device, then pause and resume to reconnect. Silence alone does not mark a recording as incomplete.
