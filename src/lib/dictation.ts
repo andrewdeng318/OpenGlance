@@ -82,7 +82,7 @@ export function questionVoice() {
     switch (reason) {
       case 'permission': error = tr('请先在系统设置允许麦克风访问。','Allow microphone access in System Settings.'); break;
       case 'busy': error = tr('请先结束另一处听写。','Finish the other dictation first.'); break;
-      case 'unavailable': error = tr('麦克风未就绪，请重试。','Microphone unavailable. Try again.'); break;
+      case 'unavailable': error = tr('请检查麦克风和系统访问权限。','Check the microphone and system access.'); break;
       case 'empty': error = tr('没听到语音，草稿已保留。','No speech detected. Draft preserved.'); break;
       case 'cancelled': error = tr('听写已中断，草稿已保留。','Dictation interrupted. Draft preserved.'); break;
       case 'length': error = tr('超出字数限制，请分段听写。','Too long. Dictate a shorter question.'); break;

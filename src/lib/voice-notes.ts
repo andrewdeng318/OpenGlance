@@ -153,6 +153,7 @@ async function mountVoiceNotes() {
   const explain = (code: string | null) => {
     switch (code) {
       case null: case '': return '';
+      case 'mic_start': return tr('录音未开始。请检查所选麦克风和系统访问权限。', 'Recording did not start. Check the selected microphone and system access.');
       case 'permission': return tr('请先允许麦克风访问。这一条还没开始。', 'Allow microphone access first. Nothing was recorded.');
       case 'busy': return tr('请先结束会议或其他录音。', 'Finish the meeting or the other recording first.');
       case 'destination': return tr('本机语音服务不可用或已变化。请核对上面的地址后再录音。', 'The local speech service is unavailable or changed. Check the address above before recording.');

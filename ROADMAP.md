@@ -10,7 +10,7 @@ Try a call with synthetic audio on a Mac. Can you record both sides without shar
 
 ## Windows preview
 
-[#97](https://github.com/andrewdeng318/OpenGlance/issues/97) · [Windows meeting audio](docs/windows.md) uses separate microphone and opt-in WASAPI playback routes. Windows CI checks the unsigned installer and installed CLI. A synthetic two-source call still needs interactive acceptance before distribution.
+[#97](https://github.com/andrewdeng318/OpenGlance/issues/97) · [Windows meeting audio](docs/windows.md) uses separate microphone and opt-in WASAPI playback routes. Voice notes and in-app dictation use the selected microphone and local speech. Windows CI checks the unsigned installer and installed CLI. A synthetic two-source call still needs interactive acceptance before distribution.
 
 ## Verification in progress
 

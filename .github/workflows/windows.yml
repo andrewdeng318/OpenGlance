@@ -42,7 +42,7 @@ jobs:
         run: |
           pnpm build
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          cargo test --locked --manifest-path src-tauri/Cargo.toml --lib -- platform::endpoints:: meeting::tests:: archive::tests::
+          cargo test --locked --manifest-path src-tauri/Cargo.toml --lib -- platform::endpoints:: meeting::tests:: archive::tests:: notes::tests:: dictation::tests::
       - name: Build an unsigned installer without publishing
         # Pass the argument separator through to Tauri unchanged.
         shell: bash

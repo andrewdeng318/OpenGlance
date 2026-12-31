@@ -10,6 +10,15 @@ pub(crate) const NATIVE_MODE: SystemAudioMode = if WASAPI {
     SystemAudioMode::ScreenCaptureKit
 };
 
+// Only for a user-initiated note or dictation. Windows checks access when the
+// input opens. Returning here neither reports a grant nor enables automatic retry.
+pub(crate) fn check_interactive_microphone() -> Result<(), String> {
+    if !WASAPI && !super::microphone_authorized() {
+        return Err("permission".into());
+    }
+    Ok(())
+}
+
 fn named<T>(devices: impl Iterator<Item = (String, T)>, name: &str) -> Option<T> {
     let mut matches = devices.filter(|(label, _)| label == name);
     let (_, first) = matches.next()?;

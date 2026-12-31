@@ -274,9 +274,7 @@ pub async fn start_dictation(
     if !matches!(owner, "main" | "overlay") || !window.is_visible().unwrap_or(false) {
         return Err("unavailable".into());
     }
-    if !platform::microphone_authorized() {
-        return Err("permission".into());
-    }
+    platform::endpoints::check_interactive_microphone()?;
     let tap = state.dictation.clone();
     let deadline = Instant::now() + Duration::from_secs(LIMIT);
     let (shared, device) = {

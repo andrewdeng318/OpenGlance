@@ -9,6 +9,10 @@ This development target uses the existing OpenGlance desktop views. Start with a
 - Get consent before capturing. Check the speech destination and level meters. Recording does not silently switch to the microphone if a playback device is missing. Pause and resume to reopen the default endpoint after a device change. Recheck named devices in settings if a route has disappeared.
 - API keys use Windows Credential Manager. Meeting records and optional audio stay under the app data directory. The configured speech and answer services still receive the material described by the selected mode.
 
+## Voice notes and in-app dictation
+
+Choose **Record** in [Voice notes](guide.md#voice-notes) or use [dictation](guide.md#dictate-a-question) in the composer. These actions use local speech. Neither turns on system playback. If the meeting already uses the microphone, dictation diverts the question from that stream. Otherwise, a new request uses the selected input. For an unavailable microphone, check the device and [Windows desktop microphone access](https://support.microsoft.com/en-us/windows/privacy/turn-on-app-permissions-for-your-microphone-in-windows). OpenGlance cannot change the Windows privacy setting.
+
 ## Build and verify
 
 Use a Windows x64 development machine with the Tauri prerequisites, WebView2, stable Rust, Node 24 and pnpm 11.0.3. Run in Git Bash from the repository root.
@@ -24,4 +28,4 @@ For acceptance, install in an isolated test profile, then record a fictional two
 
 ## Limits
 
-No macOS-only calendar, app reminders, single-window snapshots, linked file notes, Core ML speaker helper, local media import or automatic input switching. Overlay protection depends on the capture client. Keep sensitive windows out of shared content. The runner check does not establish audio routing or interactive desktop behavior on a user device.
+No local Unix socket grants for the brief CLI, macOS-only calendar, app reminders, single-window snapshots, linked file notes, Core ML speaker helper, local media import or automatic input switching. Overlay protection depends on the capture client. Keep sensitive windows out of shared content. The runner check does not establish audio routing or interactive desktop behavior on a user device.
