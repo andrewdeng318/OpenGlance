@@ -177,6 +177,8 @@ fn markdown_speech(raw: &str) -> impl Iterator<Item = (&str, &str, &str)> {
     block.lines().filter_map(|line| {
         let (channel, rest) = line.strip_prefix("- **[")?.split_once("]** (")?;
         let (stamp, text) = rest.split_once("): ")?;
+        // Count the same timestamped rows as chapter navigation, before filtering model input.
+        chrono::NaiveTime::parse_from_str(stamp.split(" · ").next()?, "%H:%M:%S").ok()?;
         (!text.trim().is_empty()).then_some((channel, stamp, text))
     })
 }
@@ -201,11 +203,10 @@ fn saved_lookup(
                 (format!("[T{}] · {}", i + 1, clean(name)), turn.text.as_str())
             }).collect(),
         SavedDetail::Markdown(raw) => {
-            let mut lines: Vec<_> = markdown_speech(raw).filter_map(|(channel, stamp, text)| {
-                let clock = stamp.split(" · ").next()?;
-                chrono::NaiveTime::parse_from_str(clock, "%H:%M:%S").ok()?;
-                Some((format!("{} · {}", clean(stamp), clean(channel)), text))
-            }).collect();
+            let mut lines: Vec<_> = markdown_speech(raw).enumerate()
+                .map(|(i, (channel, stamp, text))| {
+                    (format!("[T{}] · {} · {}", i + 1, clean(stamp), clean(channel)), text)
+                }).collect();
             lines.reverse();
             lines
         }
@@ -231,7 +232,7 @@ fn saved_lookup(
         question: clean(question),
         answer,
         scope: Scope::Transcript,
-        source_fingerprint: matches!(detail, SavedDetail::Json(_)).then(|| fingerprint.to_owned()),
+        source_fingerprint: Some(fingerprint.to_owned()),
         model: if zh { "本机检索" } else { "Local search" }.into(),
     })
 }
@@ -284,9 +285,9 @@ fn source(
                 lines.extend(events.into_iter().map(|(_, row)| row));
             }
             SavedDetail::Markdown(raw) if s.save_transcripts => {
-                for (channel, _, text) in markdown_speech(raw) {
+                for (index, (channel, _, text)) in markdown_speech(raw).enumerate() {
                     if matches!(channel, "microphone" | "system_audio") {
-                        lines.push(json!({"speech": clean(text)}));
+                        lines.push(json!({"ref":format!("T{}", index + 1), "speech": clean(text)}));
                     }
                 }
             }
@@ -696,8 +697,7 @@ async fn run(
     match &req.action {
         Action::Summarize { .. } => {
             review.summary_fingerprint = Some(req.fingerprint.clone());
-            review.source_fingerprint = (settings.save_transcripts && matches!(detail, SavedDetail::Json(_)))
-                .then(|| req.fingerprint.clone());
+            review.source_fingerprint = settings.save_transcripts.then(|| req.fingerprint.clone());
             review.summary = output;
             review.model = model;
             review.edited = false;
@@ -705,7 +705,7 @@ async fn run(
         Action::Ask { scope, question } => review.followups.push(Followup {
             scope: *scope,
             source_fingerprint: (settings.save_transcripts && *scope != Scope::Summary
-                && matches!(detail, SavedDetail::Json(_))).then(|| req.fingerprint.clone()),
+                && output.contains("[T")).then(|| req.fingerprint.clone()),
             question: clean(question),
             answer: if followup_task(question) == FollowupTask::Email {
                 let label = if settings.language == Language::Zh { "邮件草稿 · 未发送" } else { "Email draft · Not sent" };
@@ -1122,8 +1122,11 @@ mod tests {
             assert!(hit.scope == Scope::Transcript && hit.answer.contains("Pilot budget approved"));
             assert!(!hit.answer.contains("[T1]"));
             assert!(hit.answer.contains("Sam"));
-            assert_eq!(hit.source_fingerprint.is_some(), json);
-            assert!(hit.answer.contains(if json { "[T2]" } else { &clock }));
+            assert_eq!(hit.source_fingerprint.as_ref(), Some(&req.fingerprint));
+            assert!(hit.answer.starts_with("[T2]"));
+            if !json {
+                assert!(hit.answer.contains(&clock));
+            }
             req.revision = result.revision;
             for (scope, text) in [(Scope::Summary, "/recall pilot"), (Scope::All, "/find pilot")] {
                 req.action = ask(scope, text);
@@ -1141,7 +1144,7 @@ mod tests {
 
     #[test]
     fn markdown_excludes_metadata_snapshot_files_and_answers() {
-        let detail=SavedDetail::Markdown("# OpenGlance Session secret-id\n## Transcript\n\n- **[system_audio]** (01:00:15 · Speaker 2): test content\n\n## Snapshots\n\n- Image: hidden.png\n\n## Answers\n\nprivate".into());
+        let detail=SavedDetail::Markdown("# OpenGlance Session secret-id\n## Transcript\n\n- **[import]** (01:00:13): local only\n- **[microphone]** (invalid): invalid\n- **[system_audio]** (01:00:15 · Speaker 2): test content\n\n## Snapshots\n\n- Image: hidden.png\n\n## Answers\n\nprivate".into());
         assert_eq!(
             source(
                 &detail,
@@ -1150,7 +1153,7 @@ mod tests {
                 &Settings::default()
             )
             .unwrap(),
-            json!([{"speech":"test content"}])
+            json!([{"ref":"T2","speech":"test content"}])
         );
     }
 
