@@ -19,6 +19,8 @@ const messages = {
       busy: '请求正在处理或模型繁忙，请稍后重试。', consent: '发送未获确认，请重新选择并确认。',
       empty: '所选范围没有可用文字，请更换范围或检查归档设置。', disabled: '已关闭「AI 问题与回答」保存，无法新增纪要或追问。',
       invalid: '请填写内容，并检查文字长度。', large: '内容超过限制，未截断发送。请缩小范围再试。',
+      practiceLocal: '复练仅支持本机模型，请切换后重试。草稿未发送。',
+      practiceDraft: '未找到上次回答。请在本场会议中选用相同范围和题目，先用 /点评 题目｜回答 保存初稿。',
       cancelled: '已取消。原记录已保留。', failed: '操作未完成，原记录已保留。',
     },
   },
@@ -36,6 +38,8 @@ const messages = {
       busy: 'Request in progress or model busy. Try again later.', consent: 'Sending was not confirmed. Review your selection again.',
       empty: 'No saved text in this scope. Change the scope or check archive settings.', disabled: 'Enable saving AI questions and answers to create notes or ask follow-ups.',
       invalid: 'Check the text and its length.', large: 'Content exceeds the limit. Select less text. Nothing was truncated.',
+      practiceLocal: 'Select a local model for rehearsal. No draft was sent.',
+      practiceDraft: 'No matching draft. Use /feedback topic | answer in this meeting with the same scope and topic first.',
       cancelled: 'Cancelled. Original record retained.', failed: 'Operation failed. Original record retained.',
     },
   },
@@ -160,6 +164,11 @@ export class ReviewPanel {
       return this.run({ kind: 'summarize', automatic: false }, false);
     } else if (action === 'review-ask') {
       if (!this.question.trim()) { document.getElementById('review-question')?.focus(); return; }
+      if (this.snapshot().llmDestination.isCloud && /^[／/](?:rehearse|复练)(?:\s|$)/i.test(this.question.trim())) {
+        this.error = 'practiceLocal';
+        this.refresh();
+        return;
+      }
       return this.run({ kind: 'ask', scope: this.scope, question: this.question.trim() }, false);
     }
     this.refresh();

@@ -142,7 +142,15 @@ Open one saved meeting and use **Ask about this meeting**. Use a separate meetin
 - Enter `/feedback Cache design | I set a short TTL to limit stale reads.` to review your own draft. Put the role or question before the first vertical bar and your answer after it. The request asks for a strength, a gap to check, a follow-up question and an outline. Include the question again if you need it for context. Earlier exercises are excluded.
 - The Chinese commands are `/练习 平台工程师` and `/点评 缓存设计｜我用较短的过期时间减少读取过期数据的情况`.
 
-Choose **Notes only** to use the saved summary. Both transcript options use speech alone for these commands, excluding prior answers and screen observations. The role guides the request without filtering the selected text. The focus and your draft go to the same review model as the evidence, subject to the usual cloud confirmation. The request and response stay in this meeting’s local review. Check citations and suggested improvements against your own experience. To work across meetings, [practice in one project](meeting-series.md#practice-for-one-role) with explicitly selected excerpts.
+Choose **Notes only** to use the saved summary. Both transcript options use speech alone for these commands, excluding prior answers and screen observations. The role guides the request without filtering the selected text. For `/practice` and `/feedback`, the focus and your draft go to the same review model as the evidence, subject to the usual cloud confirmation. The request and response stay in this meeting’s local review. Check citations and suggested improvements against your own experience. To work across meetings, [practice in one project](meeting-series.md#practice-for-one-role) with explicitly selected excerpts.
+
+#### Compare a revised answer
+
+Choose a local model. After the feedback example above, enter `/rehearse Cache design | I use a short TTL to limit stale reads and monitor the miss rate.` Ask for another comparison by repeating the command with your next draft. In Chinese, start with `/点评 缓存设计｜我会设置过期时间`, then try `/复练 缓存设计｜我会设置过期时间并监控未命中率`.
+
+Keep the topic before the bar identical, including capitalization. Use the same meeting and evidence scope. Both transcript options count as speech alone. OpenGlance looks for the latest successful feedback or rehearsal with that topic and scope. If it finds none, start with `/feedback`. Only the previous user draft, your new answer, the topic and the selected meeting evidence go to the local model. Prior coaching stays out. Cloud and hybrid destinations cannot run this comparison.
+
+Look for a specific change, a claim that still needs support and a follow-up question. Check the comparison against the original evidence. The new exercise stays in this meeting's local review. Project exercises have no saved answer history.
 
 ## Private meeting notes
 

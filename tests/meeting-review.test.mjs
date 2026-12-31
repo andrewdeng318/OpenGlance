@@ -231,6 +231,20 @@ function fixture() {
   return { open, sent, dest, settings, detail };
 }
 
+test('rehearsal keeps the draft and skips cloud confirmation until a local model is selected', async () => {
+  const { open, sent, dest } = fixture();
+  const panel = open();
+  panel.question = '/复练 缓存｜设置过期时间';
+  await panel.click('review-ask');
+  assert.doesNotMatch(panel.html('zh'), /id="review-confirm"/);
+  assert.match(panel.html('zh'), /复练仅支持本机模型/);
+  assert.equal(sent.length, 0);
+  dest.isCloud = false;
+  await panel.click('review-ask');
+  assert.equal(sent[0].action.question, '/复练 缓存｜设置过期时间');
+  assert.equal(sent[0].cloudConfirmed, false);
+});
+
 test('leaving a review preserves the draft only for that revision and drops cloud confirmation', async () => {
   const { open, sent, dest, detail } = fixture();
   const a = open();
