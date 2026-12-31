@@ -519,14 +519,38 @@ fn rank_category<'a>(
     hits
 }
 
+// Parse before the optional speaker and topic. Ordinary phrases such as
+// "last quarter" and "最近的预算" are still literal search terms.
+pub(crate) fn recent_filter(topic: &str) -> Result<(&str, Option<i64>), &'static str> {
+    let (digits, rest) = if topic.get(..5).is_some_and(|s| s.eq_ignore_ascii_case("last:")) {
+        let tail = topic[5..].trim_start();
+        let (token, rest) = tail.split_once(char::is_whitespace).unwrap_or((tail, ""));
+        (token.strip_suffix(['m', 'M']).ok_or("interval")?, rest.trim_start())
+    } else if let Some(tail) = topic.strip_prefix("最近")
+        && let Some((digits, rest)) = tail.split_once("分钟")
+        && digits.trim().starts_with(|c: char| c.is_ascii_digit() || c == '-')
+    {
+        (digits.trim(), rest.trim_start())
+    } else {
+        return Ok((topic, None));
+    };
+    let minutes = digits.parse::<i64>().ok().filter(|n| (1..=30).contains(n)).ok_or("interval")?;
+    Ok((rest, Some(minutes)))
+}
+
 const CALL_TURNS: usize = 1200;
 
-fn spoken(session: &SessionRecord, topic: &str, kind: Speech, zh: bool) -> (Vec<String>, bool) {
+fn spoken(
+    session: &SessionRecord, topic: &str, kind: Speech, zh: bool, minutes: Option<i64>,
+) -> (Vec<String>, bool) {
     let now = Utc::now();
+    let start = minutes.map_or(session.started_at, |n| {
+        (now - chrono::Duration::minutes(n)).max(session.started_at)
+    });
     let mut turns: Vec<_> = session
         .segments
         .iter()
-        .filter(|s| (session.started_at..=now).contains(&s.timestamp) && !s.text.trim().is_empty())
+        .filter(|s| (start..=now).contains(&s.timestamp) && !s.text.trim().is_empty())
         .collect();
     // Input channels can deliver turns out of order.
     turns.sort_by_key(|s| std::cmp::Reverse(s.timestamp));
@@ -587,6 +611,7 @@ pub(super) fn answer(
                 "请在会议进行中或暂停时检索。",
             )
         })?;
+    let mut interval = None;
     let (rows, header, missing, limited) = match query {
         Query::Materials(_) => {
             let mount = guard.mounted_context.as_ref().ok_or_else(|| {
@@ -615,8 +640,13 @@ pub(super) fn answer(
                     "请先勾选「附带转写」再查询本场发言。",
                 ));
             }
+            let (topic, minutes) = recent_filter(topic).map_err(|_| tr(
+                "Use 1 to 30 minutes, for example /wrapup last:5m.",
+                "请输入 1 到 30 分钟，例如 /收尾 最近5分钟。",
+            ))?;
+            interval = minutes;
             let (rows, limited) =
-                spoken(session, topic, kind, guard.live().language == Language::Zh);
+                spoken(session, topic, kind, guard.live().language == Language::Zh, minutes);
             (
                 rows,
                 if let Some(note) = kind.notice(guard.live().language == Language::Zh) {
@@ -627,10 +657,11 @@ pub(super) fn answer(
                         "请核对本场转写原文。时间从会议开始计算。",
                     )
                 },
-                tr(
-                    "No matching speech found in this call.",
-                    "在本场转写中未找到匹配发言。",
-                ),
+                if minutes.is_some() {
+                    tr("No matching speech in this interval.", "这段时间内未找到匹配发言。")
+                } else {
+                    tr("No matching speech found in this call.", "在本场转写中未找到匹配发言。")
+                },
                 limited,
             )
         }
@@ -640,6 +671,10 @@ pub(super) fn answer(
     } else {
         format!("{header}\n\n{}", rows.join("\n\n"))
     };
+    if let Some(n) = interval {
+        let label = tr(&format!("Last {n} min"), &format!("最近 {n} 分钟"));
+        content = format!("{label}\n\n{content}");
+    }
     if limited {
         content.push_str(&tr(
             &format!("\n\nSearched the latest {CALL_TURNS} turns only."),
@@ -732,6 +767,51 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn recent_speech_uses_the_live_clock_before_pairing_or_counting() {
+        let state = AppState::new(Settings {
+            model_mode: ModelMode::Cloud, language: Language::En, ..Settings::default()
+        });
+        let mut guard = state.inner.lock().await;
+        let now = Utc::now();
+        let mut session = SessionRecord::new(ModelMode::Cloud);
+        session.started_at = now - chrono::Duration::minutes(20);
+        for (ago, name, text) in [
+            (610, "Sam", "We decided to delay the pilot."),
+            (301, "Sam", "When will we launch?"),
+            (296, "Lee", "Friday."),
+            (40, "Sam", "We agreed to run a pilot."),
+            (20, "Lee", "I will send a pilot budget."),
+        ] {
+            session.speaker_names.insert(ago.to_string(), name.into());
+            session.segments.push(TranscriptSegment {
+                timestamp: now - chrono::Duration::seconds(ago),
+                channel: "system_audio".into(), text: text.into(), segment_id: ago.to_string(),
+            });
+        }
+        guard.current_session = Some(session);
+        guard.session_phase = SessionPhase::Active;
+        let query = "/wrapup last:5m";
+        let ReserveResult::Local(_, result) =
+            try_reserve_request_locked(&mut guard, query, true, None, None, Instant::now())
+        else { panic!("time filters must stay local") };
+        assert!(result.quotes_transcript && result.content.contains("Last 5 min"));
+        assert!(result.content.contains("00:19:20 · Sam") && result.content.contains("I will send"));
+        assert!(!result.content.contains("delay") && !result.content.contains("launch?"));
+
+        guard.session_phase = SessionPhase::Paused;
+        let search = |q| answer(&guard, q, topic(q).unwrap(), true).map(|(_, hit)| hit.content);
+        let hit = search("/查发言 最近5分钟 @Sam: pilot").unwrap();
+        assert!(hit.contains("agreed") && !hit.contains("delay") && !hit.contains("Lee"));
+        assert!(search("/speakers last:5m").unwrap().contains("Sam · 1 turn"));
+        assert!(search("/recall last:1m").unwrap().contains("send a pilot"));
+        assert!(search("/replies last:5m").unwrap().contains("No matching speech in this interval"));
+        assert!(search("/replies last:10m").unwrap().contains("Friday"));
+        assert!(search("/decisions last:0m").is_err());
+        assert!(search("/recall 最近31分钟").is_err());
+        assert!(answer(&guard, query, topic(query).unwrap(), false).is_err());
+    }
+
     #[test]
     fn split_question_lookup_matches_one_exchange_and_respects_turn_boundaries() {
         let mut call = SessionRecord::new(ModelMode::Local);
@@ -750,7 +830,7 @@ mod tests {
                 segment_id: sec.to_string(),
             });
         }
-        let find = |call: &SessionRecord, kind| spoken(call, "@Sam: pilot", kind, false).0;
+        let find = |call: &SessionRecord, kind| spoken(call, "@Sam: pilot", kind, false, None).0;
         let pairs = find(&call, Speech::Replies);
         assert_eq!(pairs.len(), 3, "{pairs:?}");
         assert!(pairs[0].starts_with("00:00:01 · Sam") && pairs[0].ends_with("How many,"));
@@ -1122,7 +1202,8 @@ mod tests {
                     guard.current_session.as_ref().unwrap(),
                     filter,
                     Speech::Any,
-                    false
+                    false,
+                    None,
                 )
                 .0
                 .is_empty()

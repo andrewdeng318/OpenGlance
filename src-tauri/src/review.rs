@@ -188,7 +188,7 @@ fn saved_lookup(
     detail: &SavedDetail, settings: &Settings, scope: Scope, question: &str,
     query: crate::ai::lookup::Query<'_>, fingerprint: &str,
 ) -> Result<Followup, String> {
-    use crate::ai::lookup::{Query, Speech, Turn, rank_speech};
+    use crate::ai::lookup::{Query, Speech, Turn, rank_speech, recent_filter};
     let Query::Transcript(topic, kind) = query else {
         return Err("lookup".into());
     };
@@ -198,7 +198,8 @@ fn saved_lookup(
     if (kind == Speech::Any && topic.is_empty()) || topic.chars().count() > 200 || question.chars().count() > 1500 {
         return Err("invalid".into());
     }
-    let rows: Vec<_> = match detail {
+    let (topic, minutes) = recent_filter(topic)?;
+    let mut rows: Vec<_> = match detail {
         SavedDetail::Json(rec) => rec.segments.iter().enumerate().rev()
             .filter(|(_, turn)| !turn.text.trim().is_empty())
             .map(|(i, turn)| {
@@ -218,6 +219,19 @@ fn saved_lookup(
                         reference: format!("[T{}] · {} · {}", i + 1, clean(stamp), clean(channel)),
                     }
                 }).collect();
+            // Markdown prints UTC clocks without dates. Unwrap midnight before
+            // comparing times, keeping the numbered source lines intact.
+            if minutes.is_some() {
+                let mut day = 0;
+                let mut previous = 0;
+                for turn in &mut lines {
+                    if previous - turn.millis > 12 * 60 * 60 * 1000 {
+                        day += 86_400_000;
+                    }
+                    previous = turn.millis;
+                    turn.millis += day;
+                }
+            }
             lines.reverse();
             lines
         }
@@ -226,6 +240,11 @@ fn saved_lookup(
         return Err("empty".into());
     }
     let zh = settings.language == Language::Zh;
+    if let Some(n) = minutes {
+        rows.sort_by_key(|turn| std::cmp::Reverse(turn.millis));
+        let cutoff = rows[0].millis - n * 60_000;
+        rows.retain(|turn| turn.millis >= cutoff);
+    }
     let mut hits = rank_speech(topic, kind, rows.iter().cloned(), zh);
     // Only the generated prefix can link to a turn. Quoted markers stay text.
     for hit in &mut hits {
@@ -234,12 +253,19 @@ fn saved_lookup(
             None => hit.replace("[T", "［T"),
         };
     }
-    let answer = if hits.is_empty() {
+    let answer = if hits.is_empty() && minutes.is_some() {
+        if zh { "这段时间内未找到匹配发言。" } else { "No matching speech in this interval." }.into()
+    } else if hits.is_empty() {
         if zh { "本场已保存的转写中未找到匹配发言。" } else { "No match in this saved transcript." }.into()
     } else if let Some(note) = kind.notice(zh) {
         format!("{note}\n\n{}", hits.join("\n\n"))
     } else {
         hits.join("\n\n")
+    };
+    let answer = match minutes {
+        Some(n) if zh => format!("截至最后一条发言的 {n} 分钟\n\n{answer}"),
+        Some(n) => format!("Final {n} min ending at the last spoken turn\n\n{answer}"),
+        None => answer,
     };
     Ok(Followup {
         question: clean(question),
@@ -1105,6 +1131,45 @@ mod tests {
         assert!(prompt.contains("Never translate or transliterate a name"));
         s.save_transcripts = false;
         assert!(source(&detail, &review, Scope::Transcript, &s).is_err());
+    }
+
+    #[tokio::test]
+    async fn recent_speech_keeps_original_numbers_across_midnight_in_both_formats() {
+        let dir = directory();
+        for json in [true, false] {
+            let mut rec = meeting("We decided to delay the pilot.");
+            let midnight = chrono::DateTime::parse_from_rfc3339("2026-01-03T00:00:00Z").unwrap().to_utc();
+            rec.started_at = midnight - chrono::Duration::minutes(10);
+            rec.segments[0].timestamp = rec.started_at;
+            for (sec, text) in [(-60, "We agreed to run a pilot."), (90, "I will send a pilot budget.")] {
+                let mut turn = rec.segments[0].clone();
+                turn.segment_id = Uuid::new_v4().to_string();
+                turn.timestamp = midnight + chrono::Duration::seconds(sec);
+                turn.text = text.into();
+                rec.speaker_names.insert(turn.segment_id.clone(), "Sam".into());
+                rec.segments.push(turn);
+            }
+            let s = Settings {
+                export_json: json, export_markdown: !json, model_mode: ModelMode::Cloud,
+                language: Language::En, ..Settings::default()
+            };
+            archive::persist_session_in_dir(&dir, &rec, &s, &Default::default());
+            let mut req = request(&rec.session_id, &s);
+            req.fingerprint = open(&dir, &rec.session_id).unwrap().fingerprint;
+            req.destination_key = "unconfigured".into();
+            req.action = Action::Ask { scope: Scope::Transcript, question: "/收尾 最近5分钟".into() };
+            let state = AppState::new(s);
+            let result = run(&dir, &state, &req, &CancelHandle::new()).await.unwrap();
+            let answer = &result.followups.last().unwrap().answer;
+            assert!(answer.contains("Final 5 min") && answer.contains("[T2]") && answer.contains("[T3]"), "{answer}");
+            assert!(!answer.contains("[T1]") && !answer.contains("delay"));
+            req.revision = result.revision.clone();
+            req.action = Action::Ask { scope: Scope::All, question: "/recall last:1m @Sam: pilot".into() };
+            let result = run(&dir, &state, &req, &CancelHandle::new()).await.unwrap();
+            let hit = &result.followups.last().unwrap().answer;
+            assert!(hit.contains("[T3]") && !hit.contains("[T2]"), "{hit}");
+        }
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[tokio::test]

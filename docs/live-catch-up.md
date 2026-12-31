@@ -43,6 +43,12 @@ Each time is a wall-clock offset from meeting start, including pauses. The label
 
 Results stay in the answer history during the meeting. Archiving or checkpointing a transcript lookup requires both transcript and answer saving, even if you pin it. Later reviews use the original speech under its own transcript setting and omit duplicate lookup quotes. Existing saved copies are unaffected by later changes to your settings.
 
+## Catch up locally
+
+Use `/wrapup last:5m` or `/收尾 最近5分钟` to check the past five minutes on this device. The result groups time-stamped quotes about possible decisions, commitments, requests, risks and unanswered questions. For the three latest excerpts regardless of category, use `/recall last:5m`. Neither command contacts the configured model. The separate [catch-up command](#catch-up-command) uses that model to write a summary.
+
+Put the interval first, before any speaker or topic. Try `/promises last:10m @Sam Lee: pilot`, `/查问题 最近3分钟 预算` or `/speakers last:5m`. All local transcript searches accept 1 to 30 whole minutes. The clock keeps running while paused. Only speech inside the interval counts, so a question just outside it cannot be paired with a reply inside. The existing turn and result limits still apply. Omit the interval for the ordinary search window.
+
 ## Find who spoke about a topic
 
 With **Transcript** enabled, enter `/speakers` or `/发言人` during a call or while paused. Try `/speakers budget` or `/发言人 预算` to count only turns containing that phrase, ignoring case. The search runs locally on the latest 1,200 nonempty transcript turns. Each confirmed label has a count, a timestamp and a short quote from the last match. Use `/recall @Sam Lee: budget` to read more from that speaker.
