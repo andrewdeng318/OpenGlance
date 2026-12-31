@@ -31,9 +31,40 @@ function folder(file) {
   return join(dirname(file), '.' + basename(file) + '.sync');
 }
 
+// Compare named sections with the last synced version without retaining a second text copy.
+function splitSections(text) {
+  if (/^ {0,3}(?:`{3,}|~{3,})/m.test(text)) return;
+  const headers = [...text.matchAll(/^#{1,6}[ \t]+\S.*$/gm)];
+  if (!headers.length || headers.length > 200) return;
+  const names = headers.map(match => match[0].trimEnd());
+  if (new Set(names).size !== names.length) return;
+  const starts = [0, ...headers.map(match => match.index)];
+  const parts = starts.map((start, i) => text.slice(start, starts[i + 1]));
+  return { outline: digest(JSON.stringify(names)), parts };
+}
+
+function mergeSections(base, local, incoming) {
+  if (!Array.isArray(base?.hashes)) return;
+  const here = splitSections(local), there = splitSections(incoming);
+  if (!here || !there || here.outline !== base.outline || there.outline !== base.outline
+      || here.parts.length !== base.hashes.length) return;
+  const draft = [];
+  for (const [i, part] of here.parts.entries()) {
+    const other = there.parts[i];
+    if (part === other || digest(other) === base.hashes[i]) draft.push(part);
+    else if (digest(part) === base.hashes[i]) draft.push(other);
+    else return;
+  }
+  const merged = draft.join('');
+  // A combined draft can exceed the individual note limit. Keep manual choices available.
+  if (Buffer.byteLength(merged) <= 65536) return checkedText(merged);
+}
+
 function save(dir, { origin, account, owner, id, kind }, revision, text) {
   const temp = join(dir, randomUUID());
-  create(temp, JSON.stringify({ origin, account, owner, id, kind, revision, base: digest(text) }));
+  const split = splitSections(text);
+  const sections = split && { outline: split.outline, hashes: split.parts.map(digest) };
+  create(temp, JSON.stringify({ origin, account, owner, id, kind, revision, base: digest(text), sections }));
   renameSync(temp, join(dir, 'base.json'));
 }
 
@@ -110,15 +141,19 @@ export async function sync(client, file, resolution, approve) {
     visibility: remote.members ?? 'Owner and existing project members',
     baseRevision: revision, revision: remote.revision, local, incoming,
   };
-  if (conflict && !resolution) {
-    return { conflict: preview, choices: remote.role === 'viewer'
-      ? ['--take-remote'] : ['--keep-local', '--take-remote'] };
+  const choices = remote.role === 'viewer' ? ['--take-remote'] : ['--keep-local', '--take-remote'];
+  if (conflict && remote.role !== 'viewer') {
+    const merged = mergeSections(state.sections, local, incoming);
+    if (merged) choices.push('--merge');
+    if (resolution === '--merge') preview.merged = merged;
   }
+  if (conflict && !resolution) return { conflict: preview, choices };
   // A viewer may restore the shared text without losing a private edit.
   const restore = change === 'upload' && remote.role === 'viewer' && resolution === '--take-remote';
-  check(!resolution || restore || (conflict && ['--keep-local', '--take-remote'].includes(resolution)),
+  check(!resolution || restore || (conflict && choices.includes(resolution)),
     'review-current-versions');
-  const direction = resolution === '--keep-local' ? 'upload' : resolution === '--take-remote' ? 'download' : change;
+  const direction = resolution === '--merge' ? 'merge' : resolution === '--keep-local' ? 'upload'
+    : resolution === '--take-remote' ? 'download' : change;
   const upload = direction === 'upload';
   if (direction !== 'current') {
     check(!upload || remote.role !== 'viewer', 'forbidden');
@@ -141,11 +176,11 @@ export async function sync(client, file, resolution, approve) {
       result = await call({ op: 'push', ...body, kind, text: local });
       save(dir, state, result.revision, local);
     } else {
-      if (direction === 'download') {
+      if (direction === 'download' || direction === 'merge') {
         const latest = await call({ op: 'inspect', id });
         check(latest.revision === remote.revision && latest.text === incoming, 'conflict');
         const temp = join(dir, randomUUID());
-        create(temp, incoming);
+        create(temp, preview.merged ?? incoming);
         try {
           check(read(file) === local, 'local-change');
           backup = join(dir, 'local-' + randomUUID() + '.md');
@@ -165,6 +200,7 @@ export async function sync(client, file, resolution, approve) {
           unlinkSync(temp);
         }
       }
+      // A merged draft is a local edit against the fetched revision. Upload needs separate approval.
       save(dir, state, remote.revision, incoming);
       result = await call({ op: 'received', ...body });
     }

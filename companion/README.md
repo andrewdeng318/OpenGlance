@@ -97,6 +97,20 @@ On macOS, use **Materials → Add source → Choose note** in the desired series
 - Keep the hidden sibling directory (for example `.Plan.md.sync`) with the file. It holds the origin, account, owner, ID, revision, content digest and any displaced versions. The returned `backup` path identifies the saved copy. No device token is saved. If interrupted, preserve the directory and working file, check out a fresh copy under a new name and compare before continuing.
 - Revocation or server deletion stops sync. It does not erase downloaded files, backups or approved desktop snapshots. Revoke the project source separately and remove local copies when no longer needed.
 
+## Combine independent offline edits
+
+Suppose you change **Next steps** while a teammate updates **Decisions**. When `sync` reports a conflict, look for `--merge` among the choices. Owners and editors can preview a combined local draft.
+
+```sh
+node client.mjs sync "$PLAN.md" --merge
+node client.mjs sync "$PLAN.md" --merge --confirm="$CODE"
+node client.mjs sync "$PLAN.md"
+```
+
+Review `local`, `incoming` and `merged` before confirming. Confirmation backs up the previous local file and writes the draft only to your checkout. The server keeps its version. Run the third command to preview a separate upload, review the audience and use that upload's own confirmation code if you want to share the draft.
+
+This option requires the same unique Markdown headings in the same order as the last sync. Use up to 200 headings starting with one to six `#` characters and a space at the start of a line. The introduction counts as a separate section. Different edits to one section, renamed or repeated headings, fenced code and oversized results require manual review. Existing checkouts need a successful sync with this client before section comparison is available. The hidden checkout directory stores local digests of the heading order and sections. These digests stay on the device.
+
 ## Check selected notes
 
 Run `node client.mjs status "$PLAN.md" "$REVIEW.md"` to check multiple local checkouts in argument order. The result includes the device’s last successful sync, each file name, version numbers and current role when available. This comparison uses a remote content digest. Only the selected copy IDs are requested. The check never sends local text or paths, downloads remote text, updates a timestamp or writes a file. Use the matching server version.
@@ -126,4 +140,4 @@ A viewer can read one project copy and subsequent updates. An editor can also ch
 
 ## Check the workflow
 
-Run `node --test tests/selected-sync.test.mjs` from the repository root with OpenSSL available. The tests use disposable accounts, a temporary database and a loopback HTTPS listener. They cover a private note across two devices, the selected summary, owner refresh of a shared brief, Markdown checkouts, multi-file status, failed download handling, both conflict resolutions, deletion, device revocation, project isolation, viewer and editor behavior and removed access. Native desktop controls, remote deployment and a physical two-device trial are outside this milestone.
+Run `node --test tests/selected-sync.test.mjs` from the repository root with OpenSSL available. The tests use disposable accounts, a temporary database and a loopback HTTPS listener. They cover a private note across two devices, the selected summary, owner refresh of a shared brief, Markdown checkouts, multi-file status, failed download handling, manual conflict resolution, reviewed section merges, deletion, device revocation, project isolation, viewer and editor behavior and removed access. Native desktop controls, remote deployment and a physical two-device trial are outside this milestone.
