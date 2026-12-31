@@ -1,0 +1,27 @@
+# Windows meeting preview
+
+This development target uses the existing OpenGlance desktop views. Start with a local speech service and fictional audio. The Windows build has no release signature, automatic updater or published download.
+
+## Choose the sources
+
+- In **Models & Audio**, select the microphone. Windows controls microphone access for desktop apps under **Settings → Privacy & security → Microphone**. OpenGlance cannot grant access or confirm it from a macOS permission badge.
+- System audio starts off. Select **WASAPI · system playback** and choose a playback device to include the mix from all apps on that output. **Enable for this meeting** uses the default output for just that session. A microphone-only meeting skips playback. A system-only meeting skips the microphone.
+- Get consent before capturing. Check the speech destination and level meters. Recording does not silently switch to the microphone if a playback device is missing. Pause and resume to reopen the default endpoint after a device change. Recheck named devices in settings if a route has disappeared.
+- API keys use Windows Credential Manager. Meeting records and optional audio stay under the app data directory. The configured speech and answer services still receive the material described by the selected mode.
+
+## Build and verify
+
+Use a Windows x64 development machine with the Tauri prerequisites, WebView2, stable Rust, Node 24 and pnpm 11.0.3. Run from the repository root.
+
+```powershell
+pnpm install --frozen-lockfile
+pnpm exec tauri build --ci --debug --no-sign --bundles nsis -- --locked
+```
+
+CI checks the NSIS output under `src-tauri/target/debug/bundle/nsis/`. It does not publish, install or run the installer.
+
+For acceptance, install in an isolated test profile, then record a fictional two-source call. Show and hide the overlay, pause for a distinct phrase, resume and save. Reopen after restart and check both speakers and the missing paused phrase. Try a microphone-only session with playback running, then a system-only session with microphone access off. Record results and Windows version in [#97](https://github.com/andrewdeng318/OpenGlance/issues/97) without personal data.
+
+## Limits
+
+No macOS-only calendar, app reminders, single-window snapshots, linked file notes, Core ML speaker helper, local media import or automatic input switching. Overlay protection depends on the capture client. Keep sensitive windows out of shared content. A build check does not establish hardware or installation compatibility.

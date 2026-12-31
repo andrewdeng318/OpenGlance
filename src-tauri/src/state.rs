@@ -612,6 +612,7 @@ pub struct ShortcutRegistration {
 pub struct AppSnapshot {
     pub local_speech: bool,
     pub speaker_mode: bool,
+    pub wasapi: bool,
     pub speaker_helper_available: bool,
     pub speaker_hints: HashMap<String,u8>,
     pub speaker_overlaps: Vec<String>,
@@ -684,6 +685,7 @@ pub struct AudioDeviceInfo {
     pub name: String,
     pub is_default: bool,
     pub looks_like_loopback: bool,
+    pub output: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

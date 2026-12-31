@@ -22,6 +22,10 @@ OpenGlance helps people follow a conversation, ask a question, and revisit a sav
 
 Place a 26px microphone between the question field and its existing controls. Use the same row in the overlay and both project composers, including the series shadow root. On start, replace the controls with an emerald listening indicator, elapsed seconds, Stop and Cancel. Show the live meeting label when sharing its input. Keep Cancel available while transcribing and bind Escape to this row first. An amber inline message returns the user to their unchanged draft on failure. Preserve the selection across overlay updates. Never send on Stop.
 
+## Windows audio controls
+
+Use the existing audio and permissions cards. Keep playback off by default. Show capture endpoints in the microphone picker and render endpoints under WASAPI. The permissions card opens Windows microphone settings without a macOS grant badge. Hide Mac-only call reminders and ScreenCaptureKit on Windows.
+
 ## Meeting setup
 
 Use a two-column chooser with a preset rail, explicit interview role, four behavior cards and a persistent action row. Present the input source, trigger, reply style and recap sections before capture. Keep the meeting-only system audio control separate from the saved device setting. Synthetic trials never activate the microphone or send a prompt. A new selection resets materials and cloud permission. The overlay preserves the active trigger and live-only indicator at narrow widths.

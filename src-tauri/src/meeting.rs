@@ -220,18 +220,23 @@ impl Start {
         if !t.manual {
             ai::validate_local_endpoint(&s.stt_url).map_err(|_| "stt")?;
         }
+        use crate::platform::endpoints::{NATIVE_MODE, WASAPI};
         if self.enable_system
             && s.system_audio_mode == SystemAudioMode::Disabled
-            && self.expected_system_mode == SystemAudioMode::ScreenCaptureKit
+            && self.expected_system_mode == NATIVE_MODE
             && t.system()
         {
-            s.system_audio_mode = SystemAudioMode::ScreenCaptureKit;
+            s.system_audio_mode = NATIVE_MODE;
+            if WASAPI {
+                s.loopback_device = None;
+            }
         }
         if !t.system() {
             s.system_audio_mode = SystemAudioMode::Disabled;
         } else if s.system_audio_mode == SystemAudioMode::Disabled
             || s.system_audio_mode != self.expected_system_mode
-            || (s.system_audio_mode == SystemAudioMode::Loopback
+            || (WASAPI && s.system_audio_mode != NATIVE_MODE)
+            || (!WASAPI && s.system_audio_mode == SystemAudioMode::Loopback
                 && s.loopback_device
                     .as_deref()
                     .is_none_or(|d| d.trim().is_empty()))
@@ -343,7 +348,7 @@ mod tests {
             "template":{"id":"interview","name":"Interview","source":"system_audio","trigger":"question",
                 "sections":["Questions","Evidence"],"manual":false,"ephemeral":false,"cloud":false},
             "destinationKey":context::current_llm_destination(&settings()).key,
-            "instruction":"","packs":[],"expectedSystemMode":"screen_capture_kit","enableSystem":true
+            "instruction":"","packs":[],"expectedSystemMode":crate::platform::endpoints::NATIVE_MODE,"enableSystem":true
         })).unwrap()
     }
 
@@ -367,6 +372,7 @@ mod tests {
         let defaults = settings();
         let plan = interview().prepare(&defaults, &[]).unwrap();
         assert_eq!(defaults.system_audio_mode, SystemAudioMode::Disabled);
+        assert_eq!(plan.settings.system_audio_mode, crate::platform::endpoints::NATIVE_MODE);
         assert!(plan.settings.system_prompt.contains("Never invent"));
         assert!(!plan.template.microphone() && plan.template.system());
         let state = AppState::new(defaults);

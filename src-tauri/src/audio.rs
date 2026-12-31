@@ -5,7 +5,7 @@ use crate::state::{
     SessionPhase, SystemAudioMode, TranscriptSegment,
 };
 use chrono::Utc;
-use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use cpal::traits::{DeviceTrait, StreamTrait};
 use cpal::{SampleFormat, StreamConfig};
 use reqwest::multipart::{Form, Part};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -233,30 +233,7 @@ fn record_cross_source_duplicate(
 }
 
 pub fn list_input_devices() -> Vec<AudioDeviceInfo> {
-    let host = cpal::default_host();
-    let default_name = host.default_input_device().and_then(|d| d.name().ok());
-    let Ok(devices) = host.input_devices() else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    for dev in devices {
-        let Ok(name) = dev.name() else {
-            continue;
-        };
-        let lower = name.to_lowercase();
-        let looks_like_loopback = lower.contains("blackhole")
-            || lower.contains("soundflower")
-            || lower.contains("loopback")
-            || lower.contains("virtual")
-            || lower.contains("vb-cable");
-        let is_default = default_name.as_deref() == Some(name.as_str());
-        out.push(AudioDeviceInfo {
-            name,
-            is_default,
-            looks_like_loopback,
-        });
-    }
-    out
+    crate::platform::endpoints::devices()
 }
 
 pub const FINISH_LIMIT: Duration = Duration::from_secs(8);
@@ -460,21 +437,6 @@ fn follow_stream(
     Ok(())
 }
 
-fn find_device(preferred: &Option<String>) -> Option<cpal::Device> {
-    let host = cpal::default_host();
-    if let Some(target) = preferred {
-        if let Ok(devices) = host.input_devices() {
-            for dev in devices {
-                if dev.name().ok().as_deref() == Some(target.as_str()) {
-                    return Some(dev);
-                }
-            }
-        }
-        return None;
-    }
-    host.default_input_device()
-}
-
 fn emit_channel_state(
     app: &AppHandle,
     channel: &str,
@@ -593,8 +555,16 @@ pub(crate) fn microphone_stream(
     tap: Arc<crate::dictation::Tap>,
     deliver: impl Fn(u64, Vec<f32>, u32) + Send + 'static,
 ) -> Result<(cpal::Stream, cpal::Device, u32, Arc<AtomicBool>), &'static str> {
-    let device = find_device(preferred_device).ok_or("device_disconnected")?;
-    let supported = device.default_input_config().map_err(|_| "input_failed")?;
+    capture_stream(false, preferred_device.as_deref(), tap, deliver)
+}
+
+fn capture_stream(
+    system: bool,
+    preferred: Option<&str>,
+    tap: Arc<crate::dictation::Tap>,
+    deliver: impl Fn(u64, Vec<f32>, u32) + Send + 'static,
+) -> Result<(cpal::Stream, cpal::Device, u32, Arc<AtomicBool>), &'static str> {
+    let (device, supported) = crate::platform::endpoints::open(system, preferred)?;
 
     let sample_format = supported.sample_format();
     let config: StreamConfig = supported.into();
@@ -675,7 +645,7 @@ fn read_cpal_input(
     let drops_cb = drops.clone();
     let tap = state.dictation.clone();
     let stopped = stop_flag.clone();
-    let (stream, device, input_rate, stream_err_flag) = microphone_stream(preferred_device, tap.clone(), move |epoch, mono, rate| {
+    let (stream, device, input_rate, stream_err_flag) = capture_stream(channel == "system_audio", preferred_device.as_deref(), tap.clone(), move |epoch, mono, rate| {
         // Split at the device callback, before queued samples can become meeting turns.
         if channel == "microphone" && tap.route(epoch, None, &mono, rate) { return; }
         if stopped.load(Ordering::Acquire) { return; }

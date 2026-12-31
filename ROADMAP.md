@@ -8,6 +8,10 @@ OpenGlance helps people follow a live conversation, check what was decided and s
 
 Try a call with synthetic audio on a Mac. Can you record both sides without sharing a screen, switch headsets without losing the conversation, and find the saved notes after the call? The capture work below should make each step predictable. [Report hardware results #42](https://github.com/andrewdeng318/OpenGlance/issues/42) with the macOS version, device type and observed behavior. Leave out recordings and identifying information.
 
+## Windows preview
+
+[#97](https://github.com/andrewdeng318/OpenGlance/issues/97) · [Windows meeting audio](docs/windows.md) uses separate microphone and opt-in WASAPI playback routes. The unsigned development installer and a synthetic call still need Windows acceptance before distribution.
+
 ## Verification in progress
 
 - **[Bilingual recovery #42](docs/audio-validation.md)** The default microphone follows macOS input changes. A named microphone stays pinned. Two generated tracks isolate local and remote speech. A physical headset switch and a post-update check are still needed.

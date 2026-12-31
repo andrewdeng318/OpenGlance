@@ -1,6 +1,6 @@
 # Using OpenGlance on macOS
 
-[OpenGlance](../README.md) · [Meeting series](meeting-series.md) · [Architecture](architecture.md)
+[OpenGlance](../README.md) · [Meeting series](meeting-series.md) · [Architecture](architecture.md) · [Windows preview](windows.md)
 
 ## DeepSeek and Qwen answers
 

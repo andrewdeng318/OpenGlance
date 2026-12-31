@@ -108,7 +108,7 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
   pop.addEventListener('cancel',e=>{if(busy)e.preventDefault()});
   const audioAllowed = () => !manual && !ephemeral && s.saveTranscripts && s.exportJson;
   const sourceBlocked = () => !manual && rule.source !== 'microphone' && !enableSystem &&
-    (s.systemAudioMode==='disabled' || (s.systemAudioMode==='loopback' && !s.loopbackDevice));
+    (s.systemAudioMode==='disabled' || (!snap.wasapi && s.systemAudioMode==='loopback' && !s.loopbackDevice));
   const destination = () => cloud ? snap.llmDestination : snap.localDestination;
   const modelBlocked = () => !destination()?.configured || (cloud && (!snap.llmDestination.isCloud || !s.cloudDisclosureAccepted));
   const automatic = () => !manual && rule.trigger !== 'manual';
@@ -172,7 +172,7 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
         <div class="options">
           ${sourceBlocked()?`<div class="flag">${ICON.alert()}${s.systemAudioMode==='disabled'?tr('应用内已关闭系统音频，目前只能听到麦克风。','System audio is off in OpenGlance. Only the microphone is enabled.'):tr('已选回环模式，请先选择音频设备。','Select a device for loopback audio.')}
           ${s.systemAudioMode==='disabled'?button('enable',tr('仅本次开启','Enable for this meeting'),'link'):button('models',tr('选择设备','Select device'),'link')}
-          ${button('manual',tr('改手动输入','Switch to typing'),'link')}</div>`:manual||enableSystem?`<div class="flag">${manual?tr('仅手动输入','Text only'):tr('本次开启系统音频，开始时可能需要 macOS 授权。','System audio for this session. macOS may ask for permission.') }${button('reset',tr('恢复原规则','Reset'),'link')}</div>`:''}
+          ${button('manual',tr('改手动输入','Switch to typing'),'link')}</div>`:manual||enableSystem?`<div class="flag">${manual?tr('仅手动输入','Text only'):snap.wasapi?tr('本次录制默认播放设备的所有声音。','Capture all playback on the default Windows output for this meeting.'):tr('本次开启系统音频，开始时可能需要 macOS 授权。','System audio for this session. macOS may ask for permission.') }${button('reset',tr('恢复原规则','Reset'),'link')}</div>`:''}
           <div class="row"><span>${mode}</span>${group(mode,[['local',tr('本地','Local')],['cloud',tr('云端','Cloud')]],cloud?'cloud':'local')}
           <span class="sub">${modelBlocked()?'':esc(destination().model)+' · '}${hint}</span></div>
           ${modelBlocked()?`<div class="flag">${cloud?tr('需先配置云端模型并确认数据去向。','Configure cloud access first.'):tr('请先选择本地回答模型，或切换到云端。','Select a local model or switch to cloud.') }${button('models',tr('模型与音频','Audio & AI'),'link')}</div>`:''}
@@ -624,7 +624,7 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
         formatVersion:series.format?.version,cloudConfirmed:cloud&&confirmed} : undefined,
       packs:docs.map(({id,updatedAt})=>({id,updatedAt})),destinationKey:destination().key,
       recurringIds:docs.filter(p=>series?.recurringIds.includes(p.id)).map(p=>p.id),
-      keepAudio:keepAudio && audioAllowed(),enableSystem,expectedSystemMode:enableSystem?'screen_capture_kit':s.systemAudioMode};
+      keepAudio:keepAudio && audioAllowed(),enableSystem,expectedSystemMode:enableSystem?(snap.wasapi?'loopback':'screen_capture_kit'):s.systemAudioMode};
   }
   async function begin(input:MeetingStart|null){
     busy=true;

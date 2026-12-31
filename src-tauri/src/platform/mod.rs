@@ -18,6 +18,7 @@ pub(crate) mod agent {
 }
 
 pub(crate) mod calendar;
+pub(crate) mod endpoints;
 mod import;
 pub(crate) use import::decode_audio;
 
@@ -85,7 +86,19 @@ pub async fn request_microphone() -> bool {
     false
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
+pub fn open_system_settings(pane: &str) -> Result<(), String> {
+    if pane != "microphone" {
+        return Err("Unsupported settings pane".into());
+    }
+    std::process::Command::new("explorer.exe")
+        .arg("ms-settings:privacy-microphone")
+        .spawn()
+        .map(|_| ())
+        .map_err(|_| "Open Microphone privacy settings in Windows Settings.".into())
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn open_system_settings(_pane: &str) -> Result<(), String> {
     Err("System Settings deep links are supported on macOS only.".into())
 }

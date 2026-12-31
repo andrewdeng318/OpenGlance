@@ -28,7 +28,7 @@ fn account_key(provider: &str, origin: &str) -> String {
 
 fn entry_for(provider: &str, origin: &str) -> Result<Entry, String> {
     Entry::new(SERVICE_NAME, &account_key(provider, origin))
-        .map_err(|err| format!("Keychain entry error: {err}"))
+        .map_err(|err| format!("Credential store entry error: {err}"))
 }
 
 pub fn save_api_key(provider: &str, raw_url: &str, secret: &str) -> CredentialStatus {
@@ -50,7 +50,7 @@ pub fn save_api_key(provider: &str, raw_url: &str, secret: &str) -> CredentialSt
     match entry_for(provider, &origin).and_then(|entry| {
         entry
             .set_password(trimmed)
-            .map_err(|err| format!("Keychain write failed: {err}"))
+            .map_err(|err| format!("Credential store write failed: {err}"))
     }) {
         Ok(()) => CredentialStatus {
             provider: provider.into(),
@@ -74,7 +74,7 @@ pub fn delete_api_key(provider: &str, raw_url: &str) -> CredentialStatus {
     };
     let result = entry_for(provider, &origin).and_then(|entry| match entry.delete_credential() {
         Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-        Err(err) => Err(format!("Keychain delete failed: {err}")),
+        Err(err) => Err(format!("Credential store delete failed: {err}")),
     });
     CredentialStatus {
         provider: provider.into(),
@@ -99,7 +99,7 @@ pub fn credential_status(provider: &str, raw_url: &str) -> CredentialStatus {
     match entry_for(provider, &origin).and_then(|entry| match entry.get_password() {
         Ok(val) => Ok(!val.is_empty()),
         Err(keyring::Error::NoEntry) => Ok(false),
-        Err(err) => Err(format!("Keychain access error: {err}")),
+        Err(err) => Err(format!("Credential store access error: {err}")),
     }) {
         Ok(configured) => CredentialStatus {
             provider: provider.into(),
@@ -123,6 +123,6 @@ pub fn load_api_key_internal(provider: &str, raw_url: &str) -> Result<Option<Str
     match entry.get_password() {
         Ok(val) if !val.is_empty() => Ok(Some(val)),
         Ok(_) | Err(keyring::Error::NoEntry) => Ok(None),
-        Err(err) => Err(format!("Keychain read failed: {err}")),
+        Err(err) => Err(format!("Credential store read failed: {err}")),
     }
 }

@@ -145,6 +145,7 @@ async fn build_snapshot(app: &AppHandle, state: &Arc<AppState>) -> AppSnapshot {
     AppSnapshot {
         local_speech: guard.live().model_mode != ModelMode::Cloud,
         speaker_mode: guard.current_session.as_ref().is_some_and(|s|s.live_speakers.enabled),
+        wasapi: platform::endpoints::WASAPI,
         speaker_helper_available: platform::speakers::available(),
         speaker_hints: guard.current_session.as_ref().map(|s|s.live_speakers.hints.clone()).unwrap_or_default(),
         speaker_overlaps: guard.current_session.as_ref().map(|s|s.live_speakers.overlaps.iter().cloned().collect()).unwrap_or_default(),
