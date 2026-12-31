@@ -125,6 +125,10 @@ Follow the [board](https://github.com/users/andrewdeng318/projects/5/views/1) fr
 
 The [read-only MCP resource](docs/guide.md#local-agent-access) (#48) exposes one reviewed project brief with source numbers. Replacing or revoking a key affects the next request on an open client.
 
+## Product website
+
+[Bilingual product website preview #120](website/README.md) · Static Chinese/English preview in `website/index.html` presenting OpenGlance as a local-first AI meeting assistant with project syncs, client calls, technical reviews, and interview practice/follow-ups as built-in templates. Reuses `docs/brand/` and `docs/screenshots/`, uses synthetic demo text with no microphone or model calls, and separates source status from pending PRs (`#119`) and signed releases (`#98`). Public hosting and DNS remain separate.
+
 ## Contribute
 
 1. Find or open an issue and check existing PRs before starting. Describe a missing use case in a [feature request](https://github.com/andrewdeng318/OpenGlance/issues/new?template=feature.yml).
