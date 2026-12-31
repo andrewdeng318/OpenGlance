@@ -10,7 +10,7 @@ This optional command-line preview runs independently of the desktop app. It has
 | One private Markdown note | The complete file text, including front matter and links | Devices of the same account |
 | One approved project brief | Only the approved text, including any inline reference labels | Owner's devices until the owner grants access |
 
-Each copy gets a new identifier. The server keeps the kind, owner, revision, modification time, role grants, device labels and last successful transfers. It does not receive the original meeting or project ID, file path, other review fields, local access grant, raw audio, screenshots or API credentials. The device token authenticates requests. Common credential patterns in text are blocked, but private facts can still occur in the text. Review all text and recipients before confirming.
+Each copy gets a new identifier. The server keeps the kind, optional copy name, owner, revision, modification time, role grants, device labels and last successful transfers. It does not receive the original meeting or project ID, file path, other review fields, local access grant, raw audio, screenshots or API credentials. The device token authenticates requests. Common credential patterns in text are blocked, but private facts can still occur in the text. Review all text and recipients before confirming.
 
 Use a trusted operator. TLS protects transfer and the server can read stored text. This preview does not provide end-to-end encryption. Protect the database, backups and local working files with private directories and encrypted storage. Anyone holding a device token can act as that account until revoked. Revocation blocks future service access. Previously downloaded copies remain on recipients' devices.
 
@@ -46,6 +46,20 @@ node client.mjs devices
 ```
 
 To work offline, edit only the `text` value of a pulled JSON file. Push that file when ready. After each successful write, pull the latest revision into a fresh file before the next edit. Never change revision numbers manually. A conflict preserves both copies. Pull into a separate file, compare and combine the texts yourself, then preview the merged version and confirm. If a response is lost, inspect the ID and remote text before retrying. A repeated creation cannot overwrite an existing copy with that ID.
+
+## Name a copy
+
+When several projects have the same owner, give each a short name so other devices can pick the right copy from `list` without downloading its contents. Only the owner can name a meeting, private note or project copy. Names start empty. The client never uses the file name, meeting title or first line automatically.
+
+Provide one line of up to 80 characters on standard input. Check the current name, proposed name, text and members in the preview. Use a non-sensitive label. The server, your other devices and everyone with access to this copy can read it. A new member will see the same name. Confirm using the same input and the code from that preview.
+
+```sh
+printf '%s\n' 'North pilot' | node client.mjs name "$ID"
+printf '%s\n' 'North pilot' | node client.mjs name "$ID" --confirm="$CODE"
+node client.mjs list
+```
+
+Repeat with a new name to rename the copy. To remove the name, preview `node client.mjs name "$ID" --clear` and repeat with the new `--confirm` value. Changes advance the revision and invalidate older confirmations. The text and local file names stay unchanged. Keep using the ID to distinguish copies with identical names. Update the server and clients together. A client that cannot preview a name cannot grant access to a named project.
 
 ## Start with one private Markdown note
 

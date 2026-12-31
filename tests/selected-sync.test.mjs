@@ -327,3 +327,48 @@ test('different edits to the same section stay on the manual conflict path', asy
   await assert.rejects(run(laptop, ['sync', second, '--merge']), /review-current-versions/);
   assert.equal(readFileSync(second, 'utf8'), base.replace('Monday', 'Friday'));
 });
+
+test('the owner names a copy before sharing it and can remove its name', async t => {
+  const { file, desktop, laptop, partner } = await setup(t);
+  const note = brief('Text for the approved group only');
+  const { id } = note;
+  writeFileSync(file('private.json'), JSON.stringify(note));
+  await confirm(desktop, 'push', file('private.json'));
+  const name = ['name', id];
+  const title = '北区试点 · January';
+  const proposed = await run(desktop, name, null, title);
+  assert.equal(proposed.preview.nextTitle, title);
+  assert.equal((await run(laptop, ['list'])).notes[0].title, null);
+  assert.ok((await run(desktop, name, proposed.confirm, 'Other')).preview);
+  await run(desktop, name, proposed.confirm, title);
+  const [listed] = (await run(laptop, ['list'])).notes;
+  assert.equal(listed.title, title);
+  assert.ok(!('text' in listed));
+  assert.deepEqual((await run(partner, ['list'])).notes, []);
+
+  const share = ['share', id, 'river', 'editor'];
+  const stale = await run(laptop, name, null, 'North');
+  const grant = await run(desktop, share);
+  assert.equal(grant.preview.title, title);
+  await assert.rejects(desktop.call({
+    op: 'share', id, revision: listed.revision, member: 'river', role: 'editor',
+  }), /conflict/);
+  await run(desktop, share, grant.confirm);
+  assert.equal((await run(partner, ['list'])).notes[0].title, title);
+  await assert.rejects(partner.call({ op: 'name', id, revision: 3, nextTitle: 'Other' }), /forbidden/);
+  const revised = await run(laptop, name, stale.confirm, 'North');
+  assert.deepEqual(revised.preview.members, [{ account: 'river', role: 'editor' }]);
+  await run(laptop, name, revised.confirm, 'North');
+  assert.equal((await run(partner, ['list'])).notes[0].title, 'North');
+  await confirm(desktop, 'share', id, 'river', 'remove');
+  assert.deepEqual((await run(partner, ['list'])).notes, []);
+
+  await assert.rejects(run(laptop, name, null, 'Line one\nLine two'), /invalid/);
+  await confirm(laptop, ...name, '--clear');
+  const reviewed = await desktop.call({ op: 'inspect', id });
+  assert.equal(reviewed.title, null);
+  assert.equal(reviewed.text, note.text);
+  await run(desktop, name, (await run(desktop, name, null, title)).confirm, title);
+  await confirm(desktop, 'delete', id);
+  assert.equal((await run(laptop, ['list'])).notes[0].title, null);
+});

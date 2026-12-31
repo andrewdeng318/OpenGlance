@@ -137,7 +137,7 @@ export async function sync(client, file, resolution, approve) {
   const incoming = remote.text;
   const conflict = change === 'conflict';
   const preview = {
-    op: 'sync', origin, account, device, owner, id, kind, role: remote.role,
+    op: 'sync', origin, account, device, owner, id, kind, title: remote.title, role: remote.role,
     visibility: remote.members ?? 'Owner and existing project members',
     baseRevision: revision, revision: remote.revision, local, incoming,
   };

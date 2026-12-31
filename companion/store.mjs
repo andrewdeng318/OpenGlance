@@ -23,6 +23,12 @@ export function checkedText(text) {
   return text;
 }
 
+export function checkedTitle(value) {
+  const title = checkedText(value).trim();
+  requireValue([...title].length <= 80 && !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(title));
+  return title;
+}
+
 function label(value) {
   requireValue(typeof value === 'string' && /^[a-z][a-z0-9_-]{0,47}$/.test(value));
   return value;
@@ -44,6 +50,8 @@ export function openStore(path) {
     CREATE TABLE IF NOT EXISTS notes(
       id TEXT PRIMARY KEY, kind TEXT NOT NULL, owner TEXT NOT NULL,
       revision INTEGER NOT NULL, text TEXT, modified TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS titles(
+      note TEXT PRIMARY KEY REFERENCES notes(id), title TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS members(
       note TEXT NOT NULL REFERENCES notes(id), account TEXT NOT NULL,
       role TEXT NOT NULL, PRIMARY KEY(note,account));
@@ -77,13 +85,14 @@ export function openStore(path) {
     }
     if (op === 'list') {
       return { account, notes: all(`
-        SELECT n.id,n.kind,n.owner,n.revision,n.modified,n.text IS NULL AS deleted,
+        SELECT n.id,n.kind,n.owner,n.revision,n.modified,t.title,n.text IS NULL AS deleted,
           CASE WHEN n.owner=? THEN 'owner' ELSE m.role END AS role
         FROM notes n LEFT JOIN members m ON n.id=m.note AND m.account=?
+        LEFT JOIN titles t ON n.id=t.note
         WHERE n.owner=? OR m.role IS NOT NULL ORDER BY n.modified DESC`, account, account, account) };
     }
     requireValue(typeof id === 'string' && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id));
-    const note = get('SELECT * FROM notes WHERE id=?', id);
+    const note = get('SELECT n.*,t.title FROM notes n LEFT JOIN titles t ON n.id=t.note WHERE n.id=?', id);
     if (!note && op === 'push' && revision === 0) {
       requireValue(isSelection(kind));
       run('INSERT INTO notes VALUES(?,?,?,1,?,?)', id, kind, account, checkedText(text), now);
@@ -114,21 +123,27 @@ export function openStore(path) {
       next = checkedText(text);
     } else if (op === 'delete') {
       run('DELETE FROM members WHERE note=?', id);
+      run('DELETE FROM titles WHERE note=?', id);
       next = null;
+    } else if (op === 'name') {
+      if (request.nextTitle === null) run('DELETE FROM titles WHERE note=?', id);
+      else run('INSERT OR REPLACE INTO titles VALUES(?,?)', id, checkedTitle(request.nextTitle));
     } else if (op === 'share') {
       requireValue(note.kind === 'project' && label(member) !== account);
       if (role === 'remove') {
         if (!run('DELETE FROM members WHERE note=? AND account=?', id, member).changes) unavailable();
       } else {
         requireValue(role === 'viewer' || role === 'editor');
+        // Older clients cannot preview a name before disclosing it to a new member.
+        requireValue(note.title === null || request.title === note.title, 409, 'conflict');
         if (!get('SELECT 1 FROM devices WHERE account=? AND revoked=0', member)) unavailable();
         run('INSERT OR REPLACE INTO members VALUES(?,?,?)', id, member, role);
       }
     } else throw new Fault(400, 'invalid');
-    // Membership changes also invalidate an offline write preview.
+    // Name and membership changes invalidate earlier previews.
     run('UPDATE notes SET text=?,revision=revision+1,modified=? WHERE id=?', next, now, id);
     const result = { id, revision: revision + 1 };
-    return op === 'share' ? result : synced(result);
+    return op === 'share' || op === 'name' ? result : synced(result);
   }
 
   return {

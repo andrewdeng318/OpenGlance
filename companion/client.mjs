@@ -3,7 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { request } from 'node:https';
 import { checkout, readNote, status, sync } from './markdown.mjs';
-import { checkedText, Fault, isSelection } from './store.mjs';
+import { checkedText, checkedTitle, Fault, isSelection } from './store.mjs';
 
 function check(ok, code = 'invalid') {
   if (!ok) throw new Fault(400, code);
@@ -83,7 +83,7 @@ export async function run(client, args, confirmation, source) {
     const { revision, members } = remote;
     const current = checkedText(remote.text);
     if (current === text) return { id, revision, direction: 'current' };
-    const pending = approve({ op, origin, account, device, id, kind, members, revision, current, text });
+    const pending = approve({ op, origin, account, device, id, kind, title: remote.title, members, revision, current, text });
     if (pending) return pending;
     const backup = target + '.previous-' + randomUUID() + '.json';
     writeNew(backup, { origin, account, id, kind, revision, text: current });
@@ -100,7 +100,7 @@ export async function run(client, args, confirmation, source) {
     writeNew(member, { origin, account, id, kind, revision, text: checkedText(text) });
     return call({ op: 'received', id, revision });
   }
-  check(['push', 'share', 'delete', 'revoke'].includes(op) && target, 'unknown-command');
+  check(['push', 'name', 'share', 'delete', 'revoke'].includes(op) && target, 'unknown-command');
   const { account, device } = await call({ op: 'devices' });
   const preview = { origin, account, device, op };
   let body;
@@ -118,6 +118,7 @@ export async function run(client, args, confirmation, source) {
       check(remote.role !== 'viewer', 'forbidden');
       check(remote.revision === revision && remote.kind === kind, 'conflict');
       preview.owner = remote.owner;
+      preview.title = remote.title;
       preview.visibility = remote.members ?? 'Owner and existing project members';
     } else {
       preview.visibility = 'Private to this account';
@@ -127,13 +128,17 @@ export async function run(client, args, confirmation, source) {
   } else {
     const current = await call({ op: 'inspect', id: target });
     check(current.role === 'owner', 'forbidden');
-    const { revision, kind, text, members } = current;
+    const { revision, kind, text, title, members } = current;
     body = { op, id: target, revision };
     if (op === 'share') {
       check(kind === 'project' && member && ['viewer','editor','remove'].includes(role), 'project-role-required');
-      Object.assign(body, { member, role });
+      Object.assign(body, { member, role, title });
+    } else if (op === 'name') {
+      check(args.length === 2 || (args.length === 3 && member === '--clear'));
+      body.nextTitle = member === '--clear' ? null : checkedTitle(source);
+      check(body.nextTitle !== title, 'unchanged');
     }
-    Object.assign(preview, body, { kind, text, members });
+    Object.assign(preview, body, { kind, text, title, members });
   }
   return approve(preview) ?? call(body);
 }
@@ -149,7 +154,12 @@ if (import.meta.main) {
     } else {
       const confirm = args.at(-1)?.startsWith('--confirm=') ? args.pop().slice(10) : null;
       const client = connect(process.env.OPENGLANCE_SYNC_URL, process.env.OPENGLANCE_SYNC_TOKEN);
-      const source = args[0] === 'refresh' ? JSON.parse(readFileSync(0, 'utf8')) : undefined;
+      let source;
+      if (args[0] === 'refresh') source = JSON.parse(readFileSync(0, 'utf8'));
+      if (args[0] === 'name' && args.length === 2) {
+        check(!process.stdin.isTTY, 'pipe-one-name-or-use-clear');
+        source = readFileSync(0, 'utf8');
+      }
       console.log(JSON.stringify(await run(client, args, confirm, source), null, 2));
     }
   } catch (error) {
