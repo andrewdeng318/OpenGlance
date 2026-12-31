@@ -126,7 +126,7 @@ export async function savedChapters(
             </div>`}
           </div>`;
         }).join('')}</div>`
-      : `<p class="muted-small">${tr('尚未生成章节。纯本机按发言间隔拆分，不调用云端模型，不修改原转写。', 'No chapters yet. Generated locally from pacing without calling any model or changing transcripts.')}</p>`;
+      : `<p class="muted-small">${tr('尚未生成章节。根据话题变化和停顿在本机分段，不调用模型，不修改原转写。', 'No chapters yet. Topic changes and pauses are detected locally without a model or changes to the transcript.')}</p>`;
 
     host.innerHTML = `<section class="card meeting-chapters">
       <div class="card-header">
@@ -154,7 +154,7 @@ export async function savedChapters(
         };
         return;
       }
-      void runEdit({ kind: 'generate' }, tr('已按发言间隔生成本地章节。', 'Generated local chapters from pacing.'));
+      void runEdit({ kind: 'generate' }, tr('已在本机生成主题章节。', 'Generated topic chapters locally.'));
     };
 
     const addBtn = host.querySelector<HTMLButtonElement>('[data-chapter-add]');

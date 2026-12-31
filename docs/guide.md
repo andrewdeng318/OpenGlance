@@ -230,6 +230,6 @@ Use `pnpm tauri dev` to run a development build. The [desktop workflow](../.gith
 
 ## Topic chapters
 
-Open an ended meeting with a saved structured transcript. Choose **Generate chapters** to group turns locally by pauses or, for continuous speech, by length. The title and short excerpt come from the opening turns. Use **Edit** to rename a chapter or change its first and last turns. Click the time to find the transcript and seek retained audio when available. A recording is optional.
+Open an ended meeting with a saved structured transcript. Choose **Generate chapters** to split the transcript locally at long pauses, English or Chinese agenda cues and changes in repeated topic words. Continuous speech with no clear changes falls back to length. Titles use words from the discussion. The short excerpt pairs the opening with a closing turn so you can check what changed. The rules can miss a topic or split one too early. Use **Edit** to rename a chapter or change its first and last turns. Click the time to find the transcript and seek retained audio when available. A recording is optional.
 
 Generating, adding or editing chapters requires **Save transcripts** and **Save answers**. Existing chapters remain readable and removable when either setting is off. Regenerating replaces all chapter edits after a second click. Separate highlights, the transcript and the recording stay intact. Chapters stay local and are removed with the meeting.

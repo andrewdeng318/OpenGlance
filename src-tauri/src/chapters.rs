@@ -1,11 +1,13 @@
 // Topic chapters stay local and separate from transcripts, audio, review fingerprints and exports.
 use crate::{
+    ai::live_cues::topic_terms,
     archive::{self, SavedDetail},
     context,
     state::{AppState, SessionRecord, Settings, TranscriptSegment},
 };
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::BTreeSet,
     fs,
     path::{Path, PathBuf},
     sync::Arc,
@@ -99,13 +101,55 @@ fn compact_line(text: &str, max_chars: usize) -> String {
     }
 }
 
+fn agenda_subject(text: &str) -> Option<&str> {
+    let text = text.trim();
+    [
+        "moving on to ",
+        "let's move on to ",
+        "next topic",
+        "next item",
+        "turning to ",
+        "下一个议题",
+        "下一个话题",
+        "下一项",
+        "接下来讨论",
+        "我们再来看",
+    ]
+    .iter()
+    .find_map(|prefix| {
+        let head = text.get(..prefix.len())?;
+        if !head.eq_ignore_ascii_case(prefix) {
+            return None;
+        }
+        let subject = text[prefix.len()..].trim_start_matches([' ', ':', '：', ',', '，', '、']);
+        (!subject.is_empty()).then_some(subject)
+    })
+}
+
+// Require a recurring term on both sides. A single unrelated turn is not a new topic.
+fn changed_subject(window: &[BTreeSet<String>]) -> bool {
+    let [a, b, c, d] = window else { return false };
+    b.is_disjoint(c)
+        && a.intersection(b).any(|term| !d.contains(term))
+        && c.intersection(d).any(|term| !a.contains(term))
+}
+
 fn generate_from_segments(segments: &[TranscriptSegment]) -> Vec<Chapter> {
     if segments.is_empty() {
         return Vec::new();
     }
+    let terms: Vec<_> = segments
+        .iter()
+        .map(|turn| topic_terms(&compact_line(&turn.text, 240)))
+        .collect();
     let mut starts = vec![0usize];
     for idx in 1..segments.len() {
-        if (segments[idx].timestamp - segments[idx - 1].timestamp).num_seconds() >= GAP_SPLIT_SECS {
+        let pause =
+            (segments[idx].timestamp - segments[idx - 1].timestamp).num_seconds() >= GAP_SPLIT_SECS;
+        let shift = idx >= starts.last().unwrap() + 2
+            && idx + 1 < segments.len()
+            && changed_subject(&terms[idx - 2..idx + 2]);
+        if pause || shift || agenda_subject(&segments[idx].text).is_some() {
             starts.push(idx);
         }
     }
@@ -127,23 +171,28 @@ fn generate_from_segments(segments: &[TranscriptSegment]) -> Vec<Chapter> {
                 .map(|&next| next.saturating_sub(1))
                 .unwrap_or(segments.len() - 1)
                 .max(start_idx);
-            let lead = segments[start_idx].text.trim();
-            let title = if lead.is_empty() {
+            let lead_idx = (start_idx..=end_idx)
+                .find(|&idx| !terms[idx].is_empty())
+                .unwrap_or(start_idx);
+            let lead = segments[lead_idx].text.trim();
+            let subject = agenda_subject(lead).unwrap_or(lead);
+            let title = if subject.is_empty() {
                 format!("Chapter {}", i + 1)
             } else {
-                compact_line(lead, 42)
+                compact_line(subject, 42)
             };
-            let summary_source = segments[start_idx..=end_idx]
-                .iter()
-                .map(|s| s.text.trim())
-                .filter(|t| !t.is_empty())
-                .take(2)
-                .collect::<Vec<_>>()
-                .join(" · ");
+            let mut summary = compact_line(lead, 78);
+            if let Some(last) = (lead_idx + 1..=end_idx)
+                .rev()
+                .find(|&idx| !terms[idx].is_empty() && segments[idx].text.trim() != lead)
+            {
+                summary.push_str(" · ");
+                summary.push_str(&compact_line(&segments[last].text, 78));
+            }
             Chapter {
                 id: Uuid::new_v4(),
                 title,
-                summary: compact_line(&summary_source, 160),
+                summary,
                 start_segment_id: segments[start_idx].segment_id.clone(),
                 end_segment_id: segments[end_idx].segment_id.clone(),
             }
@@ -390,6 +439,50 @@ mod tests {
         assert_eq!(chapters[0].end_segment_id, "s2");
         assert_eq!(chapters[1].start_segment_id, "s3");
         assert_eq!(chapters[1].end_segment_id, "s4");
+    }
+
+    #[test]
+    fn uninterrupted_topics_have_grounded_titles_and_closing_excerpts() {
+        for (lines, title) in [
+            (
+                [
+                    "Launch schedule",
+                    "Launch is Friday",
+                    "Cloud budget",
+                    "Budget cap approved",
+                ],
+                "Cloud budget",
+            ),
+            (
+                ["发布排期", "周五发布", "云端预算", "预算上限已确认"],
+                "云端预算",
+            ),
+            (
+                [
+                    "Rollout",
+                    "Friday",
+                    "Moving on to vendor costs",
+                    "Invoice due Friday",
+                ],
+                "vendor costs",
+            ),
+            (
+                ["排期", "周五", "接下来讨论：供应商费用", "发票周五到期"],
+                "供应商费用",
+            ),
+        ] {
+            let turns: Vec<_> = lines
+                .iter()
+                .enumerate()
+                .map(|(i, line)| seg(&i.to_string(), line, "2026-12-30T09:00:00Z"))
+                .collect();
+            let chapters = generate_from_segments(&turns);
+            assert_eq!(chapters.len(), 2, "{lines:?}");
+            assert_eq!(chapters[0].end_segment_id, "1");
+            assert_eq!(chapters[1].start_segment_id, "2");
+            assert_eq!(chapters[1].title, title);
+            assert!(chapters[1].summary.ends_with(lines[3]));
+        }
     }
 
     #[test]

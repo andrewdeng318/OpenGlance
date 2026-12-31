@@ -260,7 +260,7 @@ fn cjk_noise_bigram(bigram: &str) -> bool {
     )
 }
 
-fn topic_terms(text: &str) -> BTreeSet<String> {
+pub(crate) fn topic_terms(text: &str) -> BTreeSet<String> {
     let lower = text.to_lowercase();
     let mut out = BTreeSet::new();
     let mut word = String::new();
