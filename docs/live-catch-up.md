@@ -51,9 +51,15 @@ The list shows up to 12 labels in order of most recent match. Identical labels s
 
 ## Wrap up a call
 
-With **Transcript** enabled, type `/wrapup` or `/收尾` before ending a call or while paused. Review possible decisions, commitments, risks and questions that may still need an answer together. Each matching section includes up to three original excerpts with times and speakers or channels. Try `/wrapup @Sam Lee: budget` for one speaker and topic, or `/收尾 试点` for a topic alone.
+With **Transcript** enabled, type `/wrapup` or `/收尾` before ending a call or while paused. Review possible decisions, commitments, follow-up requests, risks and questions that may still need an answer together. Each matching section includes up to three original excerpts with times and speakers or channels. Try `/wrapup @Sam Lee: budget` for one speaker and topic, or `/收尾 试点` for a topic alone.
 
 This local check uses the same transcript window and saving rules as `/recall`. The [reply check](#check-for-missed-questions) skips up to two short pauses. Missing sections mean the rules found no matches. Verify the original statements and later changes. No model, attached documents or other meetings are involved. The check leaves the recap and action list unchanged.
+
+## Find follow-up requests
+
+With **Transcript** enabled, enter `/requests` or `/查请求` during a call or while paused. Try `/requests @Sam Lee: quote` or `/查请求 @李明：报价` to filter by the confirmed speaker who asked and by topic. Check up to three original excerpts with their times. The same commands work in [a saved transcript](guide.md#search-this-transcript).
+
+“Could you send the quote by Friday?” remains a request even if someone answers. “I’ll send it tomorrow” can appear separately under [commitments](#check-spoken-commitments). Review the reply before treating the work as assigned. The local search recognizes common English and Chinese phrases and can miss indirect requests. It uses the transcript window and retention rules of `/recall`. No model runs and no action is created.
 
 ## Find risks and objections
 

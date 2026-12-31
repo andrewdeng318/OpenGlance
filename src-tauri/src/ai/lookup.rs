@@ -17,6 +17,7 @@ pub(crate) enum Speech {
     Questions,
     Replies,
     Unanswered,
+    Requests,
     Promises,
     Decisions,
     Risks,
@@ -34,6 +35,7 @@ pub(crate) fn topic(question: &str) -> Option<Query<'_>> {
         ("unanswered", "查漏答"),
         ("wrapup", "收尾"),
         ("risks", "查风险"),
+        ("requests", "查请求"),
         ("promises", "查承诺"),
         ("decisions", "查决定"),
         ("decisions", "查决策"),
@@ -62,6 +64,7 @@ pub(crate) fn topic(question: &str) -> Option<Query<'_>> {
             "questions" => Query::Transcript(text, Speech::Questions),
             "replies" => Query::Transcript(text, Speech::Replies),
             "unanswered" => Query::Transcript(text, Speech::Unanswered),
+            "requests" => Query::Transcript(text, Speech::Requests),
             "promises" => Query::Transcript(text, Speech::Promises),
             "decisions" => Query::Transcript(text, Speech::Decisions),
             _ => Query::Transcript(text, Speech::Any),
@@ -93,6 +96,8 @@ impl Speech {
             (Self::Unanswered, false) => {
                 Some("Possibly unanswered. Up to two brief pauses were skipped. Verify later replies.")
             }
+            (Self::Requests, true) => Some("可能的跟进请求。发言人是提出请求的人，请核对后续是否有人接手。"),
+            (Self::Requests, false) => Some("Possible requests. The speaker made the request. Check who accepted it."),
             (Self::Promises, true) => Some("可能的承诺，请核对原话和后续变更。"),
             (Self::Promises, false) => {
                 Some("Possible commitments. Check the original turns and any later changes.")
@@ -198,12 +203,16 @@ pub(super) fn promise(text: &str) -> bool {
         .any(|part| promise_clause(part.trim()))
 }
 
-fn promise_clause(clause: &str) -> bool {
+fn work_verb(words: &str) -> bool {
     const VERBS: &[&str] = &[
         "send", "share", "deliver", "prepare", "draft", "write", "review", "check", "confirm",
         "update", "finish", "schedule", "arrange", "follow", "handle", "take", "submit", "contact",
-        "test", "fix",
+        "test", "fix", "email", "provide", "upload",
     ];
+    words.split_whitespace().next().is_some_and(|verb| VERBS.contains(&verb))
+}
+
+fn promise_clause(clause: &str) -> bool {
     for prefix in [
         "i will ",
         "i'll ",
@@ -213,10 +222,7 @@ fn promise_clause(clause: &str) -> bool {
         "we commit to ",
     ] {
         if let Some(rest) = clause.strip_prefix(prefix) {
-            return rest
-                .split_whitespace()
-                .next()
-                .is_some_and(|verb| VERBS.contains(&verb));
+            return work_verb(rest);
         }
     }
     let Some(rest) = [
@@ -233,21 +239,51 @@ fn promise_clause(clause: &str) -> bool {
     .find_map(|prefix| clause.strip_prefix(prefix)) else {
         return false;
     };
+    chinese_work(rest, clause.starts_with("我负责"))
+}
+
+fn chinese_work(rest: &str, responsible: bool) -> bool {
     if rest.is_empty()
-        || ["不", "没法", "无法", "可能", "取消", "如果"]
+        || ["不", "没法", "无法", "可能", "取消", "如果", "无需", "勿", "别再", "先别"]
             .iter()
             .any(|w| rest.contains(w))
     {
         return false;
     }
-    clause.starts_with("我负责")
+    responsible
         || rest.starts_with('发')
         || [
             "负责", "跟进", "发送", "发给", "发出", "提供", "分享", "提交", "交付", "准备", "整理",
-            "核对", "确认", "更新", "完成", "安排", "联系", "测试", "修复",
+            "核对", "确认", "更新", "完成", "安排", "联系", "测试", "修复", "发我", "发报价", "发一下", "上传",
         ]
         .iter()
         .any(|w| rest.contains(w))
+}
+
+// A request is evidence of what was asked, even if the next speaker declined.
+fn work_request(text: &str) -> bool {
+    let lower = super::question_key(text);
+    if super::small_talk(&lower) {
+        return false;
+    }
+    lower.split(['.', '。', '!', '！', '?', '？', ';', '；', ',', '，']).any(|part| {
+        let clause = part.trim();
+        if let Some(rest) = ["please ", "can you ", "could you ", "would you ", "will you "]
+            .iter().find_map(|prefix| clause.strip_prefix(prefix))
+        {
+            let words = rest.strip_prefix("please ").unwrap_or(rest);
+            return work_verb(words)
+                && !matches!(words, "share your screen" | "check your microphone" | "test your mic");
+        }
+        let Some(rest) = ["麻烦", "请", "能不能", "能否", "可以帮", "能帮"]
+            .iter().find_map(|prefix| clause.strip_prefix(prefix))
+        else {
+            return false;
+        };
+        !rest.starts_with('问')
+            && !["别", "屏幕", "麦克风"].iter().any(|word| rest.contains(word))
+            && chinese_work(rest, false)
+    })
 }
 
 #[derive(Clone)]
@@ -339,10 +375,14 @@ pub(crate) fn rank_speech<'a>(
     for (category, en, cn) in [
         (Speech::Decisions, "Possible decisions", "可能的决定"),
         (Speech::Promises, "Possible commitments", "可能的承诺"),
+        (Speech::Requests, "Possible requests", "可能的跟进请求"),
         (Speech::Risks, "Possible risks or objections", "可能的风险或异议"),
         (Speech::Unanswered, "Possibly unanswered", "可能漏答的问题"),
     ] {
-        let hits = rank_category(query, category, rows.clone(), zh);
+        let mut hits = rank_category(query, category, rows.clone(), zh);
+        if category == Speech::Unanswered {
+            hits.retain(|quote| !results.contains(quote));
+        }
         if !hits.is_empty() {
             results.push(if zh { cn } else { en }.to_owned());
             results.extend(hits);
@@ -428,7 +468,7 @@ fn rank_category<'a>(
     let mut replies = ReplyWindow::default();
     let paired = matches!(kind, Speech::Replies | Speech::Unanswered);
     let questions = kind == Speech::Questions || paired;
-    let matches = question_turns(rows, questions).filter_map(|(row, opener, question)| {
+    let matches = question_turns(rows, questions || kind == Speech::Requests).filter_map(|(row, opener, question)| {
         let Turn { label, reference, text, .. } = row;
         let reply = if paired {
             replies.observe(reference.clone(), text)
@@ -446,7 +486,8 @@ fn rank_category<'a>(
         {
             return None;
         }
-        if (kind == Speech::Promises && !promise(text))
+        if (kind == Speech::Requests && !work_request(&question))
+            || (kind == Speech::Promises && !promise(text))
             || (kind == Speech::Decisions && !decision(text))
             || (kind == Speech::Risks && !super::live_cues::spoken_risk(text))
         {
@@ -971,6 +1012,37 @@ mod tests {
             scoped.content.contains("I’ll send") && scoped.content.contains("Who will approve")
         );
         assert!(!scoped.content.contains("Possible decisions") && !scoped.content.contains("反馈"));
+
+        let call = guard.current_session.as_mut().unwrap();
+        for (sec, words) in [
+            (180, "Could you send the quote by Friday?"),
+            (182, "I’ll send it tomorrow."),
+            (185, "麻烦你整理试点反馈。"),
+            (187, "Please do not send a quote."),
+            (189, "请不要发我旧版。"),
+            (190, "请周五发报价单。"),
+        ] {
+            let mut row = call.segments[0].clone();
+            row.segment_id = sec.to_string();
+            row.timestamp = call.started_at + chrono::Duration::seconds(sec);
+            row.text = words.into();
+            call.speaker_names.insert(row.segment_id.clone(), "Rae".into());
+            call.segments.push(row);
+        }
+        guard.ai_status = AiRequestStatus::Completed;
+        guard.active_request_id = None;
+        let ReserveResult::Local(_, requests) = request(&mut guard, "/requests", true) else {
+            panic!("requests must stay local");
+        };
+        assert!(requests.quotes_transcript && requests.content.contains("00:03:00 · Rae"));
+        assert!(requests.content.contains("麻烦你整理") && requests.content.contains("send the quote"));
+        assert!(requests.content.contains("请周五发报价单"));
+        assert!(!requests.content.contains("not send") && !requests.content.contains("请不要"));
+        assert!(!requests.content.contains("hear me") && !requests.content.contains("I’ll send"));
+        let query = "／查请求 ＠Rae：试点";
+        let (_, scoped) = answer(&guard, query, topic(query).unwrap(), true).unwrap();
+        assert!(scoped.content.contains("整理试点") && !scoped.content.contains("quote"));
+        assert!(answer(&guard, query, topic(query).unwrap(), false).is_err());
 
         guard.current_session = Some(SessionRecord::new(ModelMode::Cloud));
         let query = "/speakers";

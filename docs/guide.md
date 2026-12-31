@@ -112,7 +112,9 @@ Use `/speakers` or `/发言人 预算` to [find who spoke about a topic](live-ca
 
 In **Ask about this meeting**, select **Transcript only** or the option including the transcript. Enter `/recall pilot budget` or `/查发言 试点预算`. The search checks only this saved transcript and returns up to three excerpts. JSON results link to the original turn. OpenGlance Markdown results include the printed UTC time and a reference such as [T2] for the second timestamped turn. The same numbering applies to new transcript-based answers and recaps. With topic chapters available, select a reference to jump to its line. Verify names and wording against the source.
 
-Use `/wrapup` or `/收尾` for a [local wrap-up](live-catch-up.md#wrap-up-a-call) with up to three excerpts each for decisions, commitments, risks and potentially unanswered questions. Try `/wrapup @Sam Lee: pilot` to narrow the results. Check the cited turns in the saved transcript. A later response may have answered a question.
+Use `/wrapup` or `/收尾` for a [local wrap-up](live-catch-up.md#wrap-up-a-call) with up to three excerpts each for decisions, commitments, follow-up requests, risks and potentially unanswered questions. Try `/wrapup @Sam Lee: pilot` to narrow the results. Check the cited turns in the saved transcript. A later response may have answered a question.
+
+Use `/requests` or `/查请求` to [find follow-up requests](live-catch-up.md#find-follow-up-requests) even if someone replied. Try `/requests @Sam Lee: quote` to review what Sam asked for. Check the original turn and the reply before assigning work.
 
 Use `/risks` or `/查风险` to [find risks and objections](live-catch-up.md#find-risks-and-objections). For example, enter `/risks @Sam Lee: pilot` to check what Sam said about the pilot. Follow the turn reference to see whether anyone resolved the concern.
 

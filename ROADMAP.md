@@ -22,6 +22,8 @@ Try a call with synthetic audio on a Mac. Can you record both sides without shar
 
 [#180](https://github.com/andrewdeng318/OpenGlance/issues/180) · [Find who spoke about a topic](docs/live-catch-up.md#find-who-spoke-about-a-topic) in the current call or [one saved transcript](docs/guide.md#search-this-transcript). Group matching turns by confirmed label and check a recent quote for each.
 
+[#189](https://github.com/andrewdeng318/OpenGlance/issues/189) · [Find spoken follow-up requests](docs/live-catch-up.md#find-follow-up-requests) by speaker or topic during a call or [in a saved transcript](docs/guide.md#search-this-transcript). Keep them separate from offers to do the work.
+
 [#176](https://github.com/andrewdeng318/OpenGlance/issues/176) · [Find risks and objections](docs/live-catch-up.md#find-risks-and-objections) in a live or [saved meeting](docs/guide.md#search-this-transcript). Use `/risks` to check a customer concern by speaker and topic even after a hint expires.
 
 [#167](https://github.com/andrewdeng318/OpenGlance/issues/167) · [Wrap up a call](docs/live-catch-up.md#wrap-up-a-call) or [check a saved meeting](docs/guide.md#search-this-transcript) with `/wrapup`. Review cited decisions, offers, risks and possibly unanswered questions together on this device.
