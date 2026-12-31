@@ -327,7 +327,11 @@ fn read_draft_file(path: &Path) -> Result<DraftFile, String> {
     let raw = fs::read_to_string(path).map_err(|err| format!("Failed to read draft: {err}"))?;
     let draft: DraftFile =
         serde_json::from_str(&raw).map_err(|err| format!("Invalid draft file: {err}"))?;
-    if !archive::valid_id(&draft.session_id) || draft.session.session_id != draft.session_id {
+    if !archive::valid_id(&draft.session_id)
+        || draft.session.session_id != draft.session_id
+        || path.file_stem().and_then(|s| s.to_str()) != Some(draft.session_id.as_str())
+        || draft.started_at != draft.session.started_at
+    {
         return Err("Invalid draft session ID.".into());
     }
     Ok(draft)
@@ -430,9 +434,7 @@ pub fn recover_in_dir(
         }
     }
 
-    let empty_blobs = std::collections::HashMap::new();
-    let (mut outcome, _) =
-        archive::persist_session_in_dir(sessions_dir, &record, &effective, &empty_blobs);
+    let mut outcome = archive::persist_checkpoint(sessions_dir, &record, &effective, draft.checkpointed_at);
     if outcome.status != ArchiveStatus::Failed {
         if let Some((series_id, title)) = &draft.series_link {
             let linked = series::link_saved(sessions_dir, *series_id, &record.session_id, title);
@@ -908,6 +910,79 @@ mod tests {
         assert!(md.contains("Cancelled") && !md.contains("Synthetic review point"));
         assert!(list_in_dir(&drafts, None).is_empty());
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn recovery_protects_newer_saves_but_keeps_later_turns_after_a_manual_save() {
+        let root = temp_root("manual-save");
+        let sessions = root.join("sessions");
+        let drafts = root.join("drafts");
+        fs::create_dir_all(&sessions).unwrap();
+        let settings = Settings { export_json: true, export_markdown: true, ..Settings::default() };
+
+        for json in [true, false] {
+            let mut rec = synthetic_session();
+            let id = rec.session_id.clone();
+            let before = Utc::now() - chrono::Duration::seconds(2);
+            checkpoint_in_dir(&drafts, &rec, &settings, None, None, &[], false, before).unwrap();
+
+            // The app exits after writing a single format but before clearing the draft.
+            rec.answers[0].content = "Updated before saving.".into();
+            let single = Settings { export_json: json, export_markdown: !json, ..settings.clone() };
+            let (saved, _) = archive::persist_session_in_dir(&sessions, &rec, &single, &Default::default());
+            let file = saved.local_path.unwrap();
+            let original = fs::read(&file).unwrap();
+            let result = recover_in_dir(&sessions, &drafts, &id, &settings, None).unwrap();
+            assert_eq!(result.status, ArchiveStatus::Failed);
+            assert_eq!(result.local_write_error.as_deref(), Some("archive_conflict"));
+            assert_eq!(fs::read(&file).unwrap(), original);
+            assert!(preview_in_dir(&drafts, &id, None).is_ok());
+
+            // A genuine later checkpoint can still update this same meeting.
+            rec.segments.push(TranscriptSegment {
+                segment_id: "seg-2".into(),
+                text: "Later turn.".into(),
+                ..rec.segments[0].clone()
+            });
+            let after = Utc::now() + chrono::Duration::seconds(2);
+            checkpoint_in_dir(&drafts, &rec, &settings, None, None, &[], false, after).unwrap();
+            let recovered = recover_in_dir(&sessions, &drafts, &id, &settings, None).unwrap();
+            assert_eq!(recovered.status, ArchiveStatus::Saved);
+            let archive::SavedDetail::Json(data) = archive::read_session_in_dir(&sessions, &id).unwrap()
+                else { panic!("expected structured meeting") };
+            assert_eq!(data.segments[1].text, "Later turn.");
+            assert_eq!(data.answers[0].content, rec.answers[0].content);
+            assert!(list_in_dir(&drafts, None).is_empty());
+        }
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn recovery_leaves_newer_private_notes_and_the_draft_intact() {
+        let root = temp_root("newer-notes");
+        let sessions = root.join("sessions");
+        let drafts = root.join("drafts");
+        fs::create_dir_all(&sessions).unwrap();
+        let mut rec = synthetic_session();
+        let id = rec.session_id.clone();
+        let settings = Settings::default();
+        let before = Utc::now() - chrono::Duration::seconds(2);
+        let mut note = serde_json::json!({
+            "id": Uuid::new_v4(), "at": before, "segmentId": "seg-1",
+            "text": "First note", "star": true, "included": false
+        });
+        rec.annotations.push(serde_json::from_value(note.clone()).unwrap());
+        checkpoint_in_dir(&drafts, &rec, &settings, None, None, &[], false, before).unwrap();
+        note["text"] = "Edited note".into();
+        annotations::save(&sessions, &id, &[serde_json::from_value(note).unwrap()]).unwrap();
+        let file = sessions.join(format!("{id}.annotations"));
+        let original = fs::read(&file).unwrap();
+        let result = recover_in_dir(&sessions, &drafts, &id, &settings, None).unwrap();
+        assert_eq!(result.local_write_error.as_deref(), Some("archive_conflict"));
+        assert_eq!(fs::read(file).unwrap(), original);
+        assert!(archive::read_session_in_dir(&sessions, &id).is_err());
+        assert_eq!(preview_in_dir(&drafts, &id, None).unwrap().annotations.len(), 1);
+        let _ = fs::remove_dir_all(root);
     }
 
     #[test]
