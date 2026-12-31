@@ -83,6 +83,10 @@ To find the original notes behind a tracked action, enter `owner:"Alex Lee" stat
 
 Only approved open mentions linked to the matching actions qualify. A repeated note in an unrelated meeting stays out, as do closed actions and links awaiting repair. Open **Actions** for current owner, date and blocker details. The filter does not add those fields to a local model question. If an action changes, reopen the search to refresh its links.
 
+Find upcoming work with `due:today`, `due:tomorrow`, `due:this-week`, `due:next-week` or `due:2027-01-15`. For example, use `owner:"Alex Lee" due:next-week status:blocked pilot` or `负责人:李明 截止:下周 状态:受阻 试点`. Weeks run from Monday through Sunday in local time, including earlier days of the current week. Undated and completed actions stay out. Combine `meeting:2026-12-08 due:2027-01-15` to find work discussed on December 8 and due on January 15.
+
+With **Auto-suggest** on, ask “What's due this week?” or “明天有哪些任务到期？” to see the original notes. Your search and question narrow the results together. Only the question you type and the selected evidence go to the local model if you choose to ask. It cannot see a due date stored only in **Actions**. Check that date there before sharing an answer.
+
 To check the approved project state, search for `status:open`, `status:current` or `status:conflicting`. The Chinese equivalents are `状态:待办`, `状态:决定` and `状态:分歧`. Add a topic or meeting filter, such as `status:open budget` or `status:current last meeting`. These filters show the current status of original notes from those meetings. They do not reconstruct a past version of the brief.
 
 With **Auto-suggest** enabled, ask “What is still open?”, “What are our current decisions?”, “What are the unresolved disagreements?” or “还有哪些待办？” to see matching evidence before submitting. Only approved mentions qualify. Closed occurrences, deferred sources, project files and notes awaiting review stay out. A completed task can still appear in a regular text search. Clear the status filter or turn off automatic suggestions for a broader search.

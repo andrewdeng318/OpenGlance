@@ -10,6 +10,15 @@ function localDay(date: Date) {
   return date.getFullYear() * 10000 + (date.getMonth() + 1) * 100 + date.getDate();
 }
 
+function localWeek(now: Date, offset: number) {
+  const date = new Date(now);
+  date.setDate(date.getDate() - (date.getDay() + 6) % 7 + 7 * offset);
+  const monday = localDay(date);
+  date.setDate(date.getDate() + 6);
+  const sunday = localDay(date);
+  return (day: number) => day >= monday && day <= sunday;
+}
+
 function parse(text: string, now: Date) {
   const date = dated.exec(text);
   if (date) {
@@ -17,12 +26,8 @@ function parse(text: string, now: Date) {
     return { rest: text.replace(date[0], ' '), matches: (d: Date) => localDay(d) === year * 10000 + month * 100 + day };
   }
   if (lastWeek.test(text)) {
-    const monday = new Date(now);
-    monday.setDate(now.getDate() - (now.getDay() + 6) % 7);
-    const end = localDay(monday);
-    monday.setDate(monday.getDate() - 7);
-    const start = localDay(monday);
-    return { rest: text.replace(lastWeek, ' '), matches: (d: Date) => localDay(d) >= start && localDay(d) < end };
+    const previous = localWeek(now, -1);
+    return { rest: text.replace(lastWeek, ' '), matches: (d: Date) => previous(localDay(d)) };
   }
   if (latest.test(text)) {
     return { rest: text.replace(latest, ' '), matches: (_: Date, last: boolean) => last };
@@ -47,6 +52,9 @@ function byStatus(text: string, ask: boolean) {
   const subject = value.replace(/[?？。!！.]+$/u, '').trim()
     .replace(/\s+(?:in|from|at)(?: the)?$/iu, '').replace(/^的/u, '')
     .replace(/^(?:what (?:are|is)|what['’]s|list|show(?: me)?) (?:the |our )?|^(?:现在)?(?:还)?(?:有哪些|有什么|列出|查看)/iu, '');
+  const due = /^(?:(?:which|what) (?:tasks|actions|commitments|action items) are )?due (today|tomorrow|this week|next week)$/iu.exec(subject)
+    ?? /^(今天|明天|本周|这周|下周)(?:有哪些|有什么|哪些)?(?:任务|待办|行动项)?(?:到期|截止)(?:的(?:任务|待办|行动项))?$/u.exec(subject);
+  if (due) return {status:'open' as const, rest:'', due:due[1]};
   if (/^(?:still open|(?:open|outstanding) (?:tasks|actions|commitments|action items)|待办(?:事项)?|未完成的任务)$/iu.test(subject)) {
     return {status:'open' as const, rest:''};
   }
@@ -58,28 +66,46 @@ function byStatus(text: string, ask: boolean) {
   }
 }
 
-// Search actions locally. The question is never interpreted as a request for private fields.
-function actionFilter(text: string, board: ActionBoard | undefined, now: Date) {
+// Compare saved calendar dates without converting a deadline into a UTC timestamp.
+function deadline(value: string, now: Date) {
+  if (/^(?:this[- ]week|本周|这周)$/iu.test(value)) return localWeek(now, 0);
+  if (/^(?:next[- ]week|下周)$/iu.test(value)) return localWeek(now, 1);
+  const date = new Date(now);
+  if (/^(?:tomorrow|明天)$/iu.test(value)) date.setDate(date.getDate() + 1);
+  const day = /^\d/u.test(value) ? Number(value.replaceAll('-', '')) : localDay(date);
+  return (due: number) => due === day;
+}
+
+// A deadline narrows the original notes. Task fields stay out of the model request.
+function actionFilter(text: string, board: ActionBoard | undefined, now: Date, requestedDue?: string) {
   let rest = text.trim();
   const owner = /^(?:owner|负责人)\s*[:：]\s*(?:"([^"]+)"|([^\s"]+))(?=\s|$)/iu;
   const state = /^(?:status|状态)\s*[:：]\s*(blocked|overdue|受阻|逾期)(?=\s|$)/iu;
+  const due = /^(?:due|截止|到期)\s*[:：]\s*(today|tomorrow|this[- ]week|next[- ]week|今天|明天|本周|这周|下周|\d{4}-\d{2}-\d{2})(?=\s|$)/iu;
+  const deadlines = requestedDue ? [deadline(requestedDue, now)] : [];
   const linked = new Map<string, Set<string>>();
   let name: string | undefined, blocked = false, overdue = false;
   while (rest) {
     const person = owner.exec(rest);
     const match = state.exec(rest);
+    const date = due.exec(rest);
     if (person && name === undefined) name = (person[1] ?? person[2]).trim().toLowerCase();
     else if (match && /^(blocked|受阻)$/iu.test(match[1])) blocked = true;
     else if (match) overdue = true;
+    else if (date) deadlines.push(deadline(date[1], now));
     else break;
-    rest = rest.slice((person ?? match)![0].length).trimStart();
+    rest = rest.slice((person ?? match ?? date)![0].length).trimStart();
   }
-  if (name === undefined && !blocked && !overdue) return;
+  if (name === undefined && !blocked && !overdue && !deadlines.length) return;
   const today = localDay(now);
   for (const action of Object.values(board?.actions ?? {})) {
     if (action.needsRelink || action.status === 'closed' || (blocked && action.status !== 'blocked')) continue;
     if (name !== undefined && (!name || action.owner?.trim().toLowerCase() !== name)) continue;
-    if (overdue && (!action.due || Number(action.due.replaceAll('-', '')) >= today)) continue;
+    if (overdue || deadlines.length) {
+      if (!action.due) continue;
+      const day = Number(action.due.replaceAll('-', ''));
+      if ((overdue && day >= today) || !deadlines.every(matches => matches(day))) continue;
+    }
     for (const key of action.keys) {
       const ids = linked.get(key) ?? new Set<string>();
       for (const id of action.coveredSources[key] ?? []) ids.add(id);
@@ -94,9 +120,9 @@ export function scopedSearch(data: Evidence, filter: string, question: string, n
   const ask = parse(question, now);
   const searchText = search?.rest ?? filter;
   const askText = ask?.rest ?? question;
-  const action = actionFilter(searchText, board?.evidenceRevision === data.revision ? board : undefined, now);
-  const requested = byStatus(action?.rest ?? searchText, false);
   const intent = byStatus(askText, true);
+  const action = actionFilter(searchText, board?.evidenceRevision === data.revision ? board : undefined, now, intent?.due);
+  const requested = byStatus(action?.rest ?? searchText, false);
   const status = action ? 'open' : requested?.status ?? intent?.status;
   const last = data.sources.length - 1;
   const meetings = search || ask ? data.sources.flatMap((s, i) => {

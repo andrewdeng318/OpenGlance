@@ -110,3 +110,35 @@ test('action filters keep only the linked, approved mentions and use the saved o
   board.evidenceRevision = 'old';
   assert.deepEqual(lookup('status:blocked').matches,[]);
 });
+
+test('deadlines select the right approved meeting mentions across a week and year boundary', () => {
+  const project = {revision:'e', sources,
+    items:[{key:'pilot',heading:'Actions',text:'Send pilot budget',sources:['m1','m2','m3','m4']}],
+    approved:{sourceIds:['m1','m2','m3','m4'],labels:{pilot:'open'},openSources:{pilot:['m1','m2','m3','m4']}}};
+  const task = (id,due,status='open',owner='Lee') => ({owner,status,due,keys:['pilot'],coveredSources:{pilot:[id]}});
+  const board = {revision:'tasks',evidenceRevision:'e',actions:{
+    a:task('m1','2026-12-31'), b:task('m2','2027-01-01','blocked'),
+    c:task('m3','2027-01-03','open','Lin'), d:task('m4','2027-01-04'),
+    closed:task('m4','2026-12-31','closed'), undated:task('m4',null),
+  }};
+  const today = new Date(2026,11,31,23,15);
+  const lookup = (filter,q='') => scopedSearch(project,filter,q,today,board);
+  const ids = (filter,q) => lookup(filter,q).matches.flatMap(row => row.sources);
+  assert.deepEqual(ids('due:today'),['m1']);
+  assert.deepEqual(ids('截止：明天 状态:受阻 budget'),['m2']);
+  assert.deepEqual(ids('owner:Lee due:this-week pilot'),['m1','m2']);
+  assert.deepEqual(ids('due:2027-01-03'),['m3']);
+  assert.deepEqual(ids('due:next-week last meeting'),['m4']);
+  assert.deepEqual(ids('meeting:2026-12-07 截止:本周'),['m2']);
+  assert.deepEqual(ids('due:today','What is due next week?'),[]);
+  for (const q of ["What's due this week?",'Which tasks are due this week?','本周有哪些任务到期？','这周有哪些到期的待办？']) {
+    const hit = lookup('',q);
+    assert.equal(hit.actionRevision,'tasks');
+    assert.equal(hit.summary,true);
+    assert.deepEqual(hit.matches.map(row=>[row.number,row.sources]),[[1,['m1','m2','m3']]]);
+  }
+  assert.deepEqual(ids('owner:Lee','下周哪些任务截止？'),['m4']);
+  assert.equal(lookup('','Why is the pilot due tomorrow?').actionRevision,undefined);
+  board.evidenceRevision = 'stale';
+  assert.deepEqual(ids('due:today'),[]);
+});
