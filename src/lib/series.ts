@@ -89,8 +89,7 @@ ${voiceStyles}</style><div id="board"></div><dialog id="popup" aria-labelledby="
     id=key;
     references=[];
     data=loaded;
-    ({ labels, items: draftItems } = data ? reviewDraft(data) : { labels: {}, items: [] });
-    comparisons = {...data?.approved?.comparisons};
+    ({ labels, items: draftItems, comparisons } = data ? reviewDraft(data) : { labels: {}, items: [], comparisons: {} });
     pruneComparisons();
     pairs = data ? decisionPairs(data, labels, comparisons) : [];
     page='brief';
@@ -735,7 +734,7 @@ ${voiceStyles}</style><div id="board"></div><dialog id="popup" aria-labelledby="
         stop.textContent=tr('停止','Stop');stop.dataset.do='stop';
         const result=await seriesApi.suggest(id,data.revision,requestId,local.key);
         if(result.labels.length!==data.items.length)throw new Error('stale');
-        ({ labels, items: draftItems } = reviewDraft(data, result.labels));
+        ({ labels, items: draftItems, comparisons } = reviewDraft(data, result.labels, comparisons));
         pruneComparisons();
         pairs=decisionPairs(data, labels, comparisons, result.similar);
         message=tr('已生成分类建议。请核对后预览更新。','Suggestions ready. Review them before approval.');

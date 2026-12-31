@@ -53,33 +53,59 @@ function quantity(value: string, places: number) {
   return (integer || '0').replace(/^0+(?=\d)/, '') + '.' + fraction.slice(places).replace(/0+$/, '');
 }
 
+// Keep yearless dates and weekdays separate from calendar dates. Never infer the meeting year.
+const monthNames = ['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'];
+const month = /(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?/;
+const day = /(?:0?[1-9]|[12]\d|3[01])(?:st|nd|rd|th)?/;
+const weekdays = ['monday','tuesday','wednesday','thursday','friday','saturday','sunday'];
+const tokens = new RegExp([
+  /(?<year>\d{4})[-/.年](?<month>\d{1,2})[-/.月](?<day>\d{1,2})[日号]?/.source,
+  /(?<cnMonth>\d{1,2})月\s*(?<cnDay>\d{1,2})[日号]/.source,
+  String.raw`\b(?:(?<monthFirst>${month.source})\s+(?<dayLast>${day.source})|(?<dayFirst>${day.source})\s+(?<monthLast>${month.source}))(?:,?\s+(?<enYear>\d{4}))?\b`,
+  String.raw`\b(?<weekday>${weekdays.join('|')})\b`,
+  /(?:星期|周)(?<cnWeekday>[一二三四五六日天])/.source,
+  /(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|\.\d+/.source,
+].join('|'), 'gi');
+
+function calendarValue(g: Record<string, string>) {
+  if (g.weekday) return ['weekday', String(weekdays.indexOf(g.weekday.toLowerCase()))];
+  if (g.cnWeekday) return ['weekday', String('一二三四五六日'.indexOf(g.cnWeekday.replace('天','日')))];
+  const name = g.monthFirst ?? g.monthLast;
+  if (!name && !g.month && !g.cnMonth) return;
+  const monthNumber = name ? monthNames.indexOf(name.slice(0, 3).toLowerCase()) + 1 : Number(g.month ?? g.cnMonth);
+  const dayNumber = parseInt(g.day ?? g.cnDay ?? g.dayFirst ?? g.dayLast, 10);
+  const year = g.year ?? g.enYear;
+  return [year ? 'date' : 'month-day', [year, monthNumber, dayNumber].join('-')];
+}
+
 // Compare only explicit quantities and dates. Keep product codes and all other words literal.
 function comparable(item: Item) {
   const text = claimText(item.text);
   const parts: string[] = [];
   const values: string[] = [];
   let start = 0;
-  const tokens = /(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})日?|(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|\.\d+/g;
   for (const m of text.matchAll(tokens)) {
     const offset = m.index;
     let end = offset + m[0].length;
+    const date = calendarValue(m.groups!);
+    if (date) {
+      if (/[a-z0-9_-]/i.test(text.charAt(offset - 1) + text.charAt(end))) continue;
+      parts.push(text.slice(start, offset).trim(), date[0]);
+      values.push(date[1]);
+      start = end;
+      continue;
+    }
     const left = text.slice(Math.max(0, offset - 12), offset).trimEnd();
     const suffix = text.slice(end, end + 40);
     const right = suffix.trimStart();
     const money = /(?:[$€£¥]|\b(?:USD|EUR|CNY|RMB))$/i.test(left);
     const unit = /^(?:[%元万亿年月日天周秒]|小时|分钟|个月|(?:days?|weeks?|months?|years?|hours?|minutes?|seconds?|USD|EUR|CNY|RMB)\b)/i.test(right);
     const headcount = !/[\w.-]/.test(text.charAt(offset - 1)) && isHeadcount(left, right);
-    const date = m[1] !== undefined;
-    if (!money && !unit && !headcount && !date) continue;
-    if (date && /[a-z0-9_-]/i.test(text.charAt(offset - 1) + text.charAt(end))) continue;
-    parts.push(text.slice(start, offset).trim(), date ? 'date' : 'quantity');
-    if (date) {
-      values.push(m.slice(1).map(Number).join('-'));
-    } else {
-      const scale = money ? /^\s*([kK]\b|万)/.exec(suffix) : /^\s*(万)(?=元)/.exec(suffix);
-      if (scale) end += scale[0].length;
-      values.push(quantity(m[0], scale ? (scale[1] === '万' ? 4 : 3) : 0));
-    }
+    if (!money && !unit && !headcount) continue;
+    parts.push(text.slice(start, offset).trim(), 'quantity');
+    const scale = money ? /^\s*([kK]\b|万)/.exec(suffix) : /^\s*(万)(?=元)/.exec(suffix);
+    if (scale) end += scale[0].length;
+    values.push(quantity(m[0], scale ? (scale[1] === '万' ? 4 : 3) : 0));
     start = end;
   }
   if (!values.length) return;
@@ -87,7 +113,9 @@ function comparable(item: Item) {
   return { pattern: JSON.stringify([item.heading, ...parts]), value: values.join('|') };
 }
 
-export function reviewDraft(data: Evidence, suggested?: Label[]) {
+export function reviewDraft(data: Evidence, suggested?: Label[], choices: Comparisons = data.approved?.comparisons ?? {}) {
+  const comparisons = {...choices};
+  const reserved = new Set(Object.entries(choices).flatMap(([key, choice]) => [key, choice.primary]));
   const labels: Record<string, Label> = {};
   const groups = new Map<string, { items: Item[]; values: Set<string> }>();
   data.items.forEach((item, index) => {
@@ -112,12 +140,19 @@ export function reviewDraft(data: Evidence, suggested?: Label[]) {
     if (values.size < 2 || items.every(item => data.approved?.labels[item.key])) continue;
     const first = items[0].sources[0];
     if (items.every(item => item.sources.every(id => id === first))) continue;
+    // Propose one unchecked change. Respect earlier choices and the flat, cross-meeting
+    // relationships required by the native brief, report and agenda.
+    const primary = items[0];
     for (const item of items) {
+      if (item !== primary && !reserved.has(item.key) && !reserved.has(primary.key) &&
+          (primary.sources.length > 1 || item.sources.some(id => id !== first))) {
+        comparisons[item.key] = {primary:primary.key, mode:'disputed'};
+      }
       labels[item.key] = 'conflicting';
       disputed.add(item);
     }
   }
-  return { labels, items: [...disputed, ...data.items.filter(item => !disputed.has(item))] };
+  return { labels, comparisons, items: [...disputed, ...data.items.filter(item => !disputed.has(item))] };
 }
 
 // Surface pairs for a human decision. Only an explicit choice changes the draft.

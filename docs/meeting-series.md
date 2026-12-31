@@ -22,6 +22,10 @@ Cancel to leave the previous brief untouched. Reviewing a recap does not request
 
 When otherwise matching decisions or action items cite different headcounts, dates, amounts, percentages or durations across meetings, look under **Disputed**. For example, if “Invite 20 desktop users” changes to “Invite 30 desktop users,” open both source links to see which figure the team agreed on. Mark the old plan as superseded and the agreed plan as current. A separate mobile pilot stays in its own group.
 
+For a delivery change, compare “Ship on March 5 [T3]” with “Ship on Mar 12 [T7]”. The draft also recognizes dates such as `5 March 2027`, `2027-03-05` and `3月5日`, plus full English weekdays and Chinese weekdays such as `周五` or `星期五`. Yearless dates compare only with other yearless dates. Weekdays compare as written, without assuming a specific week.
+
+Matching claims with different values from separate meetings can appear as one unchecked update. Expand **Check source** to inspect both recaps. Skip the update to keep the approved decision. Select it and approve to keep the alternatives linked as disputed, so later project reports and calendar suggestions can show both. To settle it instead, mark the old version superseded and the agreed version current before approval.
+
 The comparison runs locally when a draft opens and after local organization. It checks explicit values in matching text under the same heading. Different wording or units can still require manual comparison. A suggestion never changes an approved brief on its own.
 
 For example, if one recap says `Pilot covers two teams [T3]` and another says `Pilot covers 5 teams [T11]`, both appear as disputed. The comparison ignores transcript numbers but keeps the original citations visible. It recognizes common English and Chinese team counts and day counts, dates and budget amounts. Equivalent amounts such as `$50k` and `$50,000` do not trigger a dispute. Disputed changes start unchecked in **Review changes**.
