@@ -1,0 +1,1073 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OpenGlance — 本地优先的开源 macOS AI 智能会议助手</title>
+  <meta name="description" content="A local-first, open-source, bot-free AI meeting assistant for macOS covering team syncs, client calls, technical reviews and interviews." />
+  <link rel="icon" type="image/svg+xml" href="../docs/brand/openglance.svg" />
+  <style>
+    :root {
+      --bg: #f6f8fc;
+      --bg-elevated: #ffffff;
+      --bg-soft: #eef2f9;
+      --text-1: #0f172a;
+      --text-2: #475569;
+      --text-3: #64748b;
+      --border: rgba(15, 23, 42, 0.09);
+      --border-strong: rgba(15, 23, 42, 0.16);
+      --accent: #1d52ba;
+      --accent-2: #0c286d;
+      --teal: #14b8a6;
+      --teal-soft: rgba(20, 184, 166, 0.12);
+      --emerald: #059669;
+      --amber: #b45309;
+      --amber-soft: rgba(245, 158, 11, 0.12);
+      --shadow-sm: 0 2px 8px rgba(12, 40, 109, 0.06);
+      --shadow-lg: 0 28px 70px rgba(12, 40, 109, 0.14);
+      --radius: 18px;
+      --radius-sm: 10px;
+      --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      --font-mono: ui-monospace, "SF Mono", Menlo, monospace;
+      --max: 1120px;
+    }
+
+    html[data-theme="dark"] {
+      --bg: #080d1a;
+      --bg-elevated: #101729;
+      --bg-soft: #162038;
+      --text-1: #f1f5f9;
+      --text-2: #cbd5e1;
+      --text-3: #94a3b8;
+      --border: rgba(148, 163, 184, 0.16);
+      --border-strong: rgba(148, 163, 184, 0.28);
+      --accent: #60a5fa;
+      --accent-2: #2563eb;
+      --teal: #2ee6d6;
+      --teal-soft: rgba(46, 230, 214, 0.12);
+      --emerald: #34d399;
+      --amber: #fbbf24;
+      --amber-soft: rgba(251, 191, 36, 0.12);
+      --shadow-sm: 0 2px 10px rgba(0, 0, 0, 0.35);
+      --shadow-lg: 0 32px 80px rgba(0, 0, 0, 0.58);
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      font-family: var(--font-sans);
+      background:
+        radial-gradient(900px 420px at 8% -4%, rgba(29, 82, 186, 0.12), transparent 65%),
+        radial-gradient(760px 380px at 94% 2%, rgba(46, 230, 214, 0.12), transparent 60%),
+        var(--bg);
+      color: var(--text-1);
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    a { color: inherit; text-decoration: none; }
+    img { max-width: 100%; display: block; }
+    button { font-family: inherit; cursor: pointer; }
+    button:focus-visible, a:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    .container {
+      width: min(var(--max), calc(100% - 40px));
+      margin: 0 auto;
+    }
+
+    /* Nav */
+    .nav {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      background: color-mix(in srgb, var(--bg) 82%, transparent);
+      border-bottom: 1px solid var(--border);
+    }
+    .nav-inner {
+      height: 66px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 20px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      font-size: 16px;
+      letter-spacing: -0.02em;
+    }
+    .brand img { width: 28px; height: 28px; border-radius: 7px; }
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 22px;
+      font-size: 14px;
+      color: var(--text-2);
+    }
+    .nav-links a:hover { color: var(--text-1); }
+    .nav-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      height: 36px;
+      padding: 0 14px;
+      border-radius: 999px;
+      border: 1px solid var(--border-strong);
+      background: var(--bg-elevated);
+      color: var(--text-1);
+      font-size: 13px;
+      font-weight: 600;
+      transition: transform 0.15s ease, border-color 0.15s ease;
+    }
+    .btn:hover { transform: translateY(-1px); border-color: var(--accent); }
+    .btn-primary {
+      background: linear-gradient(135deg, #1d52ba 0%, #0c286d 100%);
+      border-color: transparent;
+      color: #fff;
+      box-shadow: 0 8px 22px rgba(29, 82, 186, 0.28);
+    }
+    html[data-theme="dark"] .btn-primary {
+      background: linear-gradient(135deg, #3b82f6 0%, #1d4ed8 100%);
+    }
+    .btn-lg { height: 46px; padding: 0 22px; font-size: 15px; }
+    .btn-icon { width: 36px; padding: 0; }
+
+    /* Hero */
+    .hero {
+      padding: 64px 0 42px;
+      text-align: center;
+    }
+    .eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 5px 12px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      background: var(--teal-soft);
+      color: var(--text-1);
+      border: 1px solid color-mix(in srgb, var(--teal) 35%, transparent);
+    }
+    .eyebrow-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--teal);
+    }
+    h1 {
+      margin: 22px auto 16px;
+      max-width: 820px;
+      font-size: clamp(34px, 5.2vw, 58px);
+      line-height: 1.09;
+      letter-spacing: -0.035em;
+    }
+    .hero-sub {
+      margin: 0 auto 28px;
+      max-width: 640px;
+      font-size: clamp(16px, 1.9vw, 19px);
+      color: var(--text-2);
+    }
+    .hero-cta {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 12px;
+      margin-bottom: 18px;
+    }
+    .hero-meta {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 14px;
+      font-size: 12.5px;
+      color: var(--text-3);
+      margin-bottom: 42px;
+    }
+    .hero-meta span {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .hero-meta .check { color: var(--emerald); font-weight: 700; }
+
+    /* App frame preview */
+    .showcase-tabs {
+      display: inline-flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 6px;
+      padding: 6px;
+      border-radius: 999px;
+      background: var(--bg-soft);
+      border: 1px solid var(--border);
+      margin-bottom: 22px;
+    }
+    .tab-btn {
+      border: 0;
+      background: transparent;
+      color: var(--text-2);
+      padding: 8px 16px;
+      border-radius: 999px;
+      font-size: 13px;
+      font-weight: 600;
+      transition: background 0.15s ease, color 0.15s ease;
+    }
+    .tab-btn[aria-selected="true"] {
+      background: var(--bg-elevated);
+      color: var(--text-1);
+      box-shadow: var(--shadow-sm);
+    }
+    .frame {
+      max-width: 980px;
+      margin: 0 auto;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-strong);
+      border-radius: 20px;
+      box-shadow: var(--shadow-lg);
+      overflow: hidden;
+      text-align: left;
+    }
+    .frame-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--border);
+      background: var(--bg-soft);
+      font-size: 12px;
+      color: var(--text-3);
+    }
+    .dots { display: flex; gap: 6px; }
+    .dots i { width: 10px; height: 10px; border-radius: 50%; display: block; }
+    .dots i:nth-child(1) { background: #ff5f57; }
+    .dots i:nth-child(2) { background: #febc2e; }
+    .dots i:nth-child(3) { background: #28c840; }
+    .frame-img-wrap { background: var(--bg-elevated); }
+    .frame-img-wrap img { width: 100%; height: auto; }
+    .frame-caption {
+      padding: 14px 20px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      font-size: 13px;
+      color: var(--text-2);
+    }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      background: var(--bg-soft);
+      color: var(--text-2);
+      border: 1px solid var(--border);
+      white-space: nowrap;
+    }
+    .badge-amber {
+      background: var(--amber-soft);
+      color: var(--amber);
+      border-color: color-mix(in srgb, var(--amber) 35%, transparent);
+    }
+
+    /* Sections */
+    section.block { padding: 68px 0; }
+    .sec-head {
+      text-align: center;
+      max-width: 680px;
+      margin: 0 auto 38px;
+    }
+    .sec-head h2 {
+      margin: 0 0 10px;
+      font-size: clamp(26px, 3.2vw, 38px);
+      letter-spacing: -0.025em;
+    }
+    .sec-head p { margin: 0; color: var(--text-2); font-size: 16px; }
+
+    .grid-4 {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 16px;
+    }
+    .grid-3 {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 16px;
+    }
+    .card {
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 22px;
+      box-shadow: var(--shadow-sm);
+    }
+    .card-icon {
+      width: 38px;
+      height: 38px;
+      border-radius: 10px;
+      background: var(--bg-soft);
+      display: grid;
+      place-items: center;
+      font-size: 18px;
+      margin-bottom: 14px;
+    }
+    .card h3 { margin: 0 0 8px; font-size: 16px; letter-spacing: -0.01em; }
+    .card p { margin: 0; font-size: 13.5px; color: var(--text-2); line-height: 1.55; }
+
+    /* Data flow */
+    .flow-panel {
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      border-radius: 22px;
+      padding: 28px;
+      box-shadow: var(--shadow-sm);
+    }
+    .flow-row {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 14px;
+      margin-top: 20px;
+    }
+    .flow-box {
+      padding: 18px;
+      border-radius: 14px;
+      background: var(--bg-soft);
+      border: 1px solid var(--border);
+    }
+    .flow-box .label {
+      font-size: 11px;
+      font-family: var(--font-mono);
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--accent);
+      font-weight: 700;
+    }
+    .flow-box h4 { margin: 6px 0; font-size: 15px; }
+    .flow-box p { margin: 0; font-size: 13px; color: var(--text-2); }
+
+    /* Download & Roadmap */
+    .dl-box {
+      display: grid;
+      grid-template-columns: 1.2fr 1fr;
+      gap: 20px;
+      align-items: center;
+      background: linear-gradient(135deg, rgba(29, 82, 186, 0.08), rgba(46, 230, 214, 0.08));
+      border: 1px solid var(--border-strong);
+      border-radius: 24px;
+      padding: 34px;
+    }
+    .dl-box h2 { margin: 8px 0 10px; font-size: 30px; letter-spacing: -0.025em; }
+    .dl-box p { margin: 0 0 20px; color: var(--text-2); }
+    .dl-list {
+      margin: 0;
+      padding: 0;
+      list-style: none;
+      display: grid;
+      gap: 10px;
+      font-size: 13.5px;
+      color: var(--text-2);
+    }
+    .dl-list li {
+      padding: 10px 14px;
+      border-radius: 12px;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+    }
+
+    footer {
+      margin-top: 40px;
+      padding: 28px 0 42px;
+      border-top: 1px solid var(--border);
+      color: var(--text-3);
+      font-size: 13px;
+    }
+    .footer-inner {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 14px;
+    }
+    .mono { font-family: var(--font-mono); font-size: 12px; }
+
+    @media (max-width: 920px) {
+      .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .grid-3, .flow-row, .dl-box { grid-template-columns: 1fr; }
+      .nav-links { display: none; }
+    }
+    @media (max-width: 560px) {
+      .grid-4 { grid-template-columns: 1fr; }
+      .container { width: min(var(--max), calc(100% - 28px)); }
+      .hero { padding-top: 42px; }
+    }
+    .hero { padding-top: 54px; }
+    .intro {
+      display: grid;
+      grid-template-columns: minmax(0,42fr) minmax(0,58fr);
+      align-items: center;
+      text-align: left;
+      gap: 32px;
+      padding-bottom: 48px;
+      border-bottom: 1px solid var(--border-strong);
+      margin-bottom: 32px;
+    }
+    .intro h1 { font-size: clamp(32px, 3.7vw, 46px); line-height: 1.18; letter-spacing: -.025em; }
+    .intro h1 span { color: var(--accent); }
+    .intro .hero-sub { font-size: 17px; line-height: 1.65; max-width: 26em; margin-left: 0; }
+    .intro .hero-cta { justify-content: flex-start; margin-bottom: 14px; }
+    .intro small { font-size: 12px; color: var(--text-2); }
+    .sample {
+      min-width: 0;
+      border: 1px solid var(--border-strong);
+      border-radius: 18px;
+      background: var(--bg-elevated);
+      box-shadow: var(--shadow-lg);
+      overflow: hidden;
+      font-size: 15px;
+    }
+    .cases { display: flex; overflow-x: auto; padding: 0 12px; border-bottom: 1px solid var(--border); }
+    .cases button {
+      flex: 1 0 auto;
+      background: none;
+      color: var(--text-2);
+      border: 0;
+      border-bottom: 3px solid transparent;
+      padding: 14px 12px 11px;
+      font-size: 14px;
+      font-weight: 600;
+    }
+    .cases button[aria-selected=true] { border-color: var(--accent); color: var(--accent); }
+    .cases button:focus-visible { outline-offset: -4px; }
+    .cases button:hover, .roles label:hover { color: var(--accent); }
+    .example { padding: 22px 24px; min-height: 326px; display: flex; flex-direction: column; justify-content: space-between; gap: 14px; }
+    .example-mode { font-size: 12px; font-weight: 600; color: var(--text-3); margin-bottom: 10px; }
+    .roles { margin-bottom: 12px; }
+    .roles { background: var(--bg-soft); display: inline-flex; padding: 3px; border-radius: 12px; }
+    .roles[hidden] { display: none; }
+    .roles label { display: grid; place-items: center; min-height: 40px; font-size: 13px; padding: 0 16px; border-radius: 9px; cursor: pointer; }
+    .roles input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+    .roles label:has(:checked) { background: var(--bg-elevated); box-shadow: var(--shadow-sm); color: var(--accent); font-weight: 650; }
+    .roles label:has(:focus-visible) { outline: 2px solid var(--accent); }
+    .example p { margin: 6px 0 0; }
+    .sample-source { margin: 0 0 8px; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+    .sample-source span { padding: 3px 10px; background: var(--bg-soft); font-size: 12px; border-radius: 8px; }
+    .reply { padding: 14px 18px; border-radius: 12px; margin: 18px 0 10px; background: color-mix(in srgb, var(--accent) 8%, var(--bg-elevated)); }
+    .reply strong { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--accent); }
+    section[id] { scroll-margin-top: 78px; }
+    #gallery { scroll-margin-top: 86px; }
+    .scenario-card { display: flex; flex-direction: column; justify-content: space-between; gap: 14px; }
+    .scenario-card .card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+    .scenario-card .card-icon { margin-bottom: 0; }
+    .scenario-link {
+      align-self: flex-start;
+      padding: 0;
+      border: 0;
+      background: none;
+      color: var(--accent);
+      font-size: 13px;
+      font-weight: 600;
+      min-height: 32px;
+    }
+    .scenario-link:hover { text-decoration: underline; }
+    .dl-list li { flex-wrap: wrap; overflow-wrap: anywhere; }
+    .nav-actions .btn { min-height: 40px; min-width: 40px; }
+    @media (max-width: 840px) {
+      .intro { grid-template-columns: 1fr; gap: 24px; }
+      .intro .hero-sub { max-width: none; margin-bottom: 16px; }
+      .hero { padding-top: 28px; }
+      .example { min-height: 0; padding: 16px; }
+      .showcase-tabs { border-radius: 16px; }
+    }
+    @media (max-width: 560px) {
+      .nav-inner { gap: 6px; }
+      .nav-actions { gap: 4px; }
+      .nav-actions .btn { padding: 0 9px; }
+      .intro .hero-cta { gap: 8px; }
+      .intro .btn { flex: 1 1 auto; font-size: 14px; padding: 0 12px; }
+      .cases { padding: 0 4px; }
+      .cases button { font-size: 13px; padding-inline: 7px; }
+      #frame-badge { display: none; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      .btn, .tab-btn { transition: none; }
+    }
+  </style>
+</head>
+<body>
+  <header class="nav">
+    <div class="container nav-inner">
+      <a class="brand" href="#top">
+        <img src="../docs/brand/openglance.svg" alt="OpenGlance logo" />
+        <span>OpenGlance</span>
+      </a>
+      <nav class="nav-links" aria-label="Primary">
+        <a href="#scenarios" data-i18n="navScenarios">适用场景</a>
+        <a href="#features" data-i18n="navFeatures">核心能力</a>
+        <a href="#privacy" data-i18n="navPrivacy">隐私与架构</a>
+        <a href="#roadmap" data-i18n="navRoadmap">路线图</a>
+        <a href="#download" data-i18n="navDownload">获取源码</a>
+      </nav>
+      <div class="nav-actions">
+        <button class="btn" id="lang-toggle" type="button" aria-label="Switch language">EN</button>
+        <button class="btn btn-icon" id="theme-toggle" type="button" aria-label="Toggle theme"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg></button>
+        <a class="btn btn-primary" href="https://github.com/andrewdeng318/OpenGlance" target="_blank" rel="noreferrer">GitHub</a>
+      </div>
+    </div>
+  </header>
+
+  <main id="top">
+    <section class="hero">
+      <div class="container">
+        <div class="intro">
+        <div>
+        <div class="eyebrow">
+          <span class="eyebrow-dot"></span>
+          <span data-i18n="eyebrow">开源 · 本地优先 · macOS 13+</span>
+        </div>
+        <h1 data-i18n="heroTitle">每一场重要对话，<br /><span>都接得上上下文</span></h1>
+        <p class="hero-sub" data-i18n="heroSub">
+          OpenGlance 是 Mac 上的开源 AI 智能会议助手，不拉机器人入会。覆盖项目例会、客户沟通、技术评审与面试，仅引用你选中的资料，把每次讨论沉淀为可追溯的记忆。
+        </p>
+        <div class="hero-cta">
+          <a class="btn btn-primary btn-lg" href="#gallery" data-i18n="ctaPrimary">浏览产品界面</a>
+          <a class="btn btn-lg" href="https://github.com/andrewdeng318/OpenGlance" target="_blank" rel="noreferrer" data-i18n="ctaSecondary">查看 GitHub 源码</a>
+        </div>
+        <small data-i18n="notice"></small>
+        </div>
+        <div class="sample">
+          <div class="cases" role="tablist" aria-label="Scenarios">
+            <button role="tab" id="sync" aria-controls="example" data-i18n="sync"></button>
+            <button role="tab" id="client" aria-controls="example" data-i18n="client"></button>
+            <button role="tab" id="review" aria-controls="example" data-i18n="review"></button>
+            <button role="tab" id="interview" aria-controls="example" data-i18n="interview"></button>
+          </div>
+          <div id="example" class="example" role="tabpanel" tabindex="0">
+            <div>
+            <div class="example-mode" id="mode-label"></div>
+            <div class="roles" role="radiogroup" aria-label="Interview role">
+              <label><input type="radio" name="role" value="candidate" checked /><span data-i18n="candidate"></span></label>
+              <label><input type="radio" name="role" value="interviewer" /><span data-i18n="interviewer"></span></label>
+            </div>
+            <div aria-live="polite" aria-atomic="true">
+              <div class="sample-source"><small data-i18n="selected"></small><span id="material"></span></div>
+              <p id="speech"></p>
+              <div class="reply">
+                <strong><img src="../docs/brand/openglance.svg" width="20" height="20" alt="" /><span id="prompt"></span></strong>
+                <p id="advice"></p>
+              </div>
+            </div>
+            </div>
+            <small data-i18n="synthetic"></small>
+          </div>
+        </div>
+        </div>
+
+        <div id="gallery" class="showcase-tabs" role="tablist" aria-label="Product workflow views">
+          <button class="tab-btn" role="tab" data-view="start" aria-selected="true" data-i18n="tabStart">会前准备</button>
+          <button class="tab-btn" role="tab" data-view="live" aria-selected="false" data-i18n="tabLive">实时助手</button>
+          <button class="tab-btn" role="tab" data-view="recap" aria-selected="false" data-i18n="tabRecap">会后复盘</button>
+          <button class="tab-btn" role="tab" data-view="search" aria-selected="false" data-i18n="tabSearch">跨源检索</button>
+          <button class="tab-btn" role="tab" data-view="tasks" aria-selected="false" data-i18n="tabTasks">待办跟进</button>
+        </div>
+
+        <div class="frame">
+          <div class="frame-bar">
+            <div class="dots"><i></i><i></i><i></i></div>
+            <span class="mono" id="frame-url">OpenGlance · start</span>
+            <span class="badge" id="frame-badge">macOS Native · Tauri 2</span>
+          </div>
+          <div class="frame-img-wrap">
+            <img id="frame-img" src="../docs/screenshots/start-zh.png" alt="OpenGlance 会前准备界面预览" />
+          </div>
+          <div class="frame-caption">
+            <span id="frame-caption">选择项目系列或日历会议，仅带入已确认的简报与常用资料，绝不静默上传历史记录。</span>
+            <span class="badge" data-i18n="fictionalBadge">演示数据</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="scenarios" class="block">
+      <div class="container">
+        <div class="sec-head">
+          <h2 data-i18n="scenTitle">一个会议助手，按场景切换模板</h2>
+          <p data-i18n="scenSub">默认围绕项目记忆与本地采集；面试与例会、客户沟通、技术评审并列为内置模板。</p>
+        </div>
+        <div class="grid-4">
+          <article class="card scenario-card">
+            <div>
+              <div class="card-head">
+                <div class="card-icon">📋</div>
+                <span class="badge" data-i18n="s1Badge">核心场景</span>
+              </div>
+              <h3 data-i18n="s1Title">项目例会与周会</h3>
+              <p data-i18n="s1Desc">自动承接上一次已确认简报，按需提问，会后把决策、分歧和待办分开归档。</p>
+            </div>
+            <button class="scenario-link" type="button" data-open-scenario="sync" data-i18n="trySample">查看示例 →</button>
+          </article>
+          <article class="card scenario-card">
+            <div>
+              <div class="card-head">
+                <div class="card-icon">💼</div>
+                <span class="badge" data-i18n="s2Badge">风险提醒</span>
+              </div>
+              <h3 data-i18n="s2Title">客户沟通与售前</h3>
+              <p data-i18n="s2Desc">结合范围确认单与历史记录，及时提醒客户提问与未确认的日期、交付承诺。</p>
+            </div>
+            <button class="scenario-link" type="button" data-open-scenario="client" data-i18n="trySample">查看示例 →</button>
+          </article>
+          <article class="card scenario-card">
+            <div>
+              <div class="card-head">
+                <div class="card-icon">🧩</div>
+                <span class="badge" data-i18n="s3Badge">方案评审</span>
+              </div>
+              <h3 data-i18n="s3Title">技术评审与复盘</h3>
+              <p data-i18n="s3Desc">围绕设计文档和历史决策对比方案取舍、假设与风险，保留可点击的原文依据。</p>
+            </div>
+            <button class="scenario-link" type="button" data-open-scenario="review" data-i18n="trySample">查看示例 →</button>
+          </article>
+          <article class="card scenario-card">
+            <div>
+              <div class="card-head">
+                <div class="card-icon">🎯</div>
+                <span class="badge" data-i18n="s4Badge">内置模板</span>
+              </div>
+              <h3 data-i18n="s4Title">面试与人才沟通</h3>
+              <p data-i18n="s4Desc">候选人可基于真实经历练习表达，面试官也可在听完回答后获得客观追问建议。</p>
+            </div>
+            <button class="scenario-link" type="button" data-open-scenario="interview" data-i18n="trySample">查看示例 →</button>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="features" class="block">
+      <div class="container">
+        <div class="sec-head">
+          <h2 data-i18n="featTitle">为真实长周期项目而设计</h2>
+          <p data-i18n="featSub">不只是会后丢给你一段长总结，而是让每一场会都接得上上一场的决定与未完成承诺。</p>
+        </div>
+        <div class="grid-4">
+          <article class="card">
+            <div class="card-icon">🎙️</div>
+            <h3 data-i18n="f1Title">无 Bot 原生采集</h3>
+            <p data-i18n="f1Desc">macOS 14.2+ 独立系统音频 Tap，无需屏幕录制权限；内置回声抑制与双通道去重，支持说话人标签。</p>
+          </article>
+          <article class="card">
+            <div class="card-icon">🗂️</div>
+            <h3 data-i18n="f2Title">跨会议项目记忆</h3>
+            <p data-i18n="f2Desc">围绕客户或项目聚合多场会议，自动对比变更、标注冲突决策，每条结论都附带可点击的原文引用。</p>
+          </article>
+          <article class="card">
+            <div class="card-icon">📑</div>
+            <h3 data-i18n="f3Title">星标与本地回放</h3>
+            <p data-i18n="f3Desc">为重要讨论加星标。保存了音频时，还能回听当时的原话。</p>
+          </article>
+          <article class="card">
+            <div class="card-icon">🔌</div>
+            <h3 data-i18n="f4Title">连接你的工具链</h3>
+            <p data-i18n="f4Desc">只读引入 Obsidian Markdown、Notion 页面与本地同步文件；通过受控 MCP 向本地 Agent 共享已审简报。</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="privacy" class="block">
+      <div class="container">
+        <div class="flow-panel">
+          <div class="sec-head" style="margin-bottom: 18px;">
+            <h2 data-i18n="privTitle">数据去向一眼看清，三种模式随时切换</h2>
+            <p data-i18n="privSub">默认「仅本地」。切换到混合或云端 BYOK 前，界面会逐项展示 STT、LLM 与归档目标，离线时绝不静默切云。</p>
+          </div>
+          <div class="flow-row">
+            <div class="flow-box">
+              <div class="label">LOCAL ONLY</div>
+              <h4 data-i18n="m1Title">仅本地模式</h4>
+              <p data-i18n="m1Desc">本机 Whisper STT + Ollama / 兼容本地模型，音视频、转写与问答全程留在本机。</p>
+            </div>
+            <div class="flow-box">
+              <div class="label">HYBRID</div>
+              <h4 data-i18n="m2Title">混合模式</h4>
+              <p data-i18n="m2Desc">语音转写留在本机，仅将你选中的问题与授权片段发送至已确认的云端 LLM。</p>
+            </div>
+            <div class="flow-box">
+              <div class="label">CLOUD / BYOK</div>
+              <h4 data-i18n="m3Title">云端 / 自备密钥</h4>
+              <p data-i18n="m3Desc">支持 OpenAI、DeepSeek、Qwen 与兼容端点，API Key 仅存 macOS 钥匙串，按作用域授权。</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="roadmap" class="block">
+      <div class="container">
+        <div class="sec-head">
+          <h2 data-i18n="roadTitle">公开路线图与当前进度</h2>
+          <p data-i18n="roadSub">每个能力都围绕 GitHub Issue 与公开 PR 推进，真实硬件验收与源码构建分开标注。</p>
+        </div>
+        <div class="grid-3">
+          <article class="card">
+            <span class="badge" style="margin-bottom:10px;">v0.3 – v0.4 · Core</span>
+            <h3 data-i18n="r1Title">可靠采集与项目记忆</h3>
+            <p data-i18n="r1Desc">独立系统音频、回声去重、草稿防丢恢复、跨源检索与会议系列简报已合入 main。</p>
+          </article>
+          <article class="card">
+            <span class="badge" style="margin-bottom:10px;">v0.5 – v0.6 · Copilot</span>
+            <h3 data-i18n="r2Title">会前简报与会中协作</h3>
+            <p data-i18n="r2Desc">日历简报、会中提示与音频导入已合入主分支。章节导航仍在评审中（#119）。</p>
+          </article>
+          <article class="card">
+            <span class="badge badge-amber" style="margin-bottom:10px;">v1.0 · Next</span>
+            <h3 data-i18n="r3Title">签名分发与生态扩展</h3>
+            <p data-i18n="r3Desc">推进 macOS 签名公证安装包与校验更新（#98）、项目周报（#91）及外部任务同步（#90）。</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="download" class="block">
+      <div class="container">
+        <div class="dl-box">
+          <div>
+            <span class="badge badge-amber" data-i18n="dlBadge">公开发布准备中 · Issue #98</span>
+            <h2 data-i18n="dlTitle">下载 OpenGlance for macOS</h2>
+            <p data-i18n="dlSub">支持 Apple Silicon（arm64）与 macOS 13+。签名公证安装包与 SHA-256 校验更新正在推进中，目前可从源码构建或关注 GitHub Releases。</p>
+            <div class="hero-cta" style="justify-content:flex-start;margin-bottom:0;">
+              <a class="btn btn-primary btn-lg" href="https://github.com/andrewdeng318/OpenGlance/releases" target="_blank" rel="noreferrer" data-i18n="dlBtn1">查看 Releases</a>
+              <a class="btn btn-lg" href="https://github.com/andrewdeng318/OpenGlance/blob/main/docs/guide.md" target="_blank" rel="noreferrer" data-i18n="dlBtn2">阅读使用文档</a>
+            </div>
+          </div>
+          <ul class="dl-list">
+            <li><span data-i18n="spec1">部署状态</span><span class="mono" data-i18n="spec1Val">本地预览（托管待配置）</span></li>
+            <li><span data-i18n="spec2">系统要求</span><span class="mono">macOS 13+ (14.2+ Audio Tap)</span></li>
+            <li><span data-i18n="spec3">核心技术栈</span><span class="mono">Tauri 2 · Rust · TypeScript</span></li>
+            <li><span data-i18n="spec4">开源地址</span><span class="mono">andrewdeng318/OpenGlance</span></li>
+          </ul>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="container footer-inner">
+      <span>© OpenGlance · <span class="mono">MIT License</span></span>
+      <div style="display:flex;gap:16px;">
+        <a href="https://github.com/andrewdeng318/OpenGlance/blob/main/ROADMAP.md" target="_blank" rel="noreferrer">Roadmap</a>
+        <a href="https://github.com/andrewdeng318/OpenGlance/issues" target="_blank" rel="noreferrer">Issues</a>
+        <a href="https://github.com/andrewdeng318/OpenGlance/blob/main/CONTRIBUTING.md" target="_blank" rel="noreferrer">Contributing</a>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    const copy = {
+      zh: {
+        navScenarios: '适用场景',
+        navFeatures: '核心能力',
+        navPrivacy: '隐私与架构',
+        navRoadmap: '路线图',
+        navDownload: '获取源码',
+        eyebrow: '开源 · 本地优先 · macOS 13+',
+        heroTitle: '每一场重要对话，<br /><span>都接得上上下文</span>',
+        heroSub: 'OpenGlance 是 Mac 上的开源 AI 智能会议助手，不拉机器人入会。覆盖项目例会、客户沟通、技术评审与面试，仅引用你选中的资料，把每次讨论沉淀为可追溯的记忆。',
+        ctaPrimary: '浏览产品界面',
+        notice: '无需机器人入会。请仅在获准的场合使用录音与 AI 辅助。',
+        sync: '项目例会', client: '客户沟通', review: '技术评审', interview: '面试',
+        candidate: '我应聘 · 练习回答', interviewer: '我面试别人',
+        selected: '已选资料', synthetic: '虚构示例 · 不启用麦克风，不调用模型',
+        modeLabels: {
+          sync: '内置模板 · 项目例会（按需提问）',
+          client: '内置模板 · 客户沟通（范围与承诺提醒）',
+          review: '内置模板 · 技术评审（方案取舍与风险）',
+          interview: '内置模板 · 面试（双向辅助，不编造经历）',
+        },
+        scenTitle: '一个会议助手，按场景切换模板',
+        scenSub: '默认围绕项目记忆与本地采集；面试与例会、客户沟通、技术评审并列为内置模板。',
+        s1Badge: '核心场景',
+        s1Title: '项目例会与周会',
+        s1Desc: '自动承接上一次已确认简报，按需提问，会后把决策、分歧和待办分开归档。',
+        s2Badge: '风险提醒',
+        s2Title: '客户沟通与售前',
+        s2Desc: '结合范围确认单与历史记录，及时提醒客户提问与未确认的日期、交付承诺。',
+        s3Badge: '方案评审',
+        s3Title: '技术评审与复盘',
+        s3Desc: '围绕设计文档和历史决策对比方案取舍、假设与风险，保留可点击的原文依据。',
+        s4Badge: '内置模板',
+        s4Title: '面试与人才沟通',
+        s4Desc: '候选人可基于真实经历练习表达，面试官也可在听完回答后获得客观追问建议。',
+        trySample: '查看示例 →',
+        samples: {
+          candidate: ['订单服务优化复盘', '面试官：「讲讲你做过的一次性能优化。你怎么知道它有效？」', '回答草稿',
+            '我从慢查询日志里定位到订单查询缺了索引，负责补上索引，另一位同事加了缓存。我们用同一批请求做了两轮压测，P95 从 820 毫秒降到 310 毫秒。这是两项改动合起来的效果。'],
+          interviewer: ['订单服务优化复盘', '候选人：「我们加了索引和缓存，把订单查询的 P95 从 820 毫秒降到了 310 毫秒。」', '建议追问',
+            '这两项改动中，你具体负责了哪一项？如果只加索引、不加缓存，结果会怎样？当时做过对照测试吗？'],
+          client: ['试点范围确认单', '客户：「那我们下周五就能给所有门店上线，对吗？」', '先澄清交付范围',
+            '确认单只写了两家试点门店。可以先问：「您说的是试点验收，还是所有门店正式上线？」明确范围后再商定日期。'],
+          sync: ['上周确认的项目简报', '同事：「上次说上线前还差一件事，是什么来着？」', '回顾上次决定',
+            '上周决定先完成回滚演练，再确定上线日期。简报还没有记录演练结果，今天可以先请负责人确认。'],
+          review: ['缓存方案对比', '工程师：「如果直接把缓存时间调到十分钟呢？」', '方案取舍',
+            '数据库压力可能降低，但用户也可能看到旧的订单状态。先确认能容忍多长延迟，再对比两种缓存时长下的查询速度和过期读数。'],
+        },
+        ctaSecondary: '查看 GitHub 源码',
+        meta1: '无会议 Bot 入会',
+        meta2: '本地 Whisper + Ollama / BYOK',
+        meta3: '只读 MCP 供本地 Agent 查询',
+        meta4: '开源透明，无账号强制登录',
+        tabStart: '会前准备',
+        tabLive: '实时助手',
+        tabRecap: '会后复盘',
+        tabSearch: '跨源检索',
+        tabTasks: '待办跟进',
+        fictionalBadge: '演示数据',
+        featTitle: '为真实长周期项目而设计',
+        featSub: '不只是会后丢给你一段长总结，而是让每一场会都接得上上一场的决定与未完成承诺。',
+        f1Title: '无 Bot 原生采集',
+        f1Desc: 'macOS 14.2+ 独立系统音频 Tap，无需屏幕录制权限；内置回声抑制与双通道去重，支持说话人标签。',
+        f2Title: '跨会议项目记忆',
+        f2Desc: '围绕客户或项目聚合多场会议，自动对比变更、标注冲突决策，每条结论都附带可点击的原文引用。',
+        f3Title: '星标与本地回放',
+        f3Desc: '为重要讨论加星标。保存了音频时，还能回听当时的原话。',
+        f4Title: '连接你的工具链',
+        f4Desc: '只读引入 Obsidian Markdown、Notion 页面与本地同步文件；通过受控 MCP 向本地 Agent 共享已审简报。',
+        privTitle: '数据去向一眼看清，三种模式随时切换',
+        privSub: '默认「仅本地」。切换到混合或云端 BYOK 前，界面会逐项展示 STT、LLM 与归档目标，离线时绝不静默切云。',
+        m1Title: '仅本地模式',
+        m1Desc: '本机 Whisper STT + Ollama / 兼容本地模型，音视频、转写与问答全程留在本机。',
+        m2Title: '混合模式',
+        m2Desc: '语音转写留在本机，仅将你选中的问题与授权片段发送至已确认的云端 LLM。',
+        m3Title: '云端 / 自备密钥',
+        m3Desc: '支持 OpenAI、DeepSeek、Qwen 与兼容端点，API Key 仅存 macOS 钥匙串，按作用域授权。',
+        roadTitle: '公开路线图与当前进度',
+        roadSub: '每个能力都围绕 GitHub Issue 与公开 PR 推进，真实硬件验收与源码构建分开标注。',
+        r1Title: '可靠采集与项目记忆',
+        r1Desc: '独立系统音频、回声去重、草稿防丢恢复、跨源检索与会议系列简报已合入 main。',
+        r2Title: '会前简报与会中协作',
+        r2Desc: '日历简报、会中提示与音频导入已合入主分支。章节导航仍在评审中（#119）。',
+        r3Title: '签名分发与生态扩展',
+        r3Desc: '推进 macOS 签名公证安装包与校验更新（#98）、项目周报（#91）及外部任务同步（#90）。',
+        dlBadge: '公开发布准备中 · Issue #98',
+        dlTitle: '从源码运行 OpenGlance',
+        dlSub: '支持 Apple Silicon（arm64）与 macOS 13+。签名公证安装包与 SHA-256 校验更新正在推进中，目前可从源码构建或关注 GitHub Releases。',
+        dlBtn1: '查看 Releases',
+        dlBtn2: '阅读使用文档',
+        spec1: '部署状态',
+        spec1Val: '本地预览（托管待配置）',
+        spec2: '系统要求',
+        spec3: '核心技术栈',
+        spec4: '开源地址',
+        captions: {
+          start: '选择项目系列或日历会议，仅带入已确认的简报与常用资料，绝不静默上传历史记录。',
+          live: '紧凑浮窗随时查看实时转写、引用资料问答、风险提示与私人星标笔记。',
+          recap: '保存会议后先审核变更提案，避免重复写入或覆盖已确认的项目结论。',
+          search: '跨多场会议与已批准文档检索，保留来源日期、版本与冲突标记。',
+          tasks: '把未完成的承诺汇总到一处，附带来源链接与本机可审核的跟进草稿。',
+        },
+      },
+      en: {
+        navScenarios: 'Scenarios',
+        navFeatures: 'Features',
+        navPrivacy: 'Privacy',
+        navRoadmap: 'Roadmap',
+        navDownload: 'Get the source',
+        eyebrow: 'Open source · Local first · macOS 13+',
+        heroTitle: 'Every important call,<br /><span>connected to your context</span>',
+        heroSub: 'OpenGlance is an open-source, bot-free AI meeting assistant for Mac. From team syncs and client calls to tech reviews and interviews, it cites only selected docs and carries decisions forward.',
+        ctaPrimary: 'View the app',
+        notice: 'No bot joins the call. Only record or use AI where permitted.',
+        sync: 'Project sync', client: 'Client call', review: 'Tech review', interview: 'Interview',
+        candidate: 'Candidate practice', interviewer: 'Interviewer',
+        selected: 'Selected material', synthetic: 'Illustrative example · No microphone or model calls',
+        modeLabels: {
+          sync: 'Template · Project sync (on-demand Q&A)',
+          client: 'Template · Client call (scope & commitment checks)',
+          review: 'Template · Tech review (trade-offs & risks)',
+          interview: 'Template · Interview (both sides, grounded)',
+        },
+        scenTitle: 'One meeting assistant, templates per conversation',
+        scenSub: 'Built around recurring project memory and local-first capture. Interviews are one built-in template alongside team syncs, client calls, and tech reviews.',
+        s1Badge: 'Core',
+        s1Title: 'Team syncs & standups',
+        s1Desc: 'Carry forward last week’s approved brief, ask on demand, and archive decisions and action items separately.',
+        s2Badge: 'Scope checks',
+        s2Title: 'Client calls & scoping',
+        s2Desc: 'Check live questions against signed scope notes and flag unconfirmed dates or delivery promises.',
+        s3Badge: 'Trade-offs',
+        s3Title: 'Tech reviews & retros',
+        s3Desc: 'Compare options, assumptions, and risks using design docs while keeping cited transcript links.',
+        s4Badge: 'Template',
+        s4Title: 'Interviews & hiring',
+        s4Desc: 'Practice answers grounded in your own notes as a candidate, or generate neutral follow-up probes as an interviewer.',
+        trySample: 'Try example →',
+        samples: {
+          candidate: ['Order service retrospective', 'Interviewer: “Tell me about a performance improvement. How did you know it worked?”', 'Draft answer',
+            'I found a missing index in the slow query log and added it. A teammate added caching. We replayed the same requests before and after. P95 fell from 820 to 310 ms. That was the combined effect of both changes.'],
+          interviewer: ['Order service retrospective', 'Candidate: “We added an index and caching. Order lookup P95 dropped from 820 to 310 ms.”', 'Suggested follow-up',
+            'Which change did you own? What would have happened with just the index and no cache? Did you test that separately?'],
+          client: ['Pilot agreement', 'Client: “So we can go live at all stores next Friday, right?”', 'Clarify the scope',
+            'The agreement only covers two pilot stores. Ask whether they mean signing off on the pilot or rolling out to all stores before confirming a date.'],
+          sync: ['Approved project brief', 'Teammate: “What was the one thing left before launch?”', 'Last decision',
+            'Last week the team agreed to rehearse the rollback before setting a date. The brief has no result yet. Ask the owner how the rehearsal went.'],
+          review: ['Cache options', 'Engineer: “Could we just cache orders for ten minutes?”', 'Trade-off',
+            'That could reduce database load, but customers may see stale order status. Agree on acceptable staleness and compare latency and stale reads at both durations.'],
+        },
+        ctaSecondary: 'Browse GitHub',
+        meta1: 'No meeting bot joins',
+        meta2: 'Local Whisper + Ollama / BYOK',
+        meta3: 'Read-only MCP for local agents',
+        meta4: 'Open source, no required login',
+        tabStart: 'Prepare',
+        tabLive: 'Live Copilot',
+        tabRecap: 'Review',
+        tabSearch: 'Search & Ask',
+        tabTasks: 'Commitments',
+        fictionalBadge: 'Synthetic preview',
+        featTitle: 'Built for recurring project work',
+        featSub: 'Go beyond one-off summaries. Keep every call connected to prior decisions, documents, and open commitments.',
+        f1Title: 'Bot-free native capture',
+        f1Desc: 'Independent Core Audio tap on macOS 14.2+ without screen capture permission, plus echo suppression and speaker labels.',
+        f2Title: 'Cited project memory',
+        f2Desc: 'Group related calls across weeks, flag conflicting decisions, and open the exact dated transcript line behind every claim.',
+        f3Title: 'Stars and local replay',
+        f3Desc: 'Star key moments and replay the original conversation if you chose to keep audio.',
+        f4Title: 'Works with your stack',
+        f4Desc: 'Link read-only Obsidian Markdown notes, Notion pages, and synced files, or share reviewed briefs over scoped MCP.',
+        privTitle: 'Clear data destinations, switch modes anytime',
+        privSub: 'Local-only by default. Before hybrid or cloud BYOK requests, OpenGlance displays STT, LLM, and archive targets explicitly and never falls back silently.',
+        m1Title: 'Local only',
+        m1Desc: 'Local Whisper STT and Ollama-compatible LLM. Audio, transcripts, and Q&A stay on your Mac.',
+        m2Title: 'Hybrid',
+        m2Desc: 'Keep transcription local and send only selected questions and approved excerpts to your chosen cloud LLM.',
+        m3Title: 'Cloud / BYOK',
+        m3Desc: 'Connect OpenAI, DeepSeek, Qwen, or compatible endpoints. Keys stay in macOS Keychain under scoped consent.',
+        roadTitle: 'Public roadmap & live progress',
+        roadSub: 'Tracked openly via GitHub Issues and PRs, keeping automated checks separate from hardware release verification.',
+        r1Title: 'Capture & project memory',
+        r1Desc: 'Audio-only tap, echo dedup, draft recovery, cross-source Q&A, and project series briefs are merged in main.',
+        r2Title: 'Prep & live assistance',
+        r2Desc: 'Calendar briefs, live hints and local audio import are on main. Chapter navigation is under review (#119).',
+        r3Title: 'Signed distribution',
+        r3Desc: 'Next up: signed/notarized macOS installer & verified updates (#98), project reports (#91), and task sync (#90).',
+        dlBadge: 'Release prep · Issue #98',
+        dlTitle: 'Run OpenGlance from source',
+        dlSub: 'Built for Apple Silicon (arm64) on macOS 13+. Signed and notarized installer builds are tracked in #98; build from source or follow GitHub Releases meanwhile.',
+        dlBtn1: 'View Releases',
+        dlBtn2: 'Read User Guide',
+        spec1: 'Hosting',
+        spec1Val: 'Preview only (DNS pending)',
+        spec2: 'Requirements',
+        spec3: 'Stack',
+        spec4: 'Repository',
+        captions: {
+          start: 'Pick a project series or calendar event with only approved briefs and materials—never silent uploads.',
+          live: 'Compact overlay with live transcripts, sourced Q&A, rule-based risk hints, and private starred notes.',
+          recap: 'Review proposed updates before saving so prior confirmed decisions are never overwritten blindly.',
+          search: 'Search across meetings and approved files with dates, revision tags, and conflict indicators.',
+          tasks: 'Track open commitments in one place with source links and locally editable follow-up drafts.',
+        },
+      },
+    };
+
+    let lang = 'zh';
+    let view = 'start';
+    const cases = [...document.querySelectorAll('.cases button')];
+    let scenario = cases[0];
+
+    function showSample() {
+      const isInterview = scenario.id === 'interview';
+      document.querySelector('.roles').hidden = !isInterview;
+      document.getElementById('example').setAttribute('aria-labelledby', scenario.id);
+      document.getElementById('mode-label').textContent = copy[lang].modeLabels[scenario.id];
+      for (const button of cases) {
+        button.setAttribute('aria-selected', String(button === scenario));
+        button.tabIndex = button === scenario ? 0 : -1;
+      }
+      const key = isInterview ? document.querySelector('[name=role]:checked').value : scenario.id;
+      const fields = ['material', 'speech', 'prompt', 'advice'];
+      copy[lang].samples[key].forEach((value, index) => {
+        document.getElementById(fields[index]).textContent = value;
+      });
+    }
+
+    for (const link of document.querySelectorAll('[data-open-scenario]')) {
+      link.addEventListener('click', () => {
+        const target = document.getElementById(link.dataset.openScenario);
+        if (!target) return;
+        target.click();
+        document.getElementById('top').scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+        target.focus({ preventScroll: true });
+      });
+    }
+
+    cases.forEach((button, index) => {
+      button.addEventListener('click', () => { scenario = button; showSample(); });
+      button.addEventListener('keydown', event => {
+        const positions = {ArrowLeft:index - 1, ArrowRight:index + 1, Home:0, End:cases.length - 1};
+        if (!Object.hasOwn(positions, event.key)) return;
+        event.preventDefault();
+        const next = cases[(positions[event.key] + cases.length) % cases.length];
+        next.focus();
+        next.click();
+      });
+    });
+    document.querySelector('.roles').addEventListener('change', showSample);
+
+    function render() {
+      const dict = copy[lang];
+      document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
+      for (const el of document.querySelectorAll('[data-i18n]')) {
+        const key = el.dataset.i18n;
+        if (dict[key] !== undefined) el.innerHTML = dict[key];
+      }
+      document.getElementById('lang-toggle').textContent = lang === 'zh' ? 'EN' : '中文';
+      document.title = lang === 'zh' ? 'OpenGlance — 本地优先的开源 macOS AI 智能会议助手' : 'OpenGlance — Local-first open-source AI meeting assistant for macOS';
+      showSample();
+      document.getElementById('frame-img').src = `../docs/screenshots/${view}-${lang}.png`;
+      document.getElementById('frame-img').alt = `OpenGlance ${view} (${lang})`;
+      document.getElementById('frame-url').textContent = `OpenGlance · ${view}`;
+      document.getElementById('frame-caption').textContent = dict.captions[view];
+      for (const btn of document.querySelectorAll('.tab-btn')) {
+        btn.setAttribute('aria-selected', String(btn.dataset.view === view));
+      }
+    }
+
+    for (const btn of document.querySelectorAll('.tab-btn')) {
+      btn.addEventListener('click', () => { view = btn.dataset.view; render(); });
+    }
+    document.getElementById('lang-toggle').addEventListener('click', () => {
+      lang = lang === 'zh' ? 'en' : 'zh';
+      render();
+    });
+    document.getElementById('theme-toggle').addEventListener('click', (e) => {
+      const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+      document.documentElement.dataset.theme = next;
+      e.currentTarget.innerHTML = next === 'dark' ? `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>` : `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>`;
+    });
+    render();
+  </script>
+</body>
+</html>
