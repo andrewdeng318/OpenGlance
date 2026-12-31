@@ -1079,6 +1079,30 @@ fn incomplete_turn(text: &str, key: &str) -> bool {
             "比如说", "你会如何", "如何解决这个"].iter().any(|s| key.ends_with(s))
 }
 
+// A behavioral prompt can end a caption just before the example or its outcome.
+fn experience_prompt(key: &str) -> bool {
+    ["tell me about ", "please tell me about ", "describe ", "please describe ",
+        "can you describe ", "could you describe ", "give me an example", "share an example",
+        "请你讲", "请讲", "讲讲", "能不能讲", "能否讲", "能不能举", "举个", "描述一下", "说说"]
+        .iter().any(|prefix| key.starts_with(prefix))
+}
+
+fn expects_outcome(key: &str) -> bool {
+    experience_prompt(key) && [" and", "以及", "并说明", "并且", "然后"]
+        .iter().any(|end| key.ends_with(end))
+}
+
+fn unfinished_example(text: &str) -> bool {
+    if text.ends_with(['?', '？']) {
+        return false;
+    }
+    let key = question_key(text);
+    expects_outcome(&key) || (experience_prompt(&key)
+        && [" a time when", " a situation where", " an example of when", " an example of how",
+            "你遇到", "你遇到过的", "你曾经", "你是如何", "你是怎么"]
+            .iter().any(|end| key.ends_with(end)))
+}
+
 pub(crate) struct PendingAuto {
     ctx: AutoAnswerContext,
     // Runtime-only (speaker epoch, provisional number) while the question is incomplete.
@@ -1128,7 +1152,11 @@ pub(crate) fn queue_auto_answer(
             guard.partial_turn = previous;
             return false;
         }
-        if small_talk(&key) {
+        let interview = template.id == "interview";
+        if small_talk(&key) || (interview && previous.is_some() && matches!(key.as_str(),
+            "never mind" | "nevermind" | "scratch that" | "forget that question"
+            | "算了" | "不用回答了" | "算了，不用回答了" | "当我没问"))
+        {
             return false;
         }
         const PAUSE: [char; 7] = [',', '，', '、', ':', '：', '…', '.'];
@@ -1136,8 +1164,13 @@ pub(crate) fn queue_auto_answer(
         let starts_turn = template.should_answer(prefix.trim_end_matches(['?', '？']))
             || incomplete_turn(prefix, &question_key(prefix));
         let mut started = None;
+        // A linked second clause can look like a fresh question on its own.
+        let outcome = interview && starts_turn
+            && ["how did you ", "what did you learn", "how do you ", "你是怎么", "你如何", "你是如何", "你学到"]
+                .iter().any(|s| key.starts_with(s))
+            && previous.as_ref().is_some_and(|p| expects_outcome(&question_key(&p.question)));
         if let Some(first) = previous
-            && !starts_turn
+            && (!starts_turn || outcome)
             && !["我们先", "我来", "换个话题", "let's ", "we will ", "i will "]
                 .iter().any(|s| key.starts_with(s))
         {
@@ -1146,7 +1179,7 @@ pub(crate) fn queue_auto_answer(
             question = format!("{previous_text}{space}{text}");
             started = Some(first.received);
         }
-        if incomplete_turn(text, &key) {
+        if incomplete_turn(text, &key) || (interview && unfinished_example(&question)) {
             if can_join && question.len() <= 1024 && (starts_turn || started.is_some()) {
                 guard.latest_auto_at = Some(seg.timestamp);
                 // A second pause must not restart the original six-second window.
@@ -2271,6 +2304,10 @@ mod tests {
             assert_eq!(g.pending_auto.take().unwrap().question, complete);
         }
         for (opening, middle, last, complete) in [
+            ("Tell me about a time when", "you fixed a production outage and", "how did you measure recovery?",
+             "Tell me about a time when you fixed a production outage and how did you measure recovery?"),
+            ("能不能讲一次你遇到", "线上故障的经历，以及", "你是怎么解决的？",
+             "能不能讲一次你遇到线上故障的经历，以及你是怎么解决的？"),
             ("Could you describe,", "for the mobile client,", "a cache failure?",
              "Could you describe for the mobile client a cache failure?"),
             ("请你介绍一下", "上一个项目中，", "遇到的困难。", "请你介绍一下上一个项目中遇到的困难。"),
@@ -2291,6 +2328,16 @@ mod tests {
         assert!(!send(&mut g, "Could you describe,", &flag));
         assert!(!send(&mut g, "换个话题，我们先休息。", &flag));
         assert!(g.partial_turn.is_none());
+        for withdrawal in ["Never mind.", "算了，不用回答了。"] {
+            assert!(!send(&mut g, "Describe a time when", &flag));
+            assert!(!send(&mut g, withdrawal, &flag));
+            assert!(g.partial_turn.is_none() && g.pending_auto.is_none());
+        }
+        assert!(!send(&mut g, "Tell me about a time when", &flag));
+        assert!(send(&mut g, "Who owns the incident review?", &flag));
+        assert_eq!(g.pending_auto.take().unwrap().question, "Who owns the incident review?");
+        assert!(send(&mut g, "Describe a time when you disagreed with your lead.", &flag));
+        assert!(g.pending_auto.take().is_some());
         for reason in ["expired", "capture", "paused"] {
             assert!(!send(&mut g, "Can you explain how", &flag));
             match reason {
