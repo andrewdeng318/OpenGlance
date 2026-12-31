@@ -1796,7 +1796,7 @@ function renderArchiveCard(d: ReturnType<typeof getDict>, includeSessions: boole
           </div>` : ''}<div class="card">
             <div class="card-header">
               <div class="card-title">${esc(d.savedSessions)}</div>
-              <button class="btn btn-sm" data-action="import-audio" ${isSessionOpen()?'disabled':''}>${s.language==='zh'?'导入录音 / 字幕':'Import audio / subtitles'}</button>
+              <button class="btn btn-sm" data-action="import-audio" ${isSessionOpen()?'disabled':''}>${s.language==='zh'?'导入录音 / 转写稿':'Import audio / transcript'}</button>
               <button class="btn btn-sm" data-action="voice-note">${s.language==='zh'?'语音笔记':'Voice note'}</button>
               <button class="btn btn-xs" data-action="refresh-sessions">${ICON.refresh(12)}</button>
             </div>

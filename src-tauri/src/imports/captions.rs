@@ -1,4 +1,5 @@
 //! Read a bounded local text file into the existing import review, without decoding audio.
+mod txt;
 use super::{Candidate, HashMap, Serialize, Uuid, speech::Turn};
 use std::{fs, io::Read, path::Path};
 
@@ -22,7 +23,7 @@ impl Draft {
     }
 }
 
-pub(super) fn read(path: &Path, vtt: bool) -> Result<Draft, String> {
+pub(super) fn read(path: &Path, ext: &str) -> Result<Draft, String> {
     let info = fs::symlink_metadata(path).map_err(|_| "file")?;
     if !info.is_file() || info.len() > MAX_BYTES {
         return Err("captions".into());
@@ -36,7 +37,11 @@ pub(super) fn read(path: &Path, vtt: bool) -> Result<Draft, String> {
     if raw.len() as u64 > MAX_BYTES || raw.contains('\0') {
         return Err("captions".into());
     }
-    parse(&raw, vtt).ok_or_else(|| "captions".into())
+    match ext {
+        "txt" => txt::parse(&raw).ok_or_else(|| "timedText".into()),
+        "srt" | "vtt" => parse(&raw, ext == "vtt").ok_or_else(|| "captions".into()),
+        _ => Err("file".into()),
+    }
 }
 
 fn timestamp(input: &str, vtt: bool) -> Option<usize> {
@@ -196,6 +201,10 @@ fn parse(raw: &str, vtt: bool) -> Option<Draft> {
             name,
         ));
     }
+    draft(rows)
+}
+
+fn draft(mut rows: Vec<(Turn, Option<String>)>) -> Option<Draft> {
     if rows.is_empty() {
         return None;
     }
@@ -231,18 +240,19 @@ mod tests {
     use std::sync::Arc;
 
     #[test]
-    fn srt_and_webvtt_use_reviewed_names_and_relative_times_in_a_new_archive() {
+    fn timed_transcripts_use_reviewed_names_and_relative_times_in_a_new_archive() {
         let srt = "\u{feff}1\r\n00:00:02,050 --> 00:00:04,000\r\nA &amp; B\r\n请确认\r\n\r\n2\r\n00:00:04,000 --> 00:00:05,010\r\n&lt;test&gt;";
         let web = "WEBVTT\nKind: captions\n\nNOTE private\nkeep this out\n\nSTYLE\n::cue { color: red }\n\nfirst\n00:02.050 --> 00:04.000 align:start\n<v Pat><i>A &amp; B</i>\n请确认</v>\n\n00:04.000 --> 00:05.010\n<v Pat>&lt;test&gt;";
-        for (vtt, raw) in [(false, srt), (true, web)] {
+        let text = "[00:02.050]\tPat\tA & B 请确认\nPat 0:04.000\n<test>";
+        for (ext, raw) in [("srt", srt), ("vtt", web), ("txt", text)] {
             let id = Uuid::new_v4();
             let dir = std::env::temp_dir().join(format!("og-captions-{id}"));
             fs::create_dir(&dir).unwrap();
-            let path = dir.join(if vtt { "test.vtt" } else { "test.srt" });
+            let path = dir.join(format!("test.{ext}"));
             fs::write(&path, raw).unwrap();
-            let draft = read(&path, vtt).unwrap();
+            let draft = read(&path, ext).unwrap();
             assert_eq!(draft.candidate.turns.len(), 2);
-            if vtt {
+            if ext != "srt" {
                 assert_eq!(draft.names[&0], "Pat");
                 assert_eq!(draft.candidate.turns[1].cluster, Some(0));
             } else {
@@ -285,7 +295,10 @@ mod tests {
             assert_eq!(r.segments[0].text, "A & B 请确认");
             assert_eq!(r.segments[1].text, "<test>");
             assert_eq!((r.segments[0].timestamp - start).num_milliseconds(), 2050);
-            assert_eq!((r.ended_at.unwrap() - start).num_milliseconds(), 5010);
+            assert_eq!(
+                (r.ended_at.unwrap() - start).num_milliseconds(),
+                if ext == "txt" { 7000 } else { 5010 }
+            );
             assert_eq!(r.speaker_names.len(), 1);
             assert_eq!(r.speaker_names[&r.segments[1].segment_id], "Lee");
             assert!(!dir.join("mirror").exists());
