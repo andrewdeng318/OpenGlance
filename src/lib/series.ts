@@ -325,7 +325,7 @@ ${voiceStyles}</style><div id="board"></div><dialog id="popup" aria-labelledby="
       </div></main>`;
     if (page === 'search' && data) {
       disposePanel = mountSearch(board.querySelector<HTMLElement>('.ws-body')!, {
-        id, data: projectEvidence(data, references), local, tr, names, heading, date, glossary: vocabulary.terms,
+        id, data: projectEvidence(data, references), tasks, local, tr, names, heading, date, glossary: vocabulary.terms,
       });
     }
     if (page === 'agenda' && data?.approved && tasks) {
@@ -651,7 +651,11 @@ ${voiceStyles}</style><div id="board"></div><dialog id="popup" aria-labelledby="
       case 'open':close();options.open(key);return;
       case 'series':if(id===key)return;await load(key);break;
       case 'search':
-        [references, vocabulary] = await Promise.all([seriesApi.materials(id), seriesApi.vocabulary(id)]);
+        [references, vocabulary, tasks] = await Promise.all([
+          seriesApi.materials(id), seriesApi.vocabulary(id),
+          data?.approved ? seriesActions(id, data.revision) : undefined,
+        ]);
+        if (data && tasks) data.approved = tasks.approved;
         page = action;
         break;
       case 'brief':case 'records':page=action;break;

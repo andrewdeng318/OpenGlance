@@ -91,6 +91,8 @@ For v1.0, the aim is a stable installation and upgrade path, dependable capture 
 
 ## Project questions
 
+- **[Action evidence #164](https://github.com/andrewdeng318/OpenGlance/issues/164)** [Find the meetings behind a tracked action](docs/meeting-series.md#compare-meeting-notes-and-files) by owner, blocker or overdue status. Links stay within approved open mentions.
+
 - **[Project status #161](https://github.com/andrewdeng318/OpenGlance/issues/161)** [Find open work, current decisions and unresolved disagreements](docs/meeting-series.md#compare-meeting-notes-and-files) with the approved meeting citations for each item.
 
 - **[Meeting filters #156](https://github.com/andrewdeng318/OpenGlance/issues/156)** [Find evidence by meeting date](docs/meeting-series.md#compare-meeting-notes-and-files) for the last meeting, last week or a specific day. Keep repeated excerpts linked to the selected meetings.

@@ -6,8 +6,10 @@ import { esc } from './dom';
 import { scopedSearch } from './meeting-scope';
 import { seriesApi, type Evidence, type Label, type SeriesAnswer, type SeriesTerm } from './series-api';
 import type { LlmDestination } from './types';
+import type { ActionBoard } from './series-actions';
 
 interface Options {
+  tasks?: ActionBoard;
   id: string;
   data: Evidence;
   glossary: SeriesTerm[];
@@ -18,7 +20,7 @@ interface Options {
   date: (value: string) => string;
 }
 
-export function mountSearch(root: HTMLElement, { id, data, local, tr, names, heading, date, glossary }: Options) {
+export function mountSearch(root: HTMLElement, { id, data, tasks, local, tr, names, heading, date, glossary }: Options) {
   const chosen = new Set<number>();
   const pins = new Set<number>();
   const excluded = new Set<number>();
@@ -94,7 +96,7 @@ export function mountSearch(root: HTMLElement, { id, data, local, tr, names, hea
   function list() {
     answer = undefined;
     if (stale) return;
-    scope = scopedSearch(data, query.value, auto.checked ? question.value : '');
+    scope = scopedSearch(data, query.value, auto.checked ? question.value : '', new Date(), tasks);
     visibleSources = new Map(scope.matches.map(row => [row.number, row.sources]));
     const matches = scope.matches.filter(item => item.file ? files.checked : notes.checked);
     const ranked = rankPassages(matches, scope.question, glossary);
@@ -217,7 +219,11 @@ export function mountSearch(root: HTMLElement, { id, data, local, tr, names, hea
       const selected = [...chosen].map(n => data.items[n-1]);
       const result = await seriesApi.ask(id, data, request, local.key,
         selected.flatMap(item => item.file ? [] : [item.key]), prompt,
-        selected.flatMap(item => item.file ? [item.file] : []), scope.meetings, scope.status);
+        selected.flatMap(item => item.file ? [item.file] : []), scope.meetings, scope.status,
+        scope.actionRevision ? {
+          revision:scope.actionRevision,
+          sources:Object.fromEntries([...chosen].map(n => [data.items[n-1].key, visibleSources.get(n) ?? []])),
+        } : undefined);
       if (pending !== request || stopping) return;
       showAnswer(result, prompt);
       status.textContent = tr('回答已生成，点击编号核对原文。','Answer ready. Select a citation to check its source.');

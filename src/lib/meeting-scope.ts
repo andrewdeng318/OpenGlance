@@ -1,3 +1,4 @@
+import type { ActionBoard } from './series-actions';
 import { searchNotes, type Evidence } from './series-api.ts';
 
 // Require a meeting reference so deadlines and other dates remain searchable as text.
@@ -57,14 +58,46 @@ function byStatus(text: string, ask: boolean) {
   }
 }
 
-export function scopedSearch(data: Evidence, filter: string, question: string, now = new Date()) {
+// Search actions locally. The question is never interpreted as a request for private fields.
+function actionFilter(text: string, board: ActionBoard | undefined, now: Date) {
+  let rest = text.trim();
+  const owner = /^(?:owner|负责人)\s*[:：]\s*(?:"([^"]+)"|([^\s"]+))(?=\s|$)/iu;
+  const state = /^(?:status|状态)\s*[:：]\s*(blocked|overdue|受阻|逾期)(?=\s|$)/iu;
+  const linked = new Map<string, Set<string>>();
+  let name: string | undefined, blocked = false, overdue = false;
+  while (rest) {
+    const person = owner.exec(rest);
+    const match = state.exec(rest);
+    if (person && name === undefined) name = (person[1] ?? person[2]).trim().toLowerCase();
+    else if (match && /^(blocked|受阻)$/iu.test(match[1])) blocked = true;
+    else if (match) overdue = true;
+    else break;
+    rest = rest.slice((person ?? match)![0].length).trimStart();
+  }
+  if (name === undefined && !blocked && !overdue) return;
+  const today = localDay(now);
+  for (const action of Object.values(board?.actions ?? {})) {
+    if (action.needsRelink || action.status === 'closed' || (blocked && action.status !== 'blocked')) continue;
+    if (name !== undefined && (!name || action.owner?.trim().toLowerCase() !== name)) continue;
+    if (overdue && (!action.due || Number(action.due.replaceAll('-', '')) >= today)) continue;
+    for (const key of action.keys) {
+      const ids = linked.get(key) ?? new Set<string>();
+      for (const id of action.coveredSources[key] ?? []) ids.add(id);
+      linked.set(key, ids);
+    }
+  }
+  return {linked, rest};
+}
+
+export function scopedSearch(data: Evidence, filter: string, question: string, now = new Date(), board?: ActionBoard) {
   const search = parse(filter, now);
   const ask = parse(question, now);
   const searchText = search?.rest ?? filter;
   const askText = ask?.rest ?? question;
-  const requested = byStatus(searchText, false);
+  const action = actionFilter(searchText, board?.evidenceRevision === data.revision ? board : undefined, now);
+  const requested = byStatus(action?.rest ?? searchText, false);
   const intent = byStatus(askText, true);
-  const status = requested?.status ?? intent?.status;
+  const status = action ? 'open' : requested?.status ?? intent?.status;
   const last = data.sources.length - 1;
   const meetings = search || ask ? data.sources.flatMap((s, i) => {
     if (s.status !== 'ready' || !s.startedAt) return [];
@@ -76,7 +109,7 @@ export function scopedSearch(data: Evidence, filter: string, question: string, n
     return [i + 1];
   }) : undefined;
   const ids = meetings && new Set(meetings.map(n => data.sources[n - 1].sessionId));
-  filter = requested?.rest ?? searchText;
+  filter = requested?.rest ?? action?.rest ?? searchText;
   const edition = data.approved;
   const approved = status && new Set(data.sources.filter(s =>
     s.status === 'ready' && edition?.sourceIds.includes(s.sessionId)).map(s => s.sessionId));
@@ -86,6 +119,7 @@ export function scopedSearch(data: Evidence, filter: string, question: string, n
       edition?.comparisons?.[row.key]?.mode === 'merged')) return [];
     const sources = row.sources.filter(id => {
       if (ids && !ids.has(id)) return false;
+      if (action && (!board?.revision || (requested && requested.status !== 'open') || !action.linked.get(row.key)?.has(id))) return false;
       if (!status) return true;
       if (!edition || !approved?.has(id) || edition.deferred?.[row.key]?.includes(id)) return false;
       return status !== 'open' || edition.openSources[row.key]?.includes(id);
@@ -95,5 +129,5 @@ export function scopedSearch(data: Evidence, filter: string, question: string, n
   const topic = intent?.rest ?? (ask ? askText.replace(/\bdecide(?:d)?\b/gi, 'decision') : askText);
   const summary = intent ? !topic : !!ask && /^(?:summari[sz]e(?: the)?|what (?:happened|did we discuss) (?:in|at)(?: the)?|(?:请)?(?:总结|回顾)(?:一下)?|(?:都)?(?:讨论|说|讲)了什么)?$/iu
     .test(topic.replace(/[?？。!！]/gu, '').trim());
-  return { matches, filter, question: topic, meetings, status, summary };
+  return { matches, filter, question: topic, meetings, status, summary, actionRevision:action && board?.revision };
 }

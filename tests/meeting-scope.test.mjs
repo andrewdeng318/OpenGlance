@@ -81,3 +81,32 @@ test('approved state filters hide closed mentions and keep original references a
   assert.equal(lookup('What about open source?').matches.length,5);
   assert.deepEqual(scopedSearch({...project,approved:null},'status:open','',now).matches,[]);
 });
+
+test('action filters keep only the linked, approved mentions and use the saved owner and local day', () => {
+  const project = {revision:'notes', sources,
+    items:[{key:'pilot',heading:'Actions',text:'Send pilot budget',sources:['m1','m2','m3','m4']}],
+    approved:{sourceIds:['m1','m2','m3','m4'], labels:{pilot:'open'},
+      openSources:{pilot:['m1','m2','m3']}, deferred:{pilot:['m4']}}};
+  const task = (owner,status,due,...ids) => ({owner,status,due,keys:['pilot'],coveredSources:{pilot:ids}});
+  const board = {revision:'board', evidenceRevision:'notes', actions:{
+    a:task('Alex Lee','blocked','2026-12-15','m2','m4'),
+    b:task('Alex','open','2026-12-16','m3'),
+    c:task('Alex Lee','closed','2026-12-10','m1'),
+    d:{...task('Alex Lee','blocked','2026-12-10','m1'),needsRelink:true},
+  }};
+  const lookup = (filter, q='') => scopedSearch(project,filter,q,now,board);
+  for (const filter of ['owner:"alex lee" budget', '状态：受阻 负责人："Alex Lee" 上周会议',
+    'status:overdue status:blocked', '状态:逾期']) {
+    const hit = lookup(filter);
+    assert.equal(hit.actionRevision,'board');
+    assert.equal(hit.status,'open');
+    assert.deepEqual(hit.matches.map(row=>row.sources),[['m2']]);
+  }
+  assert.deepEqual(lookup('owner:Alex').matches[0].sources,['m3']);
+  assert.deepEqual(lookup('owner:Alex status:overdue').matches,[]);
+  assert.deepEqual(lookup('status:blocked','What are our current decisions?').matches,[]);
+  assert.deepEqual(lookup('owner:"Alex Lee" last meeting').matches,[]);
+  assert.deepEqual(lookup('status:open').matches[0].sources,['m1','m2','m3']);
+  board.evidenceRevision = 'old';
+  assert.deepEqual(lookup('status:blocked').matches,[]);
+});

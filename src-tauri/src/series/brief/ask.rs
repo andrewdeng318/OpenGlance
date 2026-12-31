@@ -6,8 +6,13 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use std::{collections::BTreeSet, path::Path, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+    sync::Arc,
+};
 use tauri::{AppHandle, State, WebviewWindow};
+use uuid::Uuid;
 
 #[derive(Deserialize)]
 pub struct Question {
@@ -16,9 +21,27 @@ pub struct Question {
     keys: Vec<String>,
     meetings: Option<BTreeSet<usize>>,
     status: Option<super::Label>,
+    actions: Option<ActionScope>,
     #[serde(default)]
     files: Vec<FileExcerpt>,
     question: String,
+}
+
+// Only occurrence IDs cross the search boundary. Owner, due date and blocker
+// text stay in the action board and are not appended to the question.
+#[derive(Deserialize)]
+struct ActionScope {
+    revision: Uuid,
+    sources: BTreeMap<String, BTreeSet<Uuid>>,
+}
+
+fn check_actions(dir: &Path, req: &Question) -> Result<(), String> {
+    if let Some(filter) = &req.actions
+        && crate::series::load(dir)?.revision != Some(filter.revision)
+    {
+        return Err("stale".into());
+    }
+    Ok(())
 }
 
 #[derive(Deserialize)]
@@ -60,6 +83,9 @@ fn input(
     if req.status.is_some() && (!req.files.is_empty() || data.approved.is_none()) {
         return Err("stale".into());
     }
+    if req.actions.is_some() && !matches!(req.status, Some(super::Label::Open)) {
+        return Err("stale".into());
+    }
     if let Some(meetings) = &req.meetings {
         if !req.files.is_empty() || meetings.is_empty() {
             return Err("invalid".into());
@@ -85,6 +111,12 @@ fn input(
                 .as_ref()
                 .is_none_or(|m| m.contains(&(index + 1)))
                 && item.sources.contains(&source.session_id)
+                && req.actions.as_ref().is_none_or(|filter| {
+                    filter
+                        .sources
+                        .get(&item.key)
+                        .is_some_and(|ids| ids.contains(&source.session_id))
+                })
                 && req.status.is_none_or(|status| {
                     source.status == "ready"
                         && data.approved.as_ref().is_some_and(|view| {
@@ -189,6 +221,7 @@ async fn answer(
         let _io = state.context_lock.lock().await;
         context::approved_materials(library, target.series_id)?
     };
+    check_actions(dir, req)?;
     let data = snapshot(dir, state, target).await?;
     let (body, allowed) = input(&data, req, &packs)?;
     let settings = local(state.inner.lock().await.settings.clone(), target)?;
@@ -219,6 +252,7 @@ async fn answer(
     };
     let current_data = snapshot(dir, state, target).await?;
     check_version(&current_data, req)?;
+    check_actions(dir, req)?;
     if !req.files.is_empty() {
         let _io = state.context_lock.lock().await;
         let current = context::approved_materials(library, target.series_id)?;
@@ -268,7 +302,6 @@ mod tests {
         state::{ModelMode, Settings},
     };
     use std::{fs, path::PathBuf};
-    use uuid::Uuid;
 
     fn fixture(settings: &Settings) -> (PathBuf, Question, String) {
         let root = std::env::temp_dir().join(format!("ask-{}", Uuid::new_v4()));
@@ -316,6 +349,7 @@ mod tests {
             version: None,
             meetings: None,
             status: None,
+            actions: None,
             files: Vec::new(),
             keys: vec![data.items[0].key.clone(), data.items[2].key.clone()],
             question: "What was the final pilot size and how did it change?".into(),
@@ -445,6 +479,46 @@ mod tests {
         assert_eq!(entry["last"]["meeting"], 1);
         req.meetings = Some(BTreeSet::from([3]));
         assert_eq!(input(&data, &req, &[]).unwrap_err(), "stale");
+    }
+
+    #[test]
+    fn an_action_filter_limits_repeated_mentions_and_checks_the_board_revision() {
+        use crate::series::{brief::Label, edition, link_saved};
+        let (root, mut req, _) = fixture(&Settings::default());
+        let project = req.target.series_id;
+        let later = add(
+            &root,
+            0,
+            "## Weekly\n- The pilot was proposed for one team.",
+        );
+        link_saved(&root, project, &later.to_string(), "Pilot").unwrap();
+        let data = evidence(&root, project).unwrap();
+        let key = req.keys[0].clone();
+        let approval = serde_json::from_value(json!({
+            "seriesId": project, "revision": data.revision, "expected": null,
+            "labels": { (key.clone()): "open", (data.items[1].key.clone()): "check",
+                        (req.keys[1].clone()): "current" }
+        }))
+        .unwrap();
+        req.version = Some(edition::confirm(&root, approval, Language::En).unwrap());
+        let data = evidence(&root, project).unwrap();
+        req.status = Some(Label::Open);
+        req.keys.truncate(1);
+        req.actions = Some(ActionScope {
+            revision: load(&root).unwrap().revision.unwrap(),
+            sources: BTreeMap::from([(key, BTreeSet::from([later]))]),
+        });
+        check_actions(&root, &req).unwrap();
+        let body = input(&data, &req, &[]).unwrap().0;
+        let parsed: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(parsed["evidence"][0]["first"]["meeting"], 3);
+        assert_eq!(parsed["evidence"][0]["last"]["meeting"], 3);
+        assert!(!body.contains(&later.to_string()));
+        req.actions.as_mut().unwrap().revision = Uuid::new_v4();
+        assert_eq!(check_actions(&root, &req).unwrap_err(), "stale");
+        req.meetings = Some(BTreeSet::from([1]));
+        assert_eq!(input(&data, &req, &[]).unwrap_err(), "stale");
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
