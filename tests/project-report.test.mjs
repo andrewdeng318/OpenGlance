@@ -60,3 +60,19 @@ test('same-title disagreements cite both versions without treating either as set
   second.due = first.due;
   assert.match(report('2026-12-28'),/Waiting for samples \[M2 · 2026-12-28, M3 · 2026-12-31\]/);
 });
+
+test('a completion on a day without meetings cites only prior approved mentions', () => {
+  const {data, board} = project('North');
+  board.actions.done.completedOn = '2026-12-30';
+  board.approved.deferred.done = ['North0'];
+  const day = date => projectReport('North', data, board, date, date, en);
+  const {text, count} = day('2026-12-30');
+  assert.equal(count, 1);
+  assert.match(text, /North done · Kai · 2027-01-03 · Marked done 2026-12-30 \[M2 · 2026-12-28\]/);
+  assert.doesNotMatch(text, /M1|M3|M4|North plan|North job|North later/);
+  assert.doesNotMatch(day('2026-12-28').text, /North done/);
+  assert.doesNotMatch(day('2026-12-31').text, /North done/);
+  board.actions.done.status = 'open';
+  delete board.actions.done.completedOn;
+  assert.equal(day('2026-12-30'), null);
+});

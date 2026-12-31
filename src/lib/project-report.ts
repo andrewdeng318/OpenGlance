@@ -16,10 +16,13 @@ export function projectReport(title: string, data: Evidence, board: ActionBoard,
   const edition = board.approved;
   if (!edition || data.revision !== board.evidenceRevision || !start || !end || start > end) return null;
   const dates = new Map<string, string>();
+  const inRange = new Set<string>();
+  const includesDay = (day: string) => day >= start && day <= end;
   data.sources.forEach((source, index) => {
     if (source.status !== 'ready' || !source.startedAt || !edition.sourceIds.includes(source.sessionId)) return;
     const date = localDay(new Date(source.startedAt));
-    if (date >= start && date <= end) dates.set(source.sessionId, 'M' + (index + 1) + ' · ' + date);
+    if (date <= end) dates.set(source.sessionId, 'M' + (index + 1) + ' · ' + date);
+    if (includesDay(date)) inRange.add(source.sessionId);
   });
   const sections = {
     decisions: tr('决策','Decisions'), progress: tr('进展（已完成）','Progress (completed)'),
@@ -43,8 +46,11 @@ export function projectReport(title: string, data: Evidence, board: ActionBoard,
   const groups = new Map<string, {action: TrackedAction; refs: string[]}[]>();
   for (const action of Object.values(board.actions)) {
     if (action.needsRelink || !action.keys.every(key => open.has(key))) continue;
+    // A completion can happen on a day with no meeting. Keep the earlier approved citations
+    // and consume those mentions even when the completion belongs to another report.
+    const completed = action.status === 'closed' && action.completedOn;
     const refs = action.keys.flatMap(key => (action.coveredSources[key] ?? [])
-      .filter(id => open.get(key)!.delete(id)));
+      .filter(id => open.get(key)!.delete(id) && (completed ? includesDay(completed) : inRange.has(id))));
     if (!refs.length) continue;
     const title = normalize(action.title);
     const group = groups.get(title) ?? [];
@@ -52,7 +58,7 @@ export function projectReport(title: string, data: Evidence, board: ActionBoard,
     groups.set(title, group);
   }
 
-  // Only compare explicit values with in-range evidence. A missing value is not a disagreement.
+  // Compare explicit values only for actions in this report. A missing value is not a disagreement.
   const status = {closed: tr('已完成','Done'), blocked: tr('受阻','Blocked'), open: tr('待跟进','Open')};
   const disputedTitles = new Set<string>();
   for (const [title, group] of groups) {
@@ -63,6 +69,7 @@ export function projectReport(title: string, data: Evidence, board: ActionBoard,
     for (const {action, refs} of group) {
       const details = [action.title, disputed && status[action.status],
         action.owner || tr('负责人待确认','Owner unconfirmed'), action.due,
+        action.status === 'closed' && action.completedOn && tr('标记完成于 ', 'Marked done ') + action.completedOn,
         action.status === 'blocked' && action.reason].filter(Boolean).join(' · ');
       const section = action.status === 'closed' ? 'progress' : action.status === 'blocked' ? 'blockers' : 'next';
       add(disputed ? 'conflicts' : section, details, refs);
@@ -70,11 +77,11 @@ export function projectReport(title: string, data: Evidence, board: ActionBoard,
   }
   for (const item of items) {
     const label = edition.labels[item.key];
-    const refs = item.sources.filter(id => dates.has(id));
+    const refs = item.sources.filter(id => inRange.has(id));
     if (label === 'current') add('decisions', item.text, refs);
     if (label === 'conflicting') add('conflicts', item.text, refs);
     if (label === 'open') {
-      const remaining = [...open.get(item.key)!].filter(id => edition.openSources[item.key]?.includes(id));
+      const remaining = [...open.get(item.key)!].filter(id => inRange.has(id) && edition.openSources[item.key]?.includes(id));
       add(disputedTitles.has(normalize(item.text)) ? 'conflicts' : 'next', item.text, remaining);
     }
   }

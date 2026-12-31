@@ -26,6 +26,8 @@ struct Fields {
     owner: Option<String>,
     due: Option<NaiveDate>,
     reason: Option<String>,
+    #[serde(default, rename = "completedOn", skip_serializing_if = "Option::is_none")]
+    completed_on: Option<NaiveDate>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -189,6 +191,13 @@ pub(super) fn board(dir: &Path, req: Request) -> Result<Board, String> {
                 }
                 sources.insert(key, bound.clone());
             }
+            // A local status transition supplies this date. Never trust a date from the form
+            // or invent one when editing a closed action saved by an earlier version.
+            fields.completed_on = match (&fields.status, original.map(|task| &task.fields)) {
+                (Status::Closed, Some(old)) if old.status == Status::Closed => old.completed_on,
+                (Status::Closed, _) => Some(chrono::Local::now().date_naive()),
+                _ => None,
+            };
             fields.title = checked(Some(fields.title), 240)?.ok_or("invalid")?;
             fields.owner = checked(fields.owner, 100)?;
             fields.reason = if fields.status == Status::Blocked {
@@ -317,6 +326,7 @@ mod tests {
                 title: "Demo".into(),
                 status,
                 reason: Some("Waiting for access".into()),
+                completed_on: NaiveDate::from_ymd_opt(1999, 1, 1),
                 owner: None,
                 due: None,
             },
@@ -329,11 +339,18 @@ mod tests {
         assert!(query(groups[1].0, None).unwrap().actions.is_empty());
         let result = query(first, Some(put(Some(id), Status::Closed))).unwrap();
         assert!(result.actions[&id].fields.reason.is_none());
+        let today = chrono::Local::now().date_naive();
+        assert_eq!(result.actions[&id].fields.completed_on, Some(today));
+        let saved = query(first, None).unwrap();
+        assert_eq!(serde_json::to_value(&saved.actions[&id]).unwrap()["completedOn"], today.to_string());
+        let edited = query(first, Some(put(Some(id), Status::Closed))).unwrap();
+        assert_eq!(edited.actions[&id].fields.completed_on, Some(today));
         assert!(result.actions[&id].covered_sources[&key].contains(&a));
         query(first, Some(put(Some(id), Status::Open))).unwrap();
         forget(&dir, &a.to_string()).unwrap();
         let list = query(first, None).unwrap();
         assert!(list.actions[&id].fields.status == Status::Open);
+        assert!(list.actions[&id].fields.completed_on.is_none());
         assert!(list.actions[&id].fields.owner.is_none());
         assert!(!list.actions[&id].covered_sources[&key].contains(&a));
         let extra = add(&dir, 3, "- Prepare walkthrough");

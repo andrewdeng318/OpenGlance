@@ -28,7 +28,7 @@ Try a call with synthetic audio on a Mac. Can you record both sides without shar
 
 ## Meeting preparation and record ownership
 
-[#91](https://github.com/andrewdeng318/OpenGlance/issues/91) · [Local project reports](docs/meeting-series.md#project-reports) combine dated, approved evidence and current commitments in editable daily, weekly or custom drafts. Conflicting statuses, owners and dates retain their citations. Packaged verification is pending.
+[#91](https://github.com/andrewdeng318/OpenGlance/issues/91) · [Local project reports](docs/meeting-series.md#project-reports) combine dated, approved evidence and current commitments in editable daily, weekly or custom drafts. New completions use the local date marked done with citations back to earlier approved meetings. Conflicting statuses, owners and dates retain their citations. Packaged verification is pending.
 
 [#88](https://github.com/andrewdeng318/OpenGlance/issues/88) · [Upcoming meeting brief](docs/meeting-series.md#prepare-from-calendar). Match project names locally with explicit choice on ambiguity, show bounded attendee display names locally, inspect dated approved decisions/commitments with verified citations, and edit or dismiss a private suggested agenda without auto-attaching, joining, recording, or uploading. Live macOS EventKit verification stays batched for release.
 
