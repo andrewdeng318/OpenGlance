@@ -58,6 +58,8 @@ test('a selected review round-trips over TLS, preserving offline edits on confli
   writeFileSync(file('meeting'), JSON.stringify({ ...selection, text: 'June plan' }));
   assert.ok((await run(desktop, push, first)).preview);
   const { id } = await confirm(desktop, ...push);
+  await assert.rejects(run(laptop, ['pull', id, file('meeting')]), { code: 'EEXIST' });
+  assert.equal((await run(laptop, ['devices'])).devices.find(d => d.device === 'laptop').synced, null);
   await run(laptop, ['pull', id, file('offline')]);
   const copy = JSON.parse(readFileSync(file('offline')));
   assert.equal(copy.text, 'June plan');
@@ -163,8 +165,14 @@ test('role changes invalidate a Markdown upload before any local edits leave the
   const { confirm: code } = await run(partner, ['sync', copy]);
   await confirm(desktop, 'share', id, 'river', 'viewer');
   await assert.rejects(run(partner, ['sync', copy], code), /forbidden/);
+  assert.equal((await run(partner, ['status', copy])).notes[0].status, 'read-only');
+  const restored = await confirm(partner, 'sync', copy, '--take-remote');
+  assert.equal(readFileSync(restored.backup, 'utf8'), 'Local edits');
+  assert.equal(readFileSync(copy, 'utf8'), note.text);
+  writeFileSync(copy, 'Local edits');
   await confirm(desktop, 'share', id, 'river', 'remove');
   await assert.rejects(run(partner, ['sync', copy], code), /unavailable/);
+  assert.equal((await run(partner, ['status', copy])).notes[0].status, 'unavailable');
   assert.equal(readFileSync(copy, 'utf8'), 'Local edits');
   assert.equal((await desktop.call({ op:'inspect', id })).text, note.text);
 });
@@ -196,4 +204,37 @@ test('new desktop approvals refresh the same shared copy and preserve a teammate
   assert.equal((await partner.call({ op: 'pull', id })).text, source.text);
   assert.equal((await run(desktop, args, next.confirm, source)).direction, 'current');
   assert.equal((await run(desktop, ['list'])).notes.length, 1);
+});
+
+test('status compares selected checkouts without transferring text or acknowledging receipts', async t => {
+  const { file, desktop, laptop } = await setup(t);
+  const files = [];
+  for (const next of ['current', 'upload', 'download', 'conflict', 'deleted']) {
+    const copy = file(next + '.md');
+    const note = brief('Original text');
+    await desktop.call({ op: 'push', ...note });
+    await run(laptop, ['checkout', note.id, copy]);
+    if (['upload', 'conflict'].includes(next)) writeFileSync(copy, 'Private edit');
+    if (['download', 'conflict'].includes(next)) {
+      await desktop.call({ op: 'push', id: note.id, revision: 1, kind: 'project', text: 'Remote edit' });
+    }
+    if (next === 'deleted') await confirm(desktop, 'delete', note.id);
+    files.push(copy);
+  }
+  const before = await run(laptop, ['devices']);
+  const observer = { ...laptop, async call(body) {
+    assert.deepEqual(Object.keys(body).sort(), body.op === 'devices' ? ['op'] : ['id', 'op']);
+    assert.ok(['devices', 'status'].includes(body.op));
+    const reply = await laptop.call(body);
+    assert.equal(reply.text, undefined);
+    return reply;
+  } };
+  const result = await run(observer, ['status', file('missing.md'), ...files]);
+  assert.deepEqual(result.notes.map(n => n.status),
+    ['check-local-file', 'current', 'upload', 'download', 'conflict', 'deleted']);
+  assert.equal(result.synced, before.devices.find(d => d.device === 'laptop').synced);
+  assert.deepEqual(await run(laptop, ['devices']), before);
+  assert.doesNotMatch(JSON.stringify(result), /Original text|Private edit|Remote edit|digest/);
+  assert.equal(readFileSync(files[3], 'utf8'), 'Private edit');
+  assert.ok((await run(laptop, ['sync', files[3]])).conflict);
 });

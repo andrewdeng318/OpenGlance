@@ -32,7 +32,7 @@ Set `OPENGLANCE_SYNC_URL` to the trusted HTTPS origin without a path. Supply `OP
 
 1. Stage one file offline. For a meeting, select a single saved `.review` file. For a brief, use the existing [approved project grant](../docs/guide.md#local-agent-access) with the desktop executable and pipe its text export directly into the client. Staging creates a new private JSON file and does not contact the service.
 2. Run `push` to see the exact text and destination. Repeat the same command with the displayed confirmation code only if the selection is correct. Changed text, destination, account, device, role or revision requires another preview. A successful write returns the copy ID and new revision.
-3. Use `list` on another device and `pull` one ID into a **new** file. Only the chosen text is downloaded. Use `devices` to see successful sync times. Previews do not count as transfers.
+3. Use `list` on another device and `pull` one ID into a **new** file. Only the chosen text is downloaded. Use `devices` to see successful sync times. Previews do not count as transfers. A download is acknowledged only after writing the new file. If acknowledgement fails, check the saved file and current revision before retrying.
 
 ```sh
 node client.mjs stage meeting "$NEW_NOTE" < "$REVIEW_FILE"
@@ -82,6 +82,19 @@ On macOS, use **Materials → Add source → Choose note** in the desired series
 - Keep the hidden sibling directory (for example `.Plan.md.sync`) with the file. It holds the origin, account, owner, ID, revision, content digest and any displaced versions. The returned `backup` path identifies the saved copy. No device token is saved. If interrupted, preserve the directory and working file, check out a fresh copy under a new name and compare before continuing.
 - Revocation or server deletion stops sync. It does not erase downloaded files, backups or approved desktop snapshots. Revoke the project source separately and remove local copies when no longer needed.
 
+## Check selected notes
+
+Run `node client.mjs status "$PLAN.md" "$REVIEW.md"` to check multiple local checkouts in argument order. The result includes the device’s last successful sync, each file name, version numbers and current role when available. This comparison uses a remote content digest. Only the selected copy IDs are requested. The check never sends local text or paths, downloads remote text, updates a timestamp or writes a file. Use the matching server version.
+
+| Status | Next action |
+| --- | --- |
+| `current` | Text matches. Check the role and revision for membership changes. |
+| `upload` or `download` | Run `sync` for that file to review the change first. |
+| `conflict` | Compare both edits in `sync` before deciding which version to keep. |
+| `read-only` | A viewer edited the local file. Keep it offline or preview `sync "$PLAN.md" --take-remote`. Confirmation backs up the edit and restores the shared text. |
+| `deleted` or `unavailable` | The owner deleted the copy or access is no longer available. The local file stays intact. |
+| `check-local-file` | Check that the file and its hidden sibling directory are present and readable. Other selected notes are still checked. |
+
 ## Control access
 
 All commands below preview first. Repeat with the displayed `--confirm` value to apply. Confirm on a private terminal. Membership changes advance the revision, so older previews cannot silently send an update to a new audience.
@@ -98,4 +111,4 @@ A viewer can read one project copy and subsequent updates. An editor can also ch
 
 ## Check the workflow
 
-Run `node --test tests/selected-sync.test.mjs` from the repository root with OpenSSL available. The tests use disposable accounts, a temporary database and a loopback HTTPS listener. They cover the selected summary, owner refresh of a shared brief, Markdown checkouts, both conflict resolutions, deletion, device revocation, project isolation, viewer and editor behavior and removed access. Native desktop controls, remote deployment and a physical two-device trial are outside this milestone.
+Run `node --test tests/selected-sync.test.mjs` from the repository root with OpenSSL available. The tests use disposable accounts, a temporary database and a loopback HTTPS listener. They cover the selected summary, owner refresh of a shared brief, Markdown checkouts, multi-file status, failed download handling, both conflict resolutions, deletion, device revocation, project isolation, viewer and editor behavior and removed access. Native desktop controls, remote deployment and a physical two-device trial are outside this milestone.

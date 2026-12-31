@@ -2,7 +2,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { request } from 'node:https';
-import { checkout, sync } from './markdown.mjs';
+import { checkout, status, sync } from './markdown.mjs';
 import { checkedText, Fault } from './store.mjs';
 
 function check(ok, code = 'invalid') {
@@ -88,14 +88,15 @@ export async function run(client, args, confirmation, source) {
     const result = await call({ op: 'push', id, kind, revision, text });
     return { ...result, backup };
   }
+  if (op === 'status') return status(client, args.slice(1));
   if (op === 'checkout') return checkout(client, target, member);
   if (op === 'sync') return sync(client, target, member, approve);
   if (op === 'list' || op === 'devices') return call({ op });
   if (op === 'pull') {
     check(member, 'choose-new-local-file');
-    const { id, kind, revision, text, account } = await call({ op, id: target });
+    const { id, kind, revision, text, account } = await call({ op: 'inspect', id: target });
     writeNew(member, { origin, account, id, kind, revision, text: checkedText(text) });
-    return { id, revision };
+    return call({ op: 'received', id, revision });
   }
   check(['push', 'share', 'delete', 'revoke'].includes(op) && target, 'unknown-command');
   const { account, device } = await call({ op: 'devices' });

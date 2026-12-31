@@ -95,10 +95,14 @@ export function openStore(path) {
       requireValue(revision === note.revision, 409, 'conflict');
       return synced({ id, revision });
     }
+    if (op === 'status') {
+      return { id, owner: note.owner, kind: note.kind, role: access, revision: note.revision,
+        digest: createHash('sha256').update(note.text).digest('hex') };
+    }
     if (op === 'pull' || op === 'inspect') {
       const result = { account, ...note, role: access };
       if (owner) result.members = all('SELECT account,role FROM members WHERE note=? ORDER BY account', id);
-      return op === 'pull' ? synced(result) : result;
+      return result;
     }
     requireValue(owner || (op === 'push' && access === 'editor'), 403, 'forbidden');
     requireValue(revision === note.revision, 409, 'conflict');

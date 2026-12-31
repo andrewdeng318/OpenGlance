@@ -43,19 +43,59 @@ export async function checkout({ origin, call }, id, file) {
   return call({ op: 'received', id, revision: remote.revision });
 }
 
-export async function sync({ origin, call }, file, resolution, approve) {
+async function compare({ origin, call }, account, file, op) {
   const dir = folder(file);
-  check(lstatSync(dir).isDirectory(), 'expected-checkout');
-  const state = JSON.parse(read(join(dir, 'base.json')));
+  let state, local;
+  try {
+    check(lstatSync(dir).isDirectory(), 'expected-checkout');
+    state = JSON.parse(read(join(dir, 'base.json')));
+    check(/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(state?.id)
+      && typeof state.id === 'string' && /^[a-f0-9]{64}$/.test(state.base)
+      && Number.isSafeInteger(state.revision) && state.revision > 0, 'expected-checkout');
+    local = checkedText(read(file));
+  } catch (error) {
+    if (error instanceof Fault) throw error;
+    throw new Fault(400, 'check-local-file');
+  }
   const { owner, id, kind, base, revision } = state;
-  const { account, device } = await call({ op: 'devices' });
   check(origin === state.origin && account === state.account, 'wrong-destination');
-  const remote = await call({ op: 'inspect', id });
-  check(remote.owner === owner && remote.kind === kind && remote.revision >= revision, 'wrong-copy');
-  const local = checkedText(read(file));
-  const incoming = checkedText(remote.text);
-  const outgoing = digest(local) !== base;
-  const conflict = outgoing && digest(incoming) !== base && local !== incoming;
+  const remote = await call({ op, id });
+  check(remote.id === id && remote.owner === owner && remote.kind === kind
+    && remote.revision >= revision, 'wrong-copy');
+  const here = digest(local);
+  const there = op === 'status' ? remote.digest : digest(checkedText(remote.text));
+  const change = here === there ? 'current' : here === base ? 'download'
+    : there === base ? 'upload' : 'conflict';
+  return { dir, state, remote, local, change };
+}
+
+// Only copy IDs leave this device. A missing file or a removed grant is local to its row.
+export async function status(client, files) {
+  check(files.length > 0, 'choose-markdown-file');
+  const { account, device, devices } = await client.call({ op: 'devices' });
+  const notes = [];
+  for (const file of files) {
+    const name = basename(file);
+    try {
+      const { state, remote, change } = await compare(client, account, file, 'status');
+      const { id, role, revision } = remote;
+      notes.push({ name, id, role, baseRevision: state.revision, revision,
+        status: change === 'upload' && role === 'viewer' ? 'read-only' : change });
+    } catch (error) {
+      if (!(error instanceof Fault) || error.status === 401 || error.status >= 500) throw error;
+      notes.push({ name, status: error.message });
+    }
+  }
+  return { account, device, synced: devices.find(d => d.device === device)?.synced, notes };
+}
+
+export async function sync(client, file, resolution, approve) {
+  const { origin, call } = client;
+  const { account, device } = await call({ op: 'devices' });
+  const { dir, state, remote, local, change } = await compare(client, account, file, 'inspect');
+  const { owner, id, kind, revision } = state;
+  const incoming = remote.text;
+  const conflict = change === 'conflict';
   const preview = {
     op: 'sync', origin, account, device, owner, id, kind, role: remote.role,
     visibility: remote.members ?? 'Owner and existing project members',
@@ -65,10 +105,12 @@ export async function sync({ origin, call }, file, resolution, approve) {
     return { conflict: preview, choices: remote.role === 'viewer'
       ? ['--take-remote'] : ['--keep-local', '--take-remote'] };
   }
-  check(!resolution || (conflict && ['--keep-local', '--take-remote'].includes(resolution)),
+  // A viewer may restore the shared text without losing a private edit.
+  const restore = change === 'upload' && remote.role === 'viewer' && resolution === '--take-remote';
+  check(!resolution || restore || (conflict && ['--keep-local', '--take-remote'].includes(resolution)),
     'review-current-versions');
-  const upload = outgoing && resolution !== '--take-remote' && local !== incoming;
-  const direction = local === incoming ? 'current' : upload ? 'upload' : 'download';
+  const direction = resolution === '--keep-local' ? 'upload' : resolution === '--take-remote' ? 'download' : change;
+  const upload = direction === 'upload';
   if (direction !== 'current') {
     check(!upload || remote.role !== 'viewer', 'forbidden');
     const pending = approve({ ...preview, direction });
