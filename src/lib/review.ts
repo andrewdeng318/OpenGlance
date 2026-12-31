@@ -1,3 +1,4 @@
+import { chapterMatches, type Chapter } from './chapters';
 import { api } from './api';
 import { exportRecap } from './notion-export';
 import { esc } from './dom';
@@ -90,6 +91,19 @@ export class ReviewPanel {
     ReviewPanel.drafts.delete(id);
   }
 
+  private chapters?: readonly Chapter[] | null;
+  private chapterTopic: string | null = null;
+
+  setChapters(items: readonly Chapter[] | null): void {
+    this.chapters = items;
+    if (this.chapterTopic !== null) this.refresh();
+  }
+
+  changeScope(scope: ReviewScope): void {
+    this.scope = scope;
+    if (this.chapterTopic !== null) this.refresh();
+  }
+
   auto(): void {
     const { llmDestination: dest, settings: s } = this.snapshot();
     const { review, format, data } = this.detail;
@@ -136,6 +150,7 @@ export class ReviewPanel {
   }
 
   async click(action: string): Promise<void> {
+    this.chapterTopic = null;
     if (this.job) {
       if (action === 'review-cancel') await api.cancelReview(this.id, this.job.id).catch(() => {});
       return;
@@ -159,6 +174,14 @@ export class ReviewPanel {
     } else if (action === 'review-make') {
       return this.run({ kind: 'summarize', automatic: false }, false);
     } else if (action === 'review-ask') {
+      const local = this.question.trim().match(/^[／/](?:chapters?(?![a-z0-9])|(?:查)?章节)\s*[:：]?\s*(.*)$/isu);
+      if (local) {
+        this.chapterTopic = local[1].trim();
+        this.question = '';
+        this.refresh();
+        document.getElementById('review-question')?.focus();
+        return;
+      }
       if (!this.question.trim()) { document.getElementById('review-question')?.focus(); return; }
       return this.run({ kind: 'ask', scope: this.scope, question: this.question.trim() }, false);
     }
@@ -211,6 +234,22 @@ export class ReviewPanel {
         return `<button type="button" data-action="jump-speech" data-line="${n}" class="speech-link" aria-label="${label} ${n} · ${esc(time)}${speaker}">${marker}${showTime ? ' ' + esc(time) : ''}${showSpeaker ? speaker : ''}</button>`;
       });
     };
+    const chapterResults = () => {
+      if (blocked || this.chapterTopic === null) return '';
+      const zh = lang === 'zh';
+      const status = (text: string) => `<div class="muted-small" role="status">${esc(text)}</div>`;
+      if (this.scope === 'summary') return status(zh ? '请选择「仅转写」查找章节。' : 'Select Transcript only to search chapters.');
+      if (!segments.length) return status(zh ? '没有可用的转写。' : 'No transcript available.');
+      if (this.chapters === undefined) return status(zh ? '正在读取章节…' : 'Loading chapters…');
+      if (this.chapters === null) return status(zh ? '无法读取章节，请重新打开会议。' : 'Cannot read chapters. Reopen this meeting.');
+      if (!this.chapters.length) return status(zh ? '请先生成或添加章节。' : 'Generate or add chapters first.');
+      const hits = chapterMatches(this.chapters, segments, this.chapterTopic);
+      if (!hits.length) return status(zh ? '没有匹配的章节。' : 'No matching chapters.');
+      return `<div class="review-log" role="status">
+        <span class="muted-small">${zh ? '本机章节' : 'Local chapters'} · ${hits.length} ${esc(this.chapterTopic)}</span>
+        ${hits.map(hit => `<article class="meeting-entry"><strong>${esc(hit.title)}</strong>
+          <div class="meeting-text">${cited('[T' + hit.line + ']', this.detail.fingerprint)} ${esc(hit.excerpt)}</div></article>`).join('')}</div>`;
+    };
     const body = summary.split('\n').map(line => /^#{1,4}\s/.test(line)
       ? `<strong class="review-heading">${esc(line.replace(/^#+\s*/,''))}</strong>` : cited(line.replace(/^[-*] /,'• '), review.sourceFingerprint)).join('\n');
     return `<section class="card review-card">
@@ -232,6 +271,7 @@ export class ReviewPanel {
       ${followups.length ? `<div class="review-log">${followups.map(a => `<article class="meeting-entry">
         <strong>${esc(a.question)}</strong><span class="muted-small">${esc(m[a.scope])} · ${esc(a.model)}</span>
         <div class="meeting-text">${cited(a.answer, a.sourceFingerprint)}</div></article>`).join('')}</div>` : ''}
+      ${chapterResults()}
       <textarea id="review-question" class="textarea" maxlength="1500" rows="2" aria-label="${esc(m.follow)}" placeholder="${esc(m.question)}" ${blocked ? 'disabled' : ''}>${esc(this.question)}</textarea>
       <div class="card-header"><span class="muted-small">${esc(dest.isCloud ? m.cloud : m.local)} · ${esc(dest.model)}</span>
         ${button('ask',d.ovSend,true,blocked)}</div>

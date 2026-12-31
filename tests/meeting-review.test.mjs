@@ -31,6 +31,50 @@ test('contact references stay in the supplied project and respect literal name b
   assert.equal(mentions([{text:'周工复核'}], {name:'周明',alias:'周工'}).length, 1);
 });
 
+test('chapter lookups use only saved ranges and never request or store an answer', async () => {
+  let requests = 0;
+  const { ReviewPanel } = load('review', {
+    './dom': dom, './i18n': i18n, './chapters': load('chapters'),
+    './api': { api: { updateReview: async () => { requests++; } } },
+  });
+  const turns = ['Test devices outside', 'Opening', 'Use TEST devices <b>[T1]</b>', 'Test devices again', '安排测试设备']
+    .map((text,i) => ({ text, segmentId: 's' + i, timestamp: '2026-11-30T09:00:0' + i + 'Z' }));
+  const chapters = [
+    { title: 'Budget <hr>', summary: 'Launch costs', startSegmentId: 's1', endSegmentId: 's3' },
+    { title: 'Next', summary: 'Test devices', startSegmentId: 's4', endSegmentId: 's4' },
+    { title: 'Broken', summary: 'Test devices', startSegmentId: 's0', endSegmentId: 'gone' },
+  ];
+  const settings = { saveAnswers: true, saveTranscripts: true };
+  for (const format of ['json', 'markdown']) {
+    const detail = { format, fingerprint: 'original', review: {summary:'Summary', followups:[]},
+      ...(format === 'json' ? {data:{segments:turns}} : {markdownTurns:turns}) };
+    const panel = ReviewPanel.open(format, detail, () => ({settings,llmDestination:{isCloud:true}}), () => {});
+    panel.setChapters(chapters);
+    panel.question = '/chapters devices test';
+    await panel.click('review-ask');
+    assert.match(panel.html('en'), /Select Transcript only/);
+    panel.changeScope('transcript');
+    const result = panel.html('en');
+    assert.deepEqual([...result.matchAll(/data-line="(\d+)"/g)].map(m => m[1]), ['3','5']);
+    assert.match(result, /Budget &lt;hr&gt;/);
+    assert.doesNotMatch(result, /Broken|Test devices outside|<b>|review-confirm/);
+    panel.question = '／查章节 测试设备';
+    await panel.click('review-ask');
+    const clock = format === 'markdown' ? '09:00:04' : new Date(turns[4].timestamp).toLocaleTimeString('en-GB');
+    assert.match(panel.html('zh'), new RegExp('data-line="5".*' + clock + '.*安排测试设备'));
+    settings.saveTranscripts = false;
+    assert.doesNotMatch(panel.html('zh'), /安排测试设备/);
+    settings.saveTranscripts = true;
+    panel.setChapters(chapters.slice(0, 1));
+    assert.match(panel.html('zh'), /没有匹配/);
+    panel.question = '/chapters';
+    await panel.click('review-ask');
+    assert.match(panel.html('en'), /data-line="2"/);
+    assert.equal(detail.review.followups.length, 0);
+  }
+  assert.equal(requests, 0);
+});
+
 test('provider changes keep custom IDs separate and project lookup never selects a hosted fallback', () => {
   const { switchProvider, searchReason } = load('model-selection');
   const s = { cloudProvider: 'custom', cloudModel: 'team/version-9', cloudDisclosureAccepted: true };

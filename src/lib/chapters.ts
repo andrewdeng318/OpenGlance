@@ -25,6 +25,31 @@ export function resolveChapterRange(chapter: Chapter, turns: TranscriptSegment[]
   };
 }
 
+export function chapterMatches(chapters: readonly Chapter[], turns: TranscriptSegment[], topic: string) {
+  const fold = (text: string) => text.normalize('NFKC').toLowerCase();
+  const words = fold(topic).split(/\s+/).filter(Boolean);
+  const matches = (text: string) => {
+    const value = fold(text);
+    return words.every(word => value.includes(word));
+  };
+  return chapters.flatMap(chapter => {
+    const { startLine, endLine } = resolveChapterRange(chapter, turns);
+    if (!startLine || endLine < startLine) return [];
+    const { title, summary } = chapter;
+    if (words.length) {
+      for (let line = startLine; line <= endLine; line++) {
+        const text = turns[line - 1].text.trim();
+        if (!matches(text)) continue;
+        const start = Math.max(0, fold(text).indexOf(words[0]) - 55);
+        const excerpt = (start ? '…' : '') + text.slice(start, start + 180) + (text.length > start + 180 ? '…' : '');
+        return [{ title, line, excerpt }];
+      }
+      if (!matches(title + ' ' + summary)) return [];
+    }
+    return [{ title, line: startLine, excerpt: summary }];
+  });
+}
+
 export function formatTurnStamp(turn: TranscriptSegment | undefined): string {
   if (!turn?.timestamp) return '--:--:--';
   const date = new Date(turn.timestamp);
@@ -49,6 +74,7 @@ export async function savedChapters(
   turns: TranscriptSegment[],
   zh: boolean,
   active: boolean,
+  onChapters?: (chapters: readonly Chapter[] | null) => void,
 ) {
   if (!turns.length) {
     host.replaceChildren();
@@ -65,10 +91,12 @@ export async function savedChapters(
   try {
     chapters = await request(null);
   } catch {
+    if (host.isConnected) onChapters?.(null);
     host.textContent = tr('无法读取章节目录，请重新打开这场会议。', 'Could not load chapters. Reopen this meeting.');
     return;
   }
   if (!host.isConnected) return;
+  onChapters?.(chapters);
 
   function turnOptions(selectedId: string): string {
     return turns.map((turn, idx) => {
@@ -233,6 +261,7 @@ export async function savedChapters(
     host.inert = true;
     try {
       chapters = await request(edit);
+      if (host.isConnected) onChapters?.(chapters);
       editingId = null;
       message = successText;
     } catch (error) {

@@ -1653,7 +1653,7 @@ async function openSavedSession(id: string, justEnded = false): Promise<void> {
       const panel = document.getElementById('meeting-review');
       if (!panel) return;
       panel.innerHTML = view.panel!.html(state.draft!.language);
-      const log = panel.querySelector('.review-log');
+      const log = panel.querySelector('.review-log:not([role])');
       if (log) log.scrollTop = log.scrollHeight;
       panel.querySelector('[role="alert"],[role="status"]')?.scrollIntoView({block: 'nearest'});
     });
@@ -2061,7 +2061,7 @@ function render(): void {
     const zh = state.draft.language === 'zh';
     const active = state.snapshot?.sessionId === meeting.id;
     if (notes) void savedNotes(notes, meeting.id, turns, zh, active);
-    if (chapters) void savedChapters(chapters, meeting.id, turns, zh, active);
+    if (chapters) void savedChapters(chapters, meeting.id, turns, zh, active, items => meeting.panel?.setChapters(items));
   }
   if (player && meeting?.detail?.format === 'json') {
     replay = playback(player, meeting.id, meeting.detail.data.segments, state.draft.language === 'zh');
@@ -2830,7 +2830,7 @@ root.addEventListener('input', (event) => {
   const panel = state.meeting?.panel;
   if (panel && el.id === 'review-question') { panel.question = el.value; return; }
   if (panel && el.id === 'review-editor') { panel.edit = el.value; return; }
-  if (panel && el.id === 'review-scope') { panel.scope = el.value as ReviewScope; return; }
+  if (panel && el.id === 'review-scope') { panel.changeScope(el.value as ReviewScope); return; }
   const s = state.draft;
   if (!s) return;
   if (el.id === 'model-search') {
