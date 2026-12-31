@@ -54,7 +54,7 @@ export function remainingAgenda(brief: CalendarBriefData | null, items: AgendaDr
   return { version: brief.version, keys };
 }
 
-export function calendarBrief(data: Evidence, tr: Translate, now = new Date()) {
+export function calendarBrief(data: Evidence, tr: Translate, now = new Date(), attendees: readonly string[] = []) {
   const { approved, previous, items } = data;
   if (!approved) return null;
   const numbers = new Map(approved.sourceIds.map((id, i) => [id, i + 1]));
@@ -126,16 +126,21 @@ export function calendarBrief(data: Evidence, tr: Translate, now = new Date()) {
     for (const key of topic.keys) combined.set(key, topic);
   }
 
+  // A matching display name can break a tie in the preview, never establish identity.
+  const name = (value: string) => value.trim().replace(/\s+/g, ' ').toLowerCase();
+  const invited = new Set(attendees.map(name).filter(Boolean));
   const agenda = rows.flatMap(row => {
     if (row.label === 'retired') return [];
     const { task } = row;
+    const matchesName = !!task?.owner && invited.has(name(task.owner));
     const blocked = task?.status === 'blocked';
     const overdue = task?.due && task.due < today;
     if (task) {
       // Only the preview uses these details. remainingAgenda carries original keys.
       row.text = [row.text, blocked ? tr('受阻', 'Blocked') : tr('待跟进', 'Open'),
         task.owner || tr('负责人待确认', 'Owner unconfirmed'), task.due,
-        overdue && tr('已逾期', 'Overdue'), blocked && task.reason].filter(Boolean).join(' · ');
+        overdue && tr('已逾期', 'Overdue'), blocked && task.reason,
+        matchesName && tr('邀请名单有同名者', 'Owner name on invite')].filter(Boolean).join(' · ');
       if (suggested.has(task)) return [];
       suggested.add(task);
     } else if (row.label !== 'conflicting' && !separate.has(row.key)) {
@@ -157,9 +162,9 @@ export function calendarBrief(data: Evidence, tr: Translate, now = new Date()) {
       : row.label === 'open' ? tr('核对进度和负责人', 'Check progress and ownership')
       : tr('复核决定', 'Review decision');
     const ref = row.keys ? ` [M${numbers.get(row.sources[0].sessionId)}]` : '';
-    return [{priority, due: task?.due ?? '9999-12-31', key: row.key,
+    return [{priority, matchesName, due: task?.due ?? '9999-12-31', key: row.key,
       keys: topic?.keys ?? row.keys, text: topic?.text ?? `${prompt}${ref}: ${row.text}`}];
-  }).sort((a,b) => a.priority - b.priority || a.due.localeCompare(b.due))
+  }).sort((a,b) => a.priority - b.priority || a.due.localeCompare(b.due) || Number(b.matchesName) - Number(a.matchesName))
     .slice(0, 3).map(({key, keys, text}) => ({key, keys, text}));
   return { version: approved.version, rows, agenda };
 }

@@ -219,3 +219,32 @@ test('separate deliveries of the same note keep their own agenda sources and own
   assert.deepEqual(remainingAgenda(brief,[draft[1]]),{version:'v',keys:['quote@c']});
   assert.deepEqual(remainingAgenda(brief,[draft[2]]),{version:'v',keys:['quote@d']});
 });
+
+test('an invited owner breaks deadline ties in the local agenda without changing task or scope data', () => {
+  const en = (_, text) => text;
+  const now = new Date(2027,0,8);
+  const keys = ['pilot','name','schedule','Rae','earlier'];
+  const sources = keys.map((key,i) => ({sessionId:'m'+i, startedAt:'2027-01-0'+(i+1)+'T12:00:00', status:'ready'}));
+  const items = keys.map((key,i) => ({key, text:'Check '+key, sources:['m'+i]}));
+  const approved = {
+    version:'approved', sourceIds:sources.map(s=>s.sessionId),
+    labels:Object.fromEntries(keys.map(key=>[key,'open'])),
+    openSources:Object.fromEntries(items.map(item=>[item.key,item.sources])),
+    calendarActions:keys.map((key,i)=>({keys:[key], status:'open', owner:['Sam Lee','Sam','Jo',null,'Kai'][i],
+      due:key === 'earlier' ? '2027-01-09' : '2027-01-10'})),
+  };
+  const data = {revision:'r', sources, items, approved};
+  const before = structuredClone(data);
+  const order = brief => brief.agenda.map(entry=>entry.key);
+  assert.deepEqual(order(calendarBrief(data,en,now)),['earlier','Rae','schedule']);
+  const attendees = ['  sam  LEE ', 'Rae'];
+  const brief = calendarBrief(data,en,now,attendees);
+  assert.deepEqual(order(brief),['earlier','pilot','Rae']);
+  assert.match(brief.agenda[1].text,/Sam Lee.*Owner name on invite/);
+  assert.match(calendarBrief(data,zh=>zh,now,attendees).agenda[1].text,/邀请名单有同名者/);
+  assert.equal(brief.rows.filter(r=>r.text.includes('Owner name on invite')).length,1);
+  const draft = createAgendaDraft(brief);
+  const kept = removeAgendaDraftItem(draft, draft[2].id);
+  assert.deepEqual(remainingAgenda(brief,kept),{version:'approved',keys:['earlier','pilot']});
+  assert.deepEqual(data,before);
+});

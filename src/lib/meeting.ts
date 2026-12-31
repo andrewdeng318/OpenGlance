@@ -335,7 +335,7 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
       const data = await seriesApi.calendar(projectId);
       if (!currentSelection(step, await seriesApi.book())) return;
       briefRevision = data.revision;
-      briefData = calendarBrief(data, tr);
+      briefData = calendarBrief(data, tr, new Date(), briefEvent.attendees);
       briefAgenda = createAgendaDraft(briefData);
     } catch {
       if (step !== briefGen) return;
