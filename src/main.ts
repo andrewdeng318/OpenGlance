@@ -7,6 +7,7 @@ import { openSeries } from './lib/series';
 import { openAudioImport } from './lib/audio-workspace';
 import { openVoiceNotes } from './lib/voice-notes';
 import { savedNotes } from './lib/annotations';
+import { savedChapters } from './lib/chapters';
 import { playback } from './lib/playback';
 import { formatSpeakerLabel, openGroupRenameDialog, openSpeakerDialog } from './lib/speakers';
 import { ReviewPanel } from './lib/review';
@@ -1735,7 +1736,7 @@ function renderMeeting(d: ReturnType<typeof getDict>, view: MeetingView, banner:
     <h2 id="meeting-title" tabindex="-1">${esc(record?.template?.name || d.localMeeting)}${started ? ' · ' + esc(meetingTime(started)) : ''}</h2>
   </div>${banner}
     ${record && !isSessionOpen() && !tx.some(t=>t.channel==='imported') ? '<section id="meeting-audio" class="card meeting-replay"></section>' : ''}
-    <div id="meeting-review">${view.panel?.html(state.draft!.language) ?? ''}</div><div id="personal-notes"></div>${body}`;
+    <div id="meeting-review">${view.panel?.html(state.draft!.language) ?? ''}</div><div id="meeting-chapters"></div><div id="personal-notes"></div>${body}`;
 }
 
 function renderArchiveCard(d: ReturnType<typeof getDict>, includeSessions: boolean): string {
@@ -2053,8 +2054,13 @@ function render(): void {
   const player = document.getElementById('meeting-audio');
   const meeting = state.meeting;
   const notes = document.getElementById('personal-notes');
+  const chapters = document.getElementById('meeting-chapters');
   if (notes && meeting?.detail) {
     void savedNotes(notes, meeting.id, meeting.detail.format === 'json' ? meeting.detail.data.segments : [],
+      state.draft.language === 'zh', state.snapshot?.sessionId === meeting.id);
+  }
+  if (chapters && meeting?.detail) {
+    void savedChapters(chapters, meeting.id, meeting.detail.format === 'json' ? meeting.detail.data.segments : [],
       state.draft.language === 'zh', state.snapshot?.sessionId === meeting.id);
   }
   if (player && meeting?.detail?.format === 'json') {

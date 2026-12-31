@@ -5,6 +5,7 @@ mod archive;
 mod audio;
 mod calls;
 mod captions;
+mod chapters;
 mod context;
 mod credentials;
 mod dictation;
@@ -1804,6 +1805,7 @@ pub fn run() {
             delete_saved_session,
             annotations::annotate_meeting,
             annotations::meeting_annotations,
+            chapters::meeting_chapters,
             playback::meeting_audio_info,
             playback::meeting_audio_clip,
             playback::delete_meeting_audio,

@@ -1,0 +1,438 @@
+// Topic chapters stay local and separate from transcripts, audio, review fingerprints and exports.
+use crate::{
+    archive::{self, SavedDetail},
+    context,
+    state::{AppState, SessionRecord, TranscriptSegment},
+};
+use serde::{Deserialize, Serialize};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+use tauri::{AppHandle, State, WebviewWindow};
+use uuid::Uuid;
+
+const MAX_CHAPTERS: usize = 60;
+const MAX_TITLE_CHARS: usize = 120;
+const MAX_SUMMARY_CHARS: usize = 400;
+const GAP_SPLIT_SECS: i64 = 90;
+const TARGET_BUCKETS: usize = 6;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Chapter {
+    pub id: Uuid,
+    pub title: String,
+    pub summary: String,
+    pub start_segment_id: String,
+    pub end_segment_id: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum ChapterEdit {
+    Generate,
+    Add {
+        title: String,
+        summary: String,
+        #[serde(rename = "startSegmentId")]
+        start_segment_id: String,
+        #[serde(rename = "endSegmentId")]
+        end_segment_id: String,
+    },
+    Update {
+        id: Uuid,
+        title: String,
+        summary: String,
+        #[serde(rename = "startSegmentId")]
+        start_segment_id: String,
+        #[serde(rename = "endSegmentId")]
+        end_segment_id: String,
+    },
+    Remove {
+        id: Uuid,
+    },
+}
+
+fn validate_text(title: &str, summary: &str) -> Result<(String, String), String> {
+    let trimmed_title = title.trim();
+    let trimmed_summary = summary.trim();
+    if trimmed_title.is_empty()
+        || trimmed_title.chars().count() > MAX_TITLE_CHARS
+        || trimmed_title.contains(['\r', '\n'])
+        || trimmed_summary.chars().count() > MAX_SUMMARY_CHARS
+        || trimmed_summary.contains(['\r', '\n'])
+    {
+        return Err("invalid".into());
+    }
+    Ok((trimmed_title.to_string(), trimmed_summary.to_string()))
+}
+
+fn validate_bounds(
+    segments: &[TranscriptSegment],
+    start_id: &str,
+    end_id: &str,
+) -> Result<(usize, usize), String> {
+    let start_idx = segments
+        .iter()
+        .position(|s| s.segment_id == start_id)
+        .ok_or("stale")?;
+    let end_idx = segments
+        .iter()
+        .position(|s| s.segment_id == end_id)
+        .ok_or("stale")?;
+    if start_idx > end_idx {
+        return Err("invalid".into());
+    }
+    Ok((start_idx, end_idx))
+}
+
+fn compact_line(text: &str, max_chars: usize) -> String {
+    let collapsed = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut chars = collapsed.chars();
+    let prefix: String = chars.by_ref().take(max_chars).collect();
+    if chars.next().is_some() {
+        format!("{}…", prefix.trim_end())
+    } else {
+        prefix
+    }
+}
+
+fn generate_from_segments(segments: &[TranscriptSegment]) -> Vec<Chapter> {
+    if segments.is_empty() {
+        return Vec::new();
+    }
+    let mut starts = vec![0usize];
+    for idx in 1..segments.len() {
+        if (segments[idx].timestamp - segments[idx - 1].timestamp).num_seconds() >= GAP_SPLIT_SECS {
+            starts.push(idx);
+        }
+    }
+    if starts.len() == 1 && segments.len() >= 8 {
+        let bucket_count = TARGET_BUCKETS.min((segments.len() + 3) / 4);
+        let step = (segments.len() + bucket_count - 1) / bucket_count;
+        starts = (0..segments.len()).step_by(step.max(1)).collect();
+    }
+    if starts.len() > MAX_CHAPTERS {
+        let step = (starts.len() + MAX_CHAPTERS - 1) / MAX_CHAPTERS;
+        starts = starts.into_iter().step_by(step.max(1)).collect();
+    }
+    starts
+        .iter()
+        .enumerate()
+        .map(|(i, &start_idx)| {
+            let end_idx = starts
+                .get(i + 1)
+                .map(|&next| next.saturating_sub(1))
+                .unwrap_or(segments.len() - 1)
+                .max(start_idx);
+            let lead = segments[start_idx].text.trim();
+            let title = if lead.is_empty() {
+                format!("Chapter {}", i + 1)
+            } else {
+                compact_line(lead, 42)
+            };
+            let summary_source = segments[start_idx..=end_idx]
+                .iter()
+                .map(|s| s.text.trim())
+                .filter(|t| !t.is_empty())
+                .take(2)
+                .collect::<Vec<_>>()
+                .join(" · ");
+            Chapter {
+                id: Uuid::new_v4(),
+                title,
+                summary: compact_line(&summary_source, 160),
+                start_segment_id: segments[start_idx].segment_id.clone(),
+                end_segment_id: segments[end_idx].segment_id.clone(),
+            }
+        })
+        .collect()
+}
+
+fn path(dir: &Path, id: &str) -> Result<PathBuf, String> {
+    let uuid = Uuid::parse_str(id).map_err(|_| "invalid")?;
+    if id != uuid.to_string() {
+        return Err("invalid".into());
+    }
+    Ok(dir.join(format!("{uuid}.chapters")))
+}
+
+pub fn save(dir: &Path, id: &str, chapters: &[Chapter]) -> Result<(), String> {
+    let file = path(dir, id)?;
+    if chapters.is_empty() {
+        return match fs::remove_file(file) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(_) => Err("storage".into()),
+        };
+    }
+    let data = serde_json::to_vec(&(id, chapters)).map_err(|_| "storage")?;
+    context::atomic_write_private(&file, &data).map_err(|_| "storage".into())
+}
+
+// Keep chapters recoverable if deleting the underlying meeting fails.
+pub fn remove_with(
+    dir: &Path,
+    id: &str,
+    remove: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    let file = path(dir, id)?;
+    match fs::symlink_metadata(&file) {
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return remove(),
+        Ok(m) if m.is_file() => {}
+        _ => return Err("storage".into()),
+    }
+    let staged = dir.join(format!(".{id}.{}.deleting", Uuid::new_v4()));
+    fs::rename(&file, &staged).map_err(|_| "storage")?;
+    if let Err(error) = remove() {
+        fs::rename(staged, file).map_err(|_| "storage")?;
+        return Err(error);
+    }
+    fs::remove_file(staged).map_err(|_| "storage".into())
+}
+
+fn read(dir: &Path, id: &str) -> Result<Vec<Chapter>, String> {
+    let file = path(dir, id)?;
+    match fs::symlink_metadata(&file) {
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Ok(m) if m.is_file() && m.len() <= 2_000_000 => {}
+        _ => return Err("storage".into()),
+    }
+    let (owner, chapters): (String, Vec<Chapter>) =
+        serde_json::from_slice(&fs::read(file).map_err(|_| "storage")?).map_err(|_| "storage")?;
+    if owner != id {
+        return Err("stale".into());
+    }
+    Ok(chapters)
+}
+
+fn sort_chapters(chapters: &mut [Chapter], segments: &[TranscriptSegment]) {
+    chapters.sort_by_key(|chapter| {
+        segments
+            .iter()
+            .position(|s| s.segment_id == chapter.start_segment_id)
+            .unwrap_or(usize::MAX)
+    });
+}
+
+fn apply_edit(
+    chapters: &mut Vec<Chapter>,
+    record: &SessionRecord,
+    edit: ChapterEdit,
+) -> Result<(), String> {
+    match edit {
+        ChapterEdit::Generate => {
+            if record.segments.is_empty() {
+                return Err("empty".into());
+            }
+            *chapters = generate_from_segments(&record.segments);
+        }
+        ChapterEdit::Add {
+            title,
+            summary,
+            start_segment_id,
+            end_segment_id,
+        } => {
+            if chapters.len() >= MAX_CHAPTERS {
+                return Err("limit".into());
+            }
+            let (title, summary) = validate_text(&title, &summary)?;
+            validate_bounds(&record.segments, &start_segment_id, &end_segment_id)?;
+            chapters.push(Chapter {
+                id: Uuid::new_v4(),
+                title,
+                summary,
+                start_segment_id,
+                end_segment_id,
+            });
+            sort_chapters(chapters, &record.segments);
+        }
+        ChapterEdit::Update {
+            id,
+            title,
+            summary,
+            start_segment_id,
+            end_segment_id,
+        } => {
+            let (title, summary) = validate_text(&title, &summary)?;
+            validate_bounds(&record.segments, &start_segment_id, &end_segment_id)?;
+            let chapter = chapters.iter_mut().find(|c| c.id == id).ok_or("stale")?;
+            chapter.title = title;
+            chapter.summary = summary;
+            chapter.start_segment_id = start_segment_id;
+            chapter.end_segment_id = end_segment_id;
+            sort_chapters(chapters, &record.segments);
+        }
+        ChapterEdit::Remove { id } => {
+            let index = chapters.iter().position(|c| c.id == id).ok_or("stale")?;
+            chapters.remove(index);
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn meeting_chapters(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: State<'_, Arc<AppState>>,
+    session_id: String,
+    edit: Option<ChapterEdit>,
+) -> Result<Vec<Chapter>, String> {
+    crate::require_main_window(&window)?;
+    let _archive = state.archive_lock.lock().await;
+    if edit.is_some()
+        && state
+            .inner
+            .lock()
+            .await
+            .current_session
+            .as_ref()
+            .is_some_and(|r| r.session_id == session_id)
+    {
+        return Err("active".into());
+    }
+    let dir = archive::sessions_dir(&app)?;
+    let mut chapters = read(&dir, &session_id)?;
+    let record = if edit.is_some() || !chapters.is_empty() {
+        match archive::read_session_in_dir(&dir, &session_id).map_err(|_| "stale")? {
+            SavedDetail::Json(record) => Some(record),
+            SavedDetail::Markdown(_) if edit.is_some() => return Err("empty".into()),
+            SavedDetail::Markdown(_) => None,
+        }
+    } else {
+        None
+    };
+    if let (Some(edit), Some(record)) = (edit, record.as_ref()) {
+        apply_edit(&mut chapters, record, edit)?;
+        save(&dir, &session_id, &chapters)?;
+    }
+    Ok(chapters)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::ModelMode;
+    use chrono::{DateTime, Utc};
+
+    fn seg(id: &str, text: &str, ts: &str) -> TranscriptSegment {
+        TranscriptSegment {
+            segment_id: id.into(),
+            text: text.into(),
+            channel: "microphone".into(),
+            timestamp: DateTime::parse_from_rfc3339(ts)
+                .unwrap()
+                .with_timezone(&Utc),
+        }
+    }
+
+    fn sample_record() -> SessionRecord {
+        let mut rec = SessionRecord::new(ModelMode::Local);
+        rec.segments = vec![
+            seg("s1", "Kickoff and goals for Q1 planning", "2026-12-30T09:00:00Z"),
+            seg("s2", "Review timeline milestones and owners", "2026-12-30T09:00:30Z"),
+            seg("s3", "Budget review for cloud inference spend", "2026-12-30T09:03:00Z"),
+            seg("s4", "Confirm cap and monthly alert thresholds", "2026-12-30T09:03:45Z"),
+        ];
+        rec
+    }
+
+    #[test]
+    fn generates_chapters_on_time_gaps_and_preserves_order() {
+        let rec = sample_record();
+        let chapters = generate_from_segments(&rec.segments);
+        assert_eq!(chapters.len(), 2);
+        assert_eq!(chapters[0].start_segment_id, "s1");
+        assert_eq!(chapters[0].end_segment_id, "s2");
+        assert_eq!(chapters[1].start_segment_id, "s3");
+        assert_eq!(chapters[1].end_segment_id, "s4");
+    }
+
+    #[test]
+    fn splits_long_continuous_transcripts_into_bounded_buckets() {
+        let mut rec = SessionRecord::new(ModelMode::Local);
+        for i in 0..12 {
+            rec.segments.push(seg(
+                &format!("t{i}"),
+                &format!("Topic discussion turn {i}"),
+                &format!("2026-12-30T10:00:{:02}Z", i * 4),
+            ));
+        }
+        let chapters = generate_from_segments(&rec.segments);
+        assert!(chapters.len() >= 3 && chapters.len() <= TARGET_BUCKETS);
+        assert_eq!(chapters.first().unwrap().start_segment_id, "t0");
+        assert_eq!(chapters.last().unwrap().end_segment_id, "t11");
+    }
+
+    #[test]
+    fn validates_rename_bounds_and_stale_ids() {
+        let rec = sample_record();
+        let mut chapters = Vec::new();
+        apply_edit(&mut chapters, &rec, ChapterEdit::Generate).unwrap();
+        let id = chapters[1].id;
+        assert_eq!(
+            apply_edit(
+                &mut chapters,
+                &rec,
+                ChapterEdit::Update {
+                    id,
+                    title: "Budget".into(),
+                    summary: "Cap approved".into(),
+                    start_segment_id: "s4".into(),
+                    end_segment_id: "s2".into(),
+                }
+            ),
+            Err("invalid".into())
+        );
+        assert_eq!(
+            apply_edit(
+                &mut chapters,
+                &rec,
+                ChapterEdit::Update {
+                    id,
+                    title: "Budget".into(),
+                    summary: "Cap approved".into(),
+                    start_segment_id: "missing".into(),
+                    end_segment_id: "s4".into(),
+                }
+            ),
+            Err("stale".into())
+        );
+        apply_edit(
+            &mut chapters,
+            &rec,
+            ChapterEdit::Update {
+                id,
+                title: "Budget review".into(),
+                summary: "Monthly cap confirmed".into(),
+                start_segment_id: "s2".into(),
+                end_segment_id: "s4".into(),
+            },
+        )
+        .unwrap();
+        let updated = chapters.iter().find(|c| c.id == id).unwrap();
+        assert_eq!(updated.title, "Budget review");
+        assert_eq!(updated.start_segment_id, "s2");
+    }
+
+    #[test]
+    fn persists_separately_and_rolls_back_failed_delete() {
+        let dir = std::env::temp_dir().join(format!("og-chapters-{}", Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let rec = sample_record();
+        let chapters = generate_from_segments(&rec.segments);
+        save(&dir, &rec.session_id, &chapters).unwrap();
+        assert_eq!(read(&dir, &rec.session_id).unwrap().len(), 2);
+        assert_eq!(
+            remove_with(&dir, &rec.session_id, || Err("locked".into())),
+            Err("locked".into())
+        );
+        assert_eq!(read(&dir, &rec.session_id).unwrap().len(), 2);
+        remove_with(&dir, &rec.session_id, || Ok(())).unwrap();
+        assert!(read(&dir, &rec.session_id).unwrap().is_empty());
+        let _ = fs::remove_dir_all(dir);
+    }
+}

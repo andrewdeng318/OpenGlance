@@ -872,11 +872,13 @@ pub(crate) fn delete_session_in_dir(dir: &Path, session_id: &str) -> Result<bool
     }
     crate::playback::remove(dir, session_id)?;
     crate::annotations::remove_with(dir, session_id, || {
-        crate::review::remove(dir, session_id)?;
-        for target in matched_files {
-            fs::remove_file(&target).map_err(|e| e.to_string())?;
-        }
-        Ok(())
+        crate::chapters::remove_with(dir, session_id, || {
+            crate::review::remove(dir, session_id)?;
+            for target in matched_files {
+                fs::remove_file(&target).map_err(|e| e.to_string())?;
+            }
+            Ok(())
+        })
     })?;
     Ok(true)
 }
