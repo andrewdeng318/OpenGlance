@@ -9,18 +9,25 @@ function check(ok, code = 'invalid') {
   if (!ok) throw new Fault(400, code);
 }
 
-export function stage(kind, source) {
+function selection(kind, source) {
   check(typeof source?.revision === 'string' && source.revision);
   const meeting = kind === 'meeting' && source.sessionId && Array.isArray(source.followups);
   const project = kind === 'project' && source.project && source.apiVersion === 1;
   check(meeting || project, 'expected-review-or-approved-brief');
   const text = checkedText(meeting ? source.summary : source.text);
-  return { id: randomUUID(), revision: 0, kind, text };
+  const key = meeting ? source.sessionId : source.project;
+  check(typeof key === 'string' && key.trim(), 'expected-source-id');
+  const sourceDigest = createHash('sha256').update(JSON.stringify([kind, key])).digest('hex');
+  return { kind, text, sourceDigest };
+}
+
+export function stage(kind, source) {
+  return { id: randomUUID(), revision: 0, ...selection(kind, source) };
 }
 
 function writeNew(file, data) {
   check(file);
-  writeFileSync(file, JSON.stringify(data, null, 2) + '\n', { mode: 0o600, flag: 'wx' });
+  writeFileSync(file, JSON.stringify(data, null, 2) + '\n', { mode: 0o600, flag: 'wx', flush: true });
 }
 
 export function connect(endpoint, token, ca) {
@@ -55,13 +62,32 @@ export function connect(endpoint, token, ca) {
 }
 
 // A second invocation must match the exact text, recipient, role, device, revision and destination.
-export async function run(client, args, confirmation) {
+export async function run(client, args, confirmation, source) {
   const [op, target, member, role] = args;
   const { origin, call } = client;
   const approve = preview => {
     const code = createHash('sha256').update(JSON.stringify(preview)).digest('hex').slice(0, 20);
     return confirmation === code ? null : { preview, confirm: code };
   };
+  if (op === 'refresh') {
+    // The original selection binds a desktop source to one copy without sending its identifier.
+    const { id, kind, sourceDigest } = JSON.parse(readFileSync(target, 'utf8'));
+    const next = selection(kind, source);
+    check(sourceDigest === next.sourceDigest, 'wrong-source');
+    const { text } = next;
+    const { account, device } = await call({ op: 'devices' });
+    const remote = await call({ op: 'inspect', id });
+    check(remote.role === 'owner' && remote.kind === kind && remote.owner === account, 'wrong-copy');
+    const { revision, members } = remote;
+    const current = checkedText(remote.text);
+    if (current === text) return { id, revision, direction: 'current' };
+    const pending = approve({ op, origin, account, device, id, kind, members, revision, current, text });
+    if (pending) return pending;
+    const backup = target + '.previous-' + randomUUID() + '.json';
+    writeNew(backup, { origin, account, id, kind, revision, text: current });
+    const result = await call({ op: 'push', id, kind, revision, text });
+    return { ...result, backup };
+  }
   if (op === 'checkout') return checkout(client, target, member);
   if (op === 'sync') return sync(client, target, member, approve);
   if (op === 'list' || op === 'devices') return call({ op });
@@ -117,7 +143,8 @@ if (import.meta.main) {
     } else {
       const confirm = args.at(-1)?.startsWith('--confirm=') ? args.pop().slice(10) : null;
       const client = connect(process.env.OPENGLANCE_SYNC_URL, process.env.OPENGLANCE_SYNC_TOKEN);
-      console.log(JSON.stringify(await run(client, args, confirm), null, 2));
+      const source = args[0] === 'refresh' ? JSON.parse(readFileSync(0, 'utf8')) : undefined;
+      console.log(JSON.stringify(await run(client, args, confirm, source), null, 2));
     }
   } catch (error) {
     console.error(error instanceof Fault ? error.message : 'Check input, destination and local file. Inspect remote state before retrying.');

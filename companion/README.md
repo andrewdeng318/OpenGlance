@@ -46,6 +46,24 @@ node client.mjs devices
 
 To work offline, edit only the `text` value of a pulled JSON file. Push that file when ready. After each successful write, pull the latest revision into a fresh file before the next edit. Never change revision numbers manually. A conflict preserves both copies. Pull into a separate file, compare and combine the texts yourself, then preview the merged version and confirm. If a response is lost, inspect the ID and remote text before retrying. A repeated creation cannot overwrite an existing copy with that ID.
 
+## Refresh from the desktop
+
+Keep the original staged file in private storage. It contains the selected text, a random copy ID and a local digest of the source type and ID. The digest prevents accidental updates from another meeting or project. It never travels to the service.
+
+Once the first push succeeds, the owner can refresh the same copy from a newly saved review or approved brief. For a project, obtain the desktop grant for the new revision first. Use just the command pair for your selection.
+
+```sh
+node client.mjs refresh "$NEW_NOTE" < "$REVIEW_FILE"
+node client.mjs refresh "$NEW_NOTE" --confirm="$CODE" < "$REVIEW_FILE"
+
+"$OPENGLANCE_BIN" --brief --text | node client.mjs refresh "$NEW_BRIEF"
+"$OPENGLANCE_BIN" --brief --text | node client.mjs refresh "$NEW_BRIEF" --confirm="$CODE"
+```
+
+Compare the current and proposed text, destination and members before confirming. Review any teammate changes first. A changed preview needs a new confirmation. The owner keeps a private backup of the displaced version beside the staged file. The copy ID and sharing roles stay in place. Other devices can sync their existing Markdown checkouts. Matching text needs no write. A deleted copy cannot be refreshed.
+
+A pulled JSON file or an older staged file without a source digest cannot establish this link. Keep using the Markdown workflow for those copies. Staging again creates a separate private copy.
+
 ## Work in Markdown
 
 For a reusable working copy, choose a new `.md` file on a private local volume that supports hard links. Use the same copy ID on each device. Close the editor before syncing. No directory scan, polling or automatic transfer takes place.
@@ -80,4 +98,4 @@ A viewer can read one project copy and subsequent updates. An editor can also ch
 
 ## Check the workflow
 
-Run `node --test tests/selected-sync.test.mjs` from the repository root with OpenSSL available. The tests use disposable accounts, a temporary database and a loopback HTTPS listener. They cover the selected summary, Markdown checkouts, both conflict resolutions, deletion, device revocation, project isolation, viewer and editor behavior and removed access. Native desktop controls, remote deployment and a physical two-device trial are outside this milestone.
+Run `node --test tests/selected-sync.test.mjs` from the repository root with OpenSSL available. The tests use disposable accounts, a temporary database and a loopback HTTPS listener. They cover the selected summary, owner refresh of a shared brief, Markdown checkouts, both conflict resolutions, deletion, device revocation, project isolation, viewer and editor behavior and removed access. Native desktop controls, remote deployment and a physical two-device trial are outside this milestone.

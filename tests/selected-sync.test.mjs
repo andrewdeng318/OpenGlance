@@ -69,7 +69,14 @@ test('a selected review round-trips over TLS, preserving offline edits on confli
   await assert.rejects(laptop.call({ ...edit, text: 'Laptop edit' }), /conflict/);
   assert.match(readFileSync(file('offline'), 'utf8'), /Laptop edit/);
   assert.equal((await desktop.call({ op:'pull', id })).text, 'Desktop edit');
+  const newer = { sessionId: 'sample', revision: 'v2', summary: 'Updated summary', followups: ['private'] };
+  const refresh = ['refresh', file('meeting')];
+  const proposal = await run(desktop, refresh, null, newer);
+  assert.doesNotMatch(JSON.stringify(proposal), /private|sample|sourceDigest/);
+  await run(desktop, refresh, proposal.confirm, newer);
+  assert.equal((await laptop.call({ op:'pull', id })).text, newer.summary);
   await confirm(desktop, 'delete', id);
+  await assert.rejects(run(desktop, refresh, null, newer), /deleted/);
   await assert.rejects(laptop.call({ ...edit, revision:0 }), /deleted/);
   await confirm(desktop, 'revoke', 'laptop');
   await assert.rejects(laptop.call({ op:'list' }), /unauthorized/);
@@ -108,7 +115,8 @@ test('only the reviewed project is visible, with viewer, editor and revocation e
 test('two devices edit linked Markdown offline, review both versions and preserve displaced text', async t => {
   const { file, desktop, laptop } = await setup(t);
   const note = brief('# April plan');
-  const { id } = await desktop.call({ op: 'push', ...note });
+  writeFileSync(file('original.json'), JSON.stringify(note));
+  const { id } = await confirm(desktop, 'push', file('original.json'));
   const a = file('Home.md'), b = file('Away.md');
   await run(desktop, ['checkout', id, a]);
   await run(laptop, ['checkout', id, b]);
@@ -146,7 +154,8 @@ test('two devices edit linked Markdown offline, review both versions and preserv
 test('role changes invalidate a Markdown upload before any local edits leave the device', async t => {
   const { file, desktop, partner } = await setup(t);
   const note = brief('Review');
-  const { id } = await desktop.call({ op: 'push', ...note });
+  writeFileSync(file('original.json'), JSON.stringify(note));
+  const { id } = await confirm(desktop, 'push', file('original.json'));
   await confirm(desktop, 'share', id, 'river', 'editor');
   const copy = file('Schedule.md');
   await run(partner, ['checkout', id, copy]);
@@ -158,4 +167,33 @@ test('role changes invalidate a Markdown upload before any local edits leave the
   await assert.rejects(run(partner, ['sync', copy], code), /unavailable/);
   assert.equal(readFileSync(copy, 'utf8'), 'Local edits');
   assert.equal((await desktop.call({ op:'inspect', id })).text, note.text);
+});
+
+test('new desktop approvals refresh the same shared copy and preserve a teammate edit', async t => {
+  const { file, desktop, partner } = await setup(t);
+  const original = brief('First approved plan');
+  const path = file('selected.json');
+  writeFileSync(path, JSON.stringify(original));
+  const { id } = await confirm(desktop, 'push', path);
+  await confirm(desktop, 'share', id, 'river', 'editor');
+  const source = { apiVersion: 1, project: 'north', revision: 'v2', text: 'Approved May plan' };
+  const args = ['refresh', path];
+  await assert.rejects(run(desktop, args, null, { ...source, project: 'south' }), /wrong-source/);
+  await assert.rejects(run(partner, args, null, source), /wrong-copy/);
+  const { preview, confirm: stale } = await run(desktop, args, null, source);
+  assert.deepEqual(preview.members, [{ account: 'river', role: 'editor' }]);
+  assert.equal(preview.current, original.text);
+  assert.equal(preview.text, source.text);
+  await partner.call({ op: 'push', id, kind: 'project', revision: 2, text: 'Teammate proposal' });
+  const next = await run(desktop, args, stale, source);
+  assert.equal(next.preview.current, 'Teammate proposal');
+  const requests = [];
+  const capture = { ...desktop, call: req => { requests.push(req); return desktop.call(req); } };
+  const result = await run(capture, args, next.confirm, source);
+  assert.equal(JSON.parse(readFileSync(result.backup)).text, 'Teammate proposal');
+  assert.equal(result.id, id);
+  assert.doesNotMatch(JSON.stringify(requests), /north|sourceDigest|followups/);
+  assert.equal((await partner.call({ op: 'pull', id })).text, source.text);
+  assert.equal((await run(desktop, args, next.confirm, source)).direction, 'current');
+  assert.equal((await run(desktop, ['list'])).notes.length, 1);
 });
