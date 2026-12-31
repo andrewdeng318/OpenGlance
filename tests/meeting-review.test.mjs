@@ -283,6 +283,33 @@ test('only nonempty rows from the matching transcript can become evidence links'
   assert.doesNotMatch(panel.html('en'), /jump-speech/);
 });
 
+test('Markdown citations use the printed clock and only link the current source', () => {
+  const { open, detail, settings } = fixture();
+  detail.format = 'markdown';
+  detail.data = 'Synthetic archive';
+  detail.markdownTurns = [
+    { timestamp: '2026-01-01T23:59:59Z', text: 'Opening' },
+    { timestamp: '2026-01-02T00:00:03Z', text: 'Pilot budget' },
+  ];
+  detail.review.summary = 'Budget [T2]';
+  detail.review.followups.push(
+    { question: '/recall opening', answer: '[T1] · 23:59:59 · microphone', scope: 'transcript', sourceFingerprint: 'current' },
+    { question: 'Old review', answer: '[T2]', scope: 'transcript' },
+  );
+  const panel = open();
+  for (const lang of ['en', 'zh']) {
+    const html = panel.html(lang);
+    assert.equal(html.match(/data-action="jump-speech"/g)?.length, 2);
+    assert.match(html, /data-line="2"[^>]*>\[T2\] 00:00:03<\/button>/);
+    assert.match(html, /data-line="1"[^>]*>\[T1\]<\/button> · 23:59:59/);
+  }
+  settings.saveTranscripts = false;
+  assert.doesNotMatch(panel.html('en'), /jump-speech/);
+  settings.saveTranscripts = true;
+  detail.fingerprint = 'changed';
+  assert.doesNotMatch(panel.html('zh'), /jump-speech/);
+});
+
 test('automatic summaries require an opted-in local model and a completed meeting', () => {
   const { open, detail, sent, settings, dest } = fixture();
   open().auto();

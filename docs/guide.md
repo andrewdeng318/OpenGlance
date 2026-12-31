@@ -132,7 +132,7 @@ Enter `/agenda` or `/agenda rollout blockers` in **Ask about this meeting** to d
 
 Choose **Draft context from notes** to inspect and edit the draft. Save it, then use **Mount to Session** when you want to use it in another meeting.
 
-In new JSON reviews, a transcript reference such as [T3] links to the corresponding saved utterance when the model includes it. Check the quote before relying on a claim. The link is a navigation aid, not a verification of the model's reasoning. Links are disabled if the archive has changed. Legacy notes, Markdown and notes-only follow-ups do not acquire new links.
+In a new review, select a transcript reference such as [T3] to check the original statement. JSON links show local time. For Markdown reviews with numbered evidence, the link uses the UTC clock printed in the file and highlights the matching line. Verify the wording before relying on a claim. Changing the archive or turning off transcript saving disables these links. Legacy notes and notes-only follow-ups keep their original text without new links.
 
 ## Private meeting notes
 
