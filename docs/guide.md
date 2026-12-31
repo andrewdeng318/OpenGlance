@@ -228,6 +228,14 @@ cargo test --locked --manifest-path src-tauri/Cargo.toml --lib
 
 Use `pnpm tauri dev` to run a development build. The [desktop workflow](../.github/workflows/desktop.yml) also tests native boundaries and packages a development app without distribution credentials.
 
+## Export a timed transcript
+
+In an ended meeting, select **Transcript only** under **Ask about this meeting**, enter `/txt` or `/导出转写稿` and choose **Send**. Save a new UTF-8 `.txt` file. The [same local export controls](#export-subtitles) apply to both saved JSON and OpenGlance Markdown. This includes the transcript and saved speaker names. Review the file before sharing it.
+
+Open the file in a text editor. Each row holds elapsed time (`HH:MM:SS.mmm`), speaker and speech, separated by tabs. An empty speaker column means no saved name. Simultaneous turns stay separate. Tabs and line breaks within a field become spaces. The clock uses meeting time even when audio capture paused. Markdown has whole-second precision.
+
+With [timed TXT import](https://github.com/andrewdeng318/OpenGlance/pull/210), select the edited file, set the original meeting start and review names before saving a separate record. Import accepts up to 4 MB, 5,000 turns and starts below two hours. Split longer transcripts and adjust their offsets before importing. The file omits audio and meeting metadata, including the exact end time.
+
 ## Export subtitles
 
 Open an ended meeting with a saved JSON or OpenGlance Markdown transcript. In **Ask about this meeting**, select **Transcript only**, enter `/srt` for SubRip or `/vtt` for WebVTT and choose **Send**. Chinese commands include `/导出字幕 srt` and `/导出字幕 vtt`. Choose a new filename in the save dialog. Canceling keeps the command in the field. Existing files stay intact. Reopen the meeting if its transcript changed.

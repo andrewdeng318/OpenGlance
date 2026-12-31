@@ -136,7 +136,7 @@ export const api = {
   discardDraft: (sessionId: string) => invoke<boolean>('discard_draft', { sessionId }),
   readSavedSession: (sessionId: string, quote?: SeriesQuote) =>
     invoke<SavedDetail>('read_saved_session', { sessionId, quote }),
-  exportSubtitles: (sessionId: string, subtitleKey: string, format: 'srt' | 'vtt') =>
+  exportSubtitles: (sessionId: string, subtitleKey: string, format: 'srt' | 'vtt' | 'txt') =>
     invoke<number | null>('export_subtitles', { sessionId, subtitleKey, format }),
   notionExport: (request: {
     sessionId:string; revision:string; fingerprint:string;

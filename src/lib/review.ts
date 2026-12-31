@@ -161,17 +161,17 @@ export class ReviewPanel {
     const zh = settings.language === 'zh';
     const detail = this.detail;
     const turns = detail.format === 'json' ? detail.data.segments : detail.markdownTurns;
-    if (format !== 'srt' && format !== 'vtt') {
-      this.subtitleStatus = zh ? '请输入 /srt 或 /vtt 导出本地字幕。' : 'Use /srt or /vtt to export local subtitles.';
+    if (format !== 'srt' && format !== 'vtt' && format !== 'txt') {
+      this.subtitleStatus = zh ? '请输入 /txt 导出转写稿，或 /srt、/vtt 导出字幕。' : 'Use /txt for a transcript or /srt or /vtt to export local subtitles.';
     } else if (!settings.saveTranscripts || !settings.saveAnswers) {
       this.subtitleStatus = zh ? '请开启转写和问答保存。' : 'Enable saving transcripts and answers.';
     } else if (this.scope === 'summary') {
-      this.subtitleStatus = zh ? '请选择「仅转写」再导出字幕。' : 'Select Transcript only to export subtitles.';
+      this.subtitleStatus = zh ? '请选择「仅转写」再导出。' : 'Select Transcript only to export.';
     } else if (!turns?.length || (detail.format === 'json' && !detail.data.endedAt)) {
       this.subtitleStatus = zh ? '请打开已结束且有转写的会议。' : 'Open an ended meeting with a transcript.';
     } else {
       this.exporting = true;
-      this.subtitleStatus = zh ? '请选择新文件，字幕会包含原话和发言人。' : 'Choose a new file for speech and speaker names.';
+      this.subtitleStatus = zh ? '请选择新文件，将包含原话和发言人。' : 'Choose a new file for speech and speaker names.';
       this.refresh();
       try {
         const count = await api.exportSubtitles(this.id, detail.subtitleKey, format);
@@ -179,7 +179,9 @@ export class ReviewPanel {
           this.subtitleStatus = zh ? '已取消导出。' : 'Export canceled.';
         } else {
           this.question = '';
-          this.subtitleStatus = zh ? `已导出 ${count} 条 ${format.toUpperCase()} 字幕，时间为估算值。`
+          this.subtitleStatus = format === 'txt'
+            ? zh ? `已导出 ${count} 条发言到 TXT，按会议开始时间计时。` : `Exported ${count} TXT turns with meeting-relative timestamps.`
+            : zh ? `已导出 ${count} 条 ${format.toUpperCase()} 字幕，时间为估算值。`
             : `Exported ${count} ${format.toUpperCase()} cues with estimated timing.`;
         }
       } catch (error) {
@@ -190,7 +192,7 @@ export class ReviewPanel {
           exists: zh ? '文件已存在，请换一个文件名。' : 'File exists. Choose a new name.',
           extension: zh ? `请使用 .${format} 后缀。` : `Use the .${format} extension.`,
         };
-        this.subtitleStatus = messages[String(error)] ?? (zh ? '无法保存字幕，请检查保存位置。' : 'Cannot save subtitles. Check the destination.');
+        this.subtitleStatus = messages[String(error)] ?? (zh ? '无法保存文件，请检查保存位置。' : 'Cannot save file. Check the destination.');
       } finally {
         this.exporting = false;
       }
@@ -226,11 +228,12 @@ export class ReviewPanel {
     } else if (action === 'review-make') {
       return this.run({ kind: 'summarize', automatic: false }, false);
     } else if (action === 'review-ask') {
-      const subtitle = this.question.trim().match(/^[／/](srt|vtt|(?:导出)?字幕)(?![a-z0-9])(.*)$/isu);
+      const subtitle = this.question.trim().match(/^[／/](srt|vtt|txt|导出转写稿?|(?:导出)?字幕)(?![a-z0-9])(.*)$/isu);
       if (subtitle) {
         const [, command, remainder] = subtitle;
         const arg = remainder.trim().toLowerCase();
-        return this.subtitles(command.endsWith('字幕') ? arg : arg ? '' : command.toLowerCase());
+        const format = command.startsWith('导出转写') ? 'txt' : command.toLowerCase();
+        return this.subtitles(command.endsWith('字幕') ? arg : arg ? '' : format);
       }
       const local = this.question.trim().match(/^[／/](?:chapters?(?![a-z0-9])|(?:查)?章节)\s*[:：]?\s*(.*)$/isu);
       if (local) {
@@ -332,7 +335,7 @@ export class ReviewPanel {
       ${chapterResults()}
       ${this.subtitleStatus ? `<div class="muted-small" role="status">${esc(this.subtitleStatus)}</div>` : ''}
       <textarea id="review-question" class="textarea" maxlength="1500" rows="2" aria-label="${esc(m.follow)}" placeholder="${esc(m.question)}" ${blocked ? 'disabled' : ''}>${esc(this.question)}</textarea>
-      <div class="card-header"><span class="muted-small">${esc(dest.isCloud ? m.cloud : m.local)} · ${esc(dest.model)} · ${lang === 'zh' ? '本地字幕' : 'Local subtitles'} /srt · /vtt</span>
+      <div class="card-header"><span class="muted-small">${esc(dest.isCloud ? m.cloud : m.local)} · ${esc(dest.model)} · ${lang === 'zh' ? '本地导出' : 'Local export'} /txt · /srt · /vtt</span>
         ${button('ask',d.ovSend,true,blocked)}</div>
       ${asking ? notice : ''}
     </section>`;

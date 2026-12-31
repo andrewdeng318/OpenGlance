@@ -13,6 +13,7 @@ use tauri_plugin_dialog::DialogExt;
 pub enum Format {
     Srt,
     Vtt,
+    Txt,
 }
 
 impl Format {
@@ -20,13 +21,14 @@ impl Format {
         match self {
             Self::Srt => "srt",
             Self::Vtt => "vtt",
+            Self::Txt => "txt",
         }
     }
 
     fn clock(self, ms: u64) -> String {
         let separator = match self {
             Self::Srt => ',',
-            Self::Vtt => '.',
+            Self::Vtt | Self::Txt => '.',
         };
         format!(
             "{:02}:{:02}:{:02}{separator}{:03}",
@@ -98,15 +100,27 @@ fn render(
         _ => return Err("stale".into()),
     };
     let end = millis(started, ended.ok_or("stale")?);
-    let recording = if matches!(detail, SavedDetail::Json(_)) {
+    let txt = matches!(format, Format::Txt);
+    let recording = if !txt && matches!(detail, SavedDetail::Json(_)) {
         crate::playback::markers(dir, id)
     } else {
         None
     };
     let mut cues = BTreeMap::<u64, Vec<String>>::new();
     let mut limit = end;
+    let field = |value: &str| {
+        if txt {
+            value
+                .replace(['\t', '\r', '\n'], " ")
+                .replace('\0', "")
+                .trim()
+                .to_owned()
+        } else {
+            plain(value)
+        }
+    };
     for turn in turns {
-        let text = plain(&turn.text);
+        let text = field(&turn.text);
         if text.is_empty() {
             continue;
         }
@@ -121,9 +135,19 @@ fn render(
                 .then_some(&turn.channel)
             }),
         };
-        let line = match speaker.filter(|s| !s.trim().is_empty()) {
-            Some(name) => format!("{}: {text}", plain(name)),
-            None => text,
+        let name = speaker.map(|s| field(s)).unwrap_or_default();
+        if txt {
+            // Keep simultaneous turns distinct and independent of recording pauses.
+            let start = millis(started, turn.timestamp);
+            cues.entry(start)
+                .or_default()
+                .push(format!("{}\t{name}\t{text}\n", format.clock(start)));
+            continue;
+        }
+        let line = if name.is_empty() {
+            text
+        } else {
+            format!("{name}: {text}")
         };
         let offset = recording.as_ref().and_then(|(duration, markers)| {
             let ms = *markers.get(&turn.segment_id)?;
@@ -143,6 +167,10 @@ fn render(
     let mut output = match format {
         Format::Vtt => String::from("WEBVTT\n\n"),
         Format::Srt => String::new(),
+        Format::Txt => {
+            let turns = cues.values().map(Vec::len).sum();
+            return Ok((cues.into_values().flatten().collect(), turns));
+        }
     };
     let mut ordered = cues.into_iter().peekable();
     let mut number = 0;
@@ -320,12 +348,16 @@ mod tests {
                 .unwrap();
             }
             let saved = super::super::open(&dir, &r.session_id).unwrap();
-            for format in [Format::Srt, Format::Vtt] {
+            for format in [Format::Srt, Format::Vtt, Format::Txt] {
                 let (content, n) = prepare(&dir, id, &saved.subtitle_key, format).unwrap();
-                assert_eq!(n, 2);
+                assert_eq!(n, if matches!(format, Format::Txt) { 3 } else { 2 });
                 let srt = "1\n00:00:02,000 --> 00:00:05,000\nLee: A &amp; B\nCasey: 确认 &lt;test&gt;\n\n2\n00:00:05,000 --> 00:00:11,000\nLee: Ship on Friday\n\n";
                 match format {
                     Format::Srt => assert_eq!(content, srt),
+                    Format::Txt => assert_eq!(
+                        content,
+                        "00:00:02.000\tLee\tA & B\n00:00:02.000\tCasey\t确认 <test>\n00:00:05.000\tLee\tShip on Friday\n"
+                    ),
                     Format::Vtt => {
                         assert_eq!(content, format!("WEBVTT\n\n{}", srt.replace(',', ".")))
                     }
@@ -362,7 +394,12 @@ mod tests {
             audio.mark(&r.segments[0].segment_id, 50);
         }
         assert!(crate::playback::save(dir.clone(), capture, 300).await);
-        let (vtt, _) = render(&dir, id, &SavedDetail::Json(r), Format::Vtt).unwrap();
+        r.speaker_names.clear();
+        r.segments[0].text = "A\t&\nB".into();
+        let detail = SavedDetail::Json(r);
+        let (txt, _) = render(&dir, id, &detail, Format::Txt).unwrap();
+        assert_eq!(txt, "00:00:02.000\t\tA & B\n");
+        let (vtt, _) = render(&dir, id, &detail, Format::Vtt).unwrap();
         assert!(vtt.contains("00:00:00.050 --> 00:00:00.300"));
         fs::remove_dir_all(dir).unwrap();
     }

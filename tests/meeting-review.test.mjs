@@ -57,13 +57,19 @@ test('saved subtitles stay local, honor scope and keep the command after cancel'
   panel.question = '／导出字幕 VTT';
   await panel.click('review-ask');
   assert.match(panel.html('en'), /Exported 2 VTT/);
+  for (const command of ['/txt', '／导出转写稿']) {
+    panel.question = command;
+    await panel.click('review-ask');
+    assert.match(panel.html('en'), /Exported 2 TXT turns/);
+  }
   panel.question = '/vtt extra';
   await panel.click('review-ask');
   assert.match(panel.html('en'), /Use .* to export local subtitles/);
   settings.saveTranscripts = false;
   panel.question = '/srt';
   await panel.click('review-ask');
-  assert.deepEqual(exports, [['sample','speech','srt'],['sample','speech','srt'],['sample','speech','vtt']]);
+  assert.deepEqual(exports, [['sample','speech','srt'],['sample','speech','srt'],['sample','speech','vtt'],
+    ['sample','speech','txt'],['sample','speech','txt']]);
   assert.equal(detail.review.followups.length,0);
   assert.doesNotMatch(panel.html('en'), /review-confirm/);
 });
