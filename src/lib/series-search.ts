@@ -1,4 +1,4 @@
-import { multipleDates, rankPassages } from './evidence-ranking';
+import { multipleDates, rankPassages, suggestPassages } from './evidence-ranking';
 import { questionVoice } from './dictation';
 import { api } from './api';
 import { searchReason } from './model-selection';
@@ -96,12 +96,7 @@ export function mountSearch(root: HTMLElement, { id, data, local, tr, names, hea
     const visible = new Set(matches.map(m => m.number));
     chosen.clear();
     for (const n of pins) if (visible.has(n)) chosen.add(n);
-    if (auto.checked) {
-      for (const {row,score} of ranked) {
-        if (!score || chosen.size >= 4) break;
-        if (!excluded.has(row.number)) chosen.add(row.number);
-      }
-    }
+    if (auto.checked) suggestPassages(ranked, data.sources, excluded, chosen);
     ranked.sort((a,b) => Number(pins.has(b.row.number))-Number(pins.has(a.row.number))
       || Number(chosen.has(b.row.number))-Number(chosen.has(a.row.number)));
     const terms = query.value.trim().split(/\s+/).filter(Boolean).map(s => s.replace(/[.*+?^\x24{}()|[\]\\]/g, '\\$&'));
