@@ -367,3 +367,19 @@ test('hosted text presets do not inherit model IDs, speech settings or consent',
   switchProvider(settings, 'deepseek', drafts);
   assert.equal(settings.cloudModel, 'deepseek-flash');
 });
+
+test('calendar brief UI keeps attendees local and requires explicit choice on ambiguity', () => {
+  const read = rel => readFileSync(new URL('../' + rel, import.meta.url), 'utf8');
+  const meetingSrc = read('src/lib/meeting.ts');
+  const calendarRs = read('src-tauri/src/platform/calendar.rs');
+  const calendarM = read('src-tauri/src/platform/calendar.m');
+  assert.doesNotMatch(meetingSrc, /projectMatch\(/);
+  assert.match(meetingSrc, /projectCandidates\(/);
+  assert.match(meetingSrc, /let briefProjectId: string \| null = null/);
+  assert.match(meetingSrc, /dismissedEvents\.add\(briefEvent\.id\)/);
+  assert.match(meetingSrc, /resetBriefState\(\)/);
+  assert.doesNotMatch(meetingSrc, /attendees[^;\n]*seriesApi|startSession\([^)]*attendees/);
+  assert.match(calendarRs, /sanitize_attendees/);
+  assert.match(calendarM, /EKParticipantTypeRoom/);
+  assert.doesNotMatch(calendarM, /participant\.URL/);
+});

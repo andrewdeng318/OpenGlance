@@ -24,6 +24,46 @@ static BOOL canRead(EKEventStore *store, BOOL request) {
     return dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 60 * NSEC_PER_SEC)) == 0 && allowed;
 }
 
+static NSString *safeParticipantName(EKParticipant *participant) {
+    if (!participant || participant.participantType == EKParticipantTypeRoom ||
+        participant.participantType == EKParticipantTypeResource) {
+        return nil;
+    }
+    NSString *raw = participant.name;
+    if (!raw.length || raw.length > 256) return nil;
+    NSString *trimmed = [raw stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (!trimmed.length || [trimmed containsString:@"@"] || [trimmed containsString:@"://"]) return nil;
+    NSString *lower = trimmed.lowercaseString;
+    if ([lower hasPrefix:@"mailto:"] || [lower hasPrefix:@"http:"] || [lower hasPrefix:@"https:"]) return nil;
+    return trimmed;
+}
+
+static void collectAttendees(EKEvent *event, NSMutableArray *names, NSUInteger *totalCount) {
+    NSMutableSet *seen = [NSMutableSet set];
+    for (EKParticipant *participant in event.attendees) {
+        if (participant.participantType == EKParticipantTypeRoom ||
+            participant.participantType == EKParticipantTypeResource) {
+            continue;
+        }
+        (*totalCount)++;
+        NSString *name = safeParticipantName(participant);
+        if (!name.length) continue;
+        NSString *key = name.lowercaseString;
+        if ([seen containsObject:key]) continue;
+        [seen addObject:key];
+        if (names.count < 12) [names addObject:name];
+    }
+    NSString *organizer = safeParticipantName(event.organizer);
+    if (organizer.length) {
+        NSString *key = organizer.lowercaseString;
+        if (![seen containsObject:key]) {
+            (*totalCount)++;
+            [seen addObject:key];
+            if (names.count < 12) [names addObject:organizer];
+        }
+    }
+}
+
 char *og_calendar_events(bool request) {
     @autoreleasepool {
         EKEventStore *store = [EKEventStore new];
@@ -49,10 +89,16 @@ char *og_calendar_events(bool request) {
                         [links addObject:item.URL.absoluteString];
                 }
             }
+            NSMutableArray *attendees = [NSMutableArray array];
+            NSUInteger attendeeCount = 0;
+            collectAttendees(event, attendees, &attendeeCount);
             [out addObject:@{@"title":event.title.length <= 512 ? (event.title ?: @"") : @"",
                 @"calendar":event.calendar.title ?: @"",
                 @"start":@((long long)event.startDate.timeIntervalSince1970),
-                @"end":@((long long)event.endDate.timeIntervalSince1970), @"links":links}];
+                @"end":@((long long)event.endDate.timeIntervalSince1970),
+                @"links":links,
+                @"attendees":attendees,
+                @"attendeeCount":@(attendeeCount)}];
             if (out.count == 32) break;
         }
         NSData *json = [NSJSONSerialization dataWithJSONObject:out options:0 error:nil];
