@@ -274,3 +274,36 @@ test('owner and deadline changes bring a commitment into a quiet day with its or
   Object.assign(job,{status:'closed',completedOn:'2026-12-28'});
   assert.equal(day('2026-12-30'),null);
 });
+
+test('current presets show the next seven local days once in deadline order with approved sources', () => {
+  const {data,board} = project('North');
+  const today = '2026-12-30';
+  const {job,done} = board.actions;
+  board.approved.deferred.job = ['North0'];
+  data.items.find(item => item.key === 'job').text = 'North job [T5]';
+  Object.assign(job, {status:'open',due:'2027-01-06'});
+  done.due = '2027-01-01';
+  const later = board.actions.later = {...job, title:'Send agenda', due:'2026-12-31', keys:['later'],
+    coveredSources:{later:['North1']}};
+  const preset = (from = today, tr = en) => projectReport('North',data,board,from,today,tr,today,true);
+  const daily = preset();
+  assert.ok(daily);
+  assert.equal(daily.count,1);
+  assert.match(daily.text,/Due in the next 7 days\n- Send agenda · Kai · 2026-12-31 \[M2 · 2026-12-28\]\n- North job · Kai · 2027-01-06 \[M2 · 2026-12-28 · T5\]/);
+  assert.doesNotMatch(daily.text,/North done|South|M1|M3|M4/);
+  assert.equal(projectReport('North',data,board,today,today,en,today),null);
+  const weekly = preset('2026-12-28', zh => zh);
+  assert.match(weekly.text,/未来 7 天到期/);
+  assert.equal(weekly.text.match(/North job/g).length,1);
+  assert.equal(weekly.text.match(/Send agenda/g).length,1);
+  Object.assign(later, {status:'blocked'});
+  assert.match(preset().text,/Blockers\n- Send agenda · Kai · 2026-12-31 .*Waiting for samples/);
+  Object.assign(later, {title:job.title,owner:'Sam'});
+  const [regular,conflicts] = preset().text.split('Conflicting updates');
+  assert.doesNotMatch(regular,/North job/);
+  assert.match(conflicts,/North job · Blocked · Sam/);
+  job.due = '2027-01-07';
+  later.needsRelink = true;
+  assert.equal(preset(),null);
+  assert.equal(projectReport('North',data,project('South').board,today,today,en,today,true),null);
+});

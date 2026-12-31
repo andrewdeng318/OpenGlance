@@ -28,6 +28,8 @@ Try a call with synthetic audio on a Mac. Can you record both sides without shar
 
 ## Meeting preparation and record ownership
 
+[#192](https://github.com/andrewdeng318/OpenGlance/issues/192) · [See upcoming deliveries in reports](docs/meeting-series.md#project-reports). Today and This week include approved work due in the next seven days, with its owner and original citations. Custom dates keep their own scope.
+
 [#188](https://github.com/andrewdeng318/OpenGlance/issues/188) · [Report owner and deadline changes](docs/meeting-series.md#project-reports) between meetings, including cleared assignments. Keep the original meeting and turn citations.
 
 [#181](https://github.com/andrewdeng318/OpenGlance/issues/181) · [Show both sides of a reviewed dispute](docs/meeting-series.md#project-reports) in the report for the week or day it comes up. Earlier context retains the date and source of the previous statement.

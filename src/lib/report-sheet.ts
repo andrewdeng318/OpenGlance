@@ -28,7 +28,8 @@ export function reportSheet(pop: HTMLDialogElement, sheet: (name:string, body:st
   const presets = pop.querySelectorAll<HTMLButtonElement>('[data-range]');
   let dirty = false;
   function generate() {
-    const result = projectReport(title, data, board, start.value, end.value, tr);
+    const includeUpcoming = presets[2].getAttribute('aria-pressed') !== 'true';
+    const result = projectReport(title, data, board, start.value, end.value, tr, localDay(new Date()), includeUpcoming);
     summary.textContent = result ? tr(`已汇总 ${result.count} 场会议`, `${result.count} source meetings`)
       : tr('所选日期内没有已批准的记录','No approved evidence in this range');
     draft.value = result?.text ?? '';
@@ -47,7 +48,7 @@ export function reportSheet(pop: HTMLDialogElement, sheet: (name:string, body:st
       b.setAttribute('aria-pressed',String(b === btn));
     });
     start.disabled = end.disabled = i !== 2;
-    if (i === 2) { start.focus(); return; }
+    if (i === 2) { changed(); start.focus(); return; }
     const now = new Date();
     end.value = localDay(now);
     start.value = i === 0 ? end.value : weekStart(now);
