@@ -228,6 +228,14 @@ cargo test --locked --manifest-path src-tauri/Cargo.toml --lib
 
 Use `pnpm tauri dev` to run a development build. The [desktop workflow](../.github/workflows/desktop.yml) also tests native boundaries and packages a development app without distribution credentials.
 
+## Export reviewed minutes
+
+Open a saved meeting and check the recap. Save any edits, select **Notes only** under **Ask about this meeting**, enter `/minutes` or `/导出纪要` and choose **Send**. Pick a new `.md` file. Canceling leaves the command in place. Both JSON and OpenGlance Markdown archives support this local export.
+
+The UTF-8 file contains the recap body with its headings and lists. OpenGlance applies the same secret and local path filtering as the Notion export. It adds no transcript, Q&A log, private notes, attachments or meeting identifiers. Read the file before sharing it. The recap itself may contain names, quotations or other sensitive details.
+
+Keep transcript and answer saving enabled. If the meeting or recap changed, reopen it and check the current version. A recap based on an older transcript must be regenerated and reviewed first. No model or network request is made by the export.
+
 ## Export a timed transcript
 
 In an ended meeting, select **Transcript only** under **Ask about this meeting**, enter `/txt` or `/导出转写稿` and choose **Send**. Save a new UTF-8 `.txt` file. The [same local export controls](#export-subtitles) apply to both saved JSON and OpenGlance Markdown. This includes the transcript and saved speaker names. Review the file before sharing it.

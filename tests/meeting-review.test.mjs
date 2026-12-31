@@ -31,6 +31,36 @@ test('contact references stay in the supplied project and respect literal name b
   assert.equal(mentions([{text:'周工复核'}], {name:'周明',alias:'周工'}).length, 1);
 });
 
+test('only the saved notes revision can be exported as Markdown without a model', async () => {
+  const exports = [];
+  const { ReviewPanel } = load('review', {
+    './dom': dom, './i18n': i18n, './chapters': load('chapters'),
+    './api': { api: {
+      exportMinutes: async (...args) => { exports.push(args); return exports.length === 1 ? null : 1; },
+      updateReview: () => assert.fail('No follow-up expected'),
+    } },
+  });
+  const settings = { language:'en', saveTranscripts:true, saveAnswers:true };
+  const detail = { format:'markdown', markdownTurns:[], fingerprint:'meeting',
+    review:{ summary:'Reviewed', revision:'edited', followups:[] } };
+  const panel = ReviewPanel.open('sample',detail,() => ({settings,llmDestination:{isCloud:true}}),() => {});
+  panel.question = '/minutes';
+  panel.changeScope('transcript');
+  await panel.click('review-ask');
+  assert.match(panel.html('en'), /select Notes only/);
+  panel.changeScope('summary');
+  await panel.click('review-ask');
+  assert.equal(panel.question, '/minutes');
+  panel.question = '／导出纪要';
+  await panel.click('review-ask');
+  assert.equal(panel.question, '');
+  assert.match(panel.html('en'), /Saved the recap as Markdown/);
+  panel.question = '/minutes extra';
+  await panel.click('review-ask');
+  assert.deepEqual(exports, [['sample','meeting','edited'], ['sample','meeting','edited']]);
+  assert.doesNotMatch(panel.html('en'), /review-confirm/);
+});
+
 test('saved subtitles stay local, honor scope and keep the command after cancel', async () => {
   const exports = [];
   const { ReviewPanel } = load('review', {

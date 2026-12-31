@@ -1,7 +1,6 @@
 //! A single confirmed write to a dedicated paragraph. Never create or replace a page.
 use super::{
-    AppHandle, AppState, Arc, Deserialize, Path, State, Uuid, Value, WebviewWindow, archive, clean,
-    json,
+    AppHandle, AppState, Arc, Deserialize, Path, State, Uuid, Value, WebviewWindow, archive, json,
 };
 use reqwest::{Client, RequestBuilder, redirect::Policy};
 use sha2::{Digest, Sha256};
@@ -27,55 +26,13 @@ struct Grant {
     confirmed: bool,
 }
 
-fn sanitize(notes: &str) -> String {
-    clean(notes)
-        .lines()
-        .map(|line| {
-            if [
-                "/Users/",
-                "/private/",
-                "/Volumes/",
-                "/home/",
-                "/tmp/",
-                "~/",
-                "file://",
-                "ntn_",
-                "secret_",
-                "-----BEGIN ",
-                "Bearer ",
-            ]
-            .iter()
-            .any(|s| line.contains(s))
-            {
-                "[redacted line]"
-            } else {
-                line
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
 fn preview(dir: &Path, req: &Export) -> Result<String, String> {
-    let saved = super::open(dir, &req.session_id)?;
-    let review = saved.review.ok_or("stale")?;
-    let bound = review.summary_fingerprint.or(review.source_fingerprint);
-    if req.revision != review.revision
-        || req.fingerprint != saved.fingerprint
-        || bound.as_ref() != Some(&saved.fingerprint)
-        || review.summary.trim().is_empty()
-    {
-        return Err("stale".into());
-    }
+    let body = super::export::recap(dir, &req.session_id, &req.fingerprint, &req.revision)?;
     let tag: String = Sha256::digest(&req.session_id)
         .iter()
         .take(8)
         .map(|byte| format!("{byte:02x}"))
         .collect();
-    let body = sanitize(&review.summary);
-    if body.chars().count() > 32000 {
-        return Err("large".into());
-    }
     Ok(format!("OpenGlance · {tag}\n{body}"))
 }
 
@@ -282,9 +239,5 @@ mod tests {
         grant.text = "OpenGlance · demo\nSecond".into();
         write(&api, &grant, async || Ok(())).await.unwrap();
         assert_eq!(server.join().unwrap(), grant.text);
-        assert_eq!(
-            sanitize("Notes\n/Users/example/a\nntn_sample"),
-            "Notes\n[redacted line]\n[redacted line]"
-        );
     }
 }

@@ -1,12 +1,10 @@
 //! One explicit export from a saved transcript. No review text, private notes or audio.
 use super::{
-    AppHandle, AppState, Arc, Deserialize, Language, Path, SavedDetail, Settings, State, Uuid,
-    WebviewWindow, archive,
+    AppHandle, AppState, Arc, Deserialize, Path, SavedDetail, State, Uuid, WebviewWindow, archive,
 };
 use chrono::{DateTime, Utc};
 use sha2::{Digest, Sha256};
-use std::{collections::BTreeMap, fs::OpenOptions, io::Write};
-use tauri_plugin_dialog::DialogExt;
+use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -194,41 +192,6 @@ fn render(
     Ok((output, count))
 }
 
-fn write_new(path: &Path, format: Format, text: &str) -> Result<(), String> {
-    if !path
-        .extension()
-        .and_then(|s| s.to_str())
-        .is_some_and(|s| s.eq_ignore_ascii_case(format.ext()))
-    {
-        return Err("extension".into());
-    }
-    let mut options = OpenOptions::new();
-    options.create_new(true).write(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let mut file = options.open(path).map_err(|e| {
-        if e.kind() == std::io::ErrorKind::AlreadyExists {
-            "exists"
-        } else {
-            "storage"
-        }
-    })?;
-    file.write_all(text.as_bytes())
-        .and_then(|_| file.sync_all())
-        .map_err(|_| "storage".into())
-}
-
-fn allowed(settings: &Settings) -> Result<(), String> {
-    if settings.save_transcripts && settings.save_answers {
-        Ok(())
-    } else {
-        Err("disabled".into())
-    }
-}
-
 fn prepare(
     dir: &Path,
     id: Uuid,
@@ -252,53 +215,26 @@ pub async fn export_subtitles(
     format: Format,
 ) -> Result<Option<usize>, String> {
     crate::require_main_window(&window)?;
-    let zh = {
-        let inner = state.inner.lock().await;
-        allowed(&inner.settings)?;
-        matches!(inner.settings.language, Language::Zh)
-    };
-    let title = if zh {
-        "导出会议原话与发言人（时间为估算值）"
-    } else {
-        "Export speech and speaker names with estimated timing"
-    };
-    let ext = format.ext();
-    let Some(file) = app
-        .dialog()
-        .file()
-        .set_title(title)
-        .add_filter(ext.to_uppercase(), &[ext])
-        .set_file_name(format!("OpenGlance.{ext}"))
-        .blocking_save_file()
-    else {
-        return Ok(None);
-    };
-    let path = file.into_path().map_err(|_| "storage")?;
-    // Never hold an archive or settings lock while the native dialog is open.
-    let _lock = state.archive_lock.lock().await;
-    let (output, count) = tauri::async_runtime::spawn_blocking(move || {
-        prepare(
-            &archive::sessions_dir(&app)?,
-            session_id,
-            &subtitle_key,
-            format,
-        )
-    })
+    super::export::save(
+        app,
+        state,
+        format.ext(),
+        (
+            "Export speech and speaker names with estimated timing",
+            "导出会议原话与发言人（时间为估算值）",
+        ),
+        move |dir| prepare(dir, session_id, &subtitle_key, format),
+    )
     .await
-    .map_err(|_| "storage")??;
-    allowed(&state.inner.lock().await.settings)?;
-    tauri::async_runtime::spawn_blocking(move || write_new(&path, format, &output))
-        .await
-        .map_err(|_| "storage")??;
-    Ok(Some(count))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::state::Settings;
     use crate::state::{ModelMode, SessionRecord, TranscriptSegment};
     use chrono::Duration;
-    use std::fs;
+    use std::{fs, fs::OpenOptions, io::Write};
 
     fn sample() -> SessionRecord {
         let mut r = SessionRecord::new(ModelMode::Local);
@@ -363,13 +299,16 @@ mod tests {
                     }
                 }
                 let path = dir.join(format!("speech.{}", format.ext()));
-                write_new(&path, format, &content).unwrap();
-                assert_eq!(write_new(&path, format, "replace").unwrap_err(), "exists");
+                super::super::export::write_new(&path, format.ext(), &content).unwrap();
+                assert_eq!(
+                    super::super::export::write_new(&path, format.ext(), "replace").unwrap_err(),
+                    "exists"
+                );
                 assert_eq!(fs::read_to_string(&path).unwrap(), content);
                 assert_eq!(prepare(&dir, id, "outdated", format).unwrap_err(), "stale");
             }
             assert_eq!(
-                allowed(&Settings {
+                super::super::export::allowed(&Settings {
                     save_transcripts: false,
                     ..settings
                 })
