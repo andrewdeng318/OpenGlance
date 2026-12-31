@@ -71,7 +71,7 @@ export function openSpeakerDialog(opts: SpeakerDialogOptions): HTMLDialogElement
     seg.channel === 'system_audio'
       ? zh ? '系统音频' : 'System audio'
       : seg.channel === 'imported'
-        ? zh ? '导入录音' : 'Imported audio'
+        ? zh ? '导入转写' : 'Imported transcript'
         : zh ? '麦克风' : 'Microphone';
 
   document.querySelectorAll<HTMLDialogElement>('dialog.speaker-menu').forEach((el) => el.close());

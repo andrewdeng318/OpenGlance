@@ -1704,7 +1704,7 @@ function renderMeeting(d: ReturnType<typeof getDict>, view: MeetingView, banner:
         <div class="meeting-lines">${tx.map((seg, i) => {
           const rawLabel = record?.speakerNames?.[seg.segmentId];
           const labelText = seg.channel === 'imported'
-            ? (rawLabel ? formatSpeakerLabel(rawLabel, zh) : (zh ? '导入录音' : 'Imported audio'))
+            ? (rawLabel ? formatSpeakerLabel(rawLabel, zh) : (zh ? '导入转写' : 'Imported transcript'))
             : [rawLabel ? formatSpeakerLabel(rawLabel, zh) : '', seg.channel === 'system_audio' ? d.chSys : d.chMic].filter(Boolean).join(' · ');
           const ts = new Date(seg.timestamp).toLocaleTimeString('en-GB');
           return `<div id="speech-${i + 1}" tabindex="-1">
@@ -1796,7 +1796,7 @@ function renderArchiveCard(d: ReturnType<typeof getDict>, includeSessions: boole
           </div>` : ''}<div class="card">
             <div class="card-header">
               <div class="card-title">${esc(d.savedSessions)}</div>
-              <button class="btn btn-sm" data-action="import-audio" ${isSessionOpen()?'disabled':''}>${s.language==='zh'?'导入录音':'Import audio'}</button>
+              <button class="btn btn-sm" data-action="import-audio" ${isSessionOpen()?'disabled':''}>${s.language==='zh'?'导入录音 / 字幕':'Import audio / subtitles'}</button>
               <button class="btn btn-sm" data-action="voice-note">${s.language==='zh'?'语音笔记':'Voice note'}</button>
               <button class="btn btn-xs" data-action="refresh-sessions">${ICON.refresh(12)}</button>
             </div>

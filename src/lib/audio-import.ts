@@ -2,7 +2,12 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import type { ArchiveOutcome } from './types';
 
-export interface AudioSource { id: string; name: string; durationMs: number }
+export interface AudioSource {
+  id: string;
+  name: string;
+  durationMs: number;
+  captions?: { candidate: Candidate; names: AudioApproval['names'] };
+}
 interface SpeechRequest { endpoint: string; model: string; separateSpeakers: boolean }
 interface Turn { startMs: number; endMs: number; text: string; cluster: number | null }
 export interface Candidate { id: string; turns: Turn[] }

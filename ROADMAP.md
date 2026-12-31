@@ -111,6 +111,8 @@ Follow the [board](https://github.com/users/andrewdeng318/projects/5/views/1) fr
 
 [#83](https://github.com/andrewdeng318/OpenGlance/issues/83) · [Recover unfinished meeting drafts](docs/guide.md#recover-unfinished-drafts) after an unexpected exit with retention-scoped atomic checkpoints, gap indicators, and local-only preview/recover/discard controls.
 
+[#209](https://github.com/andrewdeng318/OpenGlance/issues/209) · [Import SRT or WebVTT](docs/guide.md#import-subtitles) into a new searchable meeting without a recording or speech service. Check the source text, speaker names and meeting time before saving.
+
 [#82](https://github.com/andrewdeng318/OpenGlance/issues/82) · [Replay meeting audio](docs/guide.md#replay-meeting-audio) from a turn or recap citation. Keep a recording only when explicitly selected and delete it independently of the text.
 
 [#54](https://github.com/andrewdeng318/OpenGlance/issues/54) · [Interrupted questions and overlay recovery](docs/guide.md#automatic-answers). A short hesitation keeps the question open. A delayed caption cannot repeat the same manual question during the echo window.
