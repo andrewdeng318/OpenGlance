@@ -35,3 +35,17 @@ Review the release queue weekly. Ship when ready. A merged pull request changes 
 5. If a shipped version needs a hotfix and main has moved ahead, branch from the affected tag, apply the smallest fix, retest, and publish a new patch version. Port the fix back to main. Keep a `release/x.y` branch only while maintaining that line. This adapts the [VS Code release process](https://github.com/microsoft/vscode/wiki/Release-Process) to a single supported line.
 
 The desktop workflow checks a development bundle without access to publishing credentials. It does not create releases, replace installations or grant capture permissions.
+
+## Verify a macOS download
+
+Run from the reviewed source revision on a clean Mac with Node 24.2 or newer and Xcode command-line tools including `stapler`. Use the final downloaded DMG. Obtain the expected Developer ID team, version, CPU target and lowercase SHA-256 digest from trusted release records independently of the candidate. A hash calculated from an untrusted download cannot establish its origin.
+
+```sh
+node scripts/verify-macos.mjs "$CANDIDATE_DMG" "$EXPECTED_SHA256" "$TEAM_ID" "$VERSION" "$CPU_TARGET"
+```
+
+Use `arm64`, `x86_64` or `universal` to match the stated download. The verifier hashes a private copy, checks the disk image's Developer ID team and stapled ticket and runs Gatekeeper assessment before mounting it read-only. It checks the app signature, nested code integrity, bundle ID, version, deployment target, CPU slices, hardened runtime and entitlements. It then assesses the app and detaches the image. The JSON result identifies the checked artifact. Any failure blocks distribution. Retain the evidence alongside the source revision and release notes.
+
+This tool does not launch, install, update, sign or publish anything. System assessment may contact Apple. A successful result still requires a [clean-machine download test](https://developer.apple.com/forums/thread/130560). For the [Developer ID requirement](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements), use the team's independently verified ten-character identifier.
+
+For manual update acceptance, use a disposable profile with the previous verified build and synthetic settings, a saved meeting and an unfinished draft. Record the bundle ID, signing team, permission states and synthetic data before upgrading. Verify the candidate and prior installer separately. Confirm that cancelling leaves the old app intact. Only after a deliberate installation, verify that the same identity opens the records, retains settings and respects existing permission choices. Restore the prior verified version in the test profile and repeat those checks. Stop if a data migration prevents safe rollback. Do not replace a daily installation as part of this test.
