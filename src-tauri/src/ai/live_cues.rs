@@ -114,13 +114,51 @@ fn project_lines(body: &str, series: bool, tasks: bool) -> impl Iterator<Item = 
     })
 }
 
+struct ExcerptTerms {
+    words: BTreeSet<String>,
+    concepts: BTreeSet<usize>,
+}
+
+impl ExcerptTerms {
+    fn from_text(text: &str) -> Self {
+        static GROUPS: std::sync::LazyLock<Vec<Vec<&str>>> = std::sync::LazyLock::new(|| {
+            serde_json::from_str(include_str!("../../../src/lib/evidence-concepts.json"))
+                .expect("valid built-in meeting vocabulary")
+        });
+        let words = topic_terms(text);
+        let lower = text.to_ascii_lowercase();
+        let matches = |term: &&str| {
+            if !term.is_ascii() {
+                return text.contains(*term);
+            }
+            if term.bytes().all(|b| b.is_ascii_alphanumeric()) {
+                return words.contains(*term);
+            }
+            lower.match_indices(*term).any(|(i, _)| {
+                let word = |c: char| c.is_ascii_alphanumeric();
+                !lower[..i].ends_with(word) && !lower[i + term.len()..].starts_with(word)
+            })
+        };
+        let concepts = GROUPS.iter().enumerate()
+            .filter_map(|(i, group)| group.iter().any(matches).then_some(i))
+            .collect();
+        Self { words, concepts }
+    }
+
+    fn score(&self, other: &Self) -> usize {
+        // Match project search's two-to-one weight for shared concepts over literal terms.
+        self.concepts.intersection(&other.concepts).count() * 2
+            + overlap_score(&self.words, &other.words)
+    }
+}
+
 fn project_cues(mount: &MountedContext, tasks: bool, caption: Option<&str>) -> Vec<Cue> {
     // Multi-source mounts also have a joined copy. Always cite the individual part.
     let direct = mount.parts.is_empty().then_some((&mount.title, &mount.content, false));
     let parts = mount.parts.iter().map(|p| (&p.title, &p.content, p.source_kind == "series"));
-    let terms = caption.filter(|_| !tasks).map(topic_terms);
+    let terms = caption.filter(|_| !tasks).map(ExcerptTerms::from_text);
     let limit = if tasks { 3 } else { 1 };
-    let full_score = terms.as_ref().map_or(0, BTreeSet::len);
+    let full_score = terms.as_ref().map_or(0, |q| q.score(q));
     let mut best = 0;
     let mut rows = Vec::new();
     for (title, body, series) in direct.into_iter().chain(parts) {
@@ -128,7 +166,7 @@ fn project_cues(mount: &MountedContext, tasks: bool, caption: Option<&str>) -> V
             let quote = clip(line);
             if let Some(query) = &terms {
                 // Only match words the user can verify in the displayed excerpt.
-                let score = overlap_score(query, &topic_terms(&quote));
+                let score = query.score(&ExcerptTerms::from_text(&quote));
                 if score <= best {
                     continue;
                 }
@@ -953,6 +991,21 @@ mod tests {
         let rows = cues(&guard, &scope, true, false, now).unwrap();
         assert_eq!(rows[1].reference, "Brief · L3");
         assert_eq!(rows[1].quote, "- 试点预算为三万元 [M2]");
+        // A partial match in the spoken language must not hide a more relevant bilingual match.
+        guard.mounted_context.as_mut().unwrap().parts[1].content =
+            "## Decisions\n- Pilot budget is $45k [M1]".into();
+        let scope = QuestionScope::current(&guard);
+        let rows = cues(&guard, &scope, true, false, now).unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[1].quote, "- Pilot budget is $45k [M1]");
+
+        guard.mounted_context.as_mut().unwrap().parts[1].content =
+            "## Decisions\n- 试点预算为三万元 [M2]".into();
+        let scope = QuestionScope::current(&guard);
+        guard.current_session.as_mut().unwrap().segments[0].text = "What is the pilot budget?".into();
+        let rows = cues(&guard, &scope, true, false, now).unwrap();
+        assert_eq!(rows[1].quote, "- 试点预算为三万元 [M2]");
+
         guard.current_session.as_mut().unwrap().segments[0].text = "Where is the warehouse?".into();
         let rows = cues(&guard, &scope, true, false, now).unwrap();
         assert_eq!(rows.len(), 1);

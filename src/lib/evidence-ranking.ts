@@ -1,18 +1,8 @@
+import concepts from './evidence-concepts.json' with { type: 'json' };
 import type { SeriesTerm } from './series-api';
 
 type Passage = { text: string; heading: string; number: number };
 
-// Short local aliases cover common meeting questions without embedding or transmitting a project.
-const concepts = [
-  ['pilot','trial','proof of concept','poc','试点','试用','试运行','试行'],
-  ['release','launch','rollout','go live','go-live','上线','发布','投产'],
-  ['schedule','deadline','due','date','when','timeline','日期','什么时候','排期','时间','哪天','何时','几号','截止'],
-  ['moved','rescheduled','postponed','delayed','changed','slipped','变更','推迟','延期','顺延','调整','改到'],
-  ['approved','agreed','confirmed','decision','决定','确定','通过','批准','确认','敲定'],
-  ['owner','assigned','responsible','who','跟进','负责人','负责','谁','对接人'],
-  ['budget','cost','price','费用','成本','预算','报价'],
-  ['risk','blocker','blocked','dependency','风险','阻塞','依赖','难点'],
-];
 const stop = new Set('the a an is are with to on of and in be does how has about will what for from our this that did was were have can we it please 请问 我们 是什么 怎么 什么 哪个 一下'.split(' '));
 const norm = (s: string) => s.normalize('NFKC').toLowerCase().replace(/\s+/g,' ').trim();
 function tokens(s: string) {

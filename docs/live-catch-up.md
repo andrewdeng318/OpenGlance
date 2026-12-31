@@ -13,7 +13,7 @@ Use the buttons below the transcript divider in an active or paused meeting. The
 
 ## Match a follow-up to the conversation
 
-Choose **Next question** after someone asks about a topic such as the pilot budget. The shortcut looks for shared English words or Chinese character pairs in the latest displayed excerpt and up to 200 eligible lines per attached source. A line mentioning both pilot and budget takes priority over a line about pilot travel. Ties follow attachment and line order.
+Choose **Next question** after someone asks about a topic such as the pilot budget. The shortcut looks for shared English words or Chinese character pairs in the latest displayed excerpt and up to 200 eligible lines per attached source. It also uses the built-in project search vocabulary for common topics such as releases, costs and risks. A question about the pilot budget can find “试点预算” in Chinese notes and vice versa. Matching both topics takes priority over a line about pilot travel. This is a short vocabulary, so it cannot translate arbitrary speech. Ties follow attachment and line order.
 
 Check the title and line number against the attached version. For example, “Brief · L3” means the third line of the selected brief. A marker such as [M2] in the excerpt refers to a meeting in that brief. Verify the claim before relying on a keyword match.
 
