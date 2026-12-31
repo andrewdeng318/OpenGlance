@@ -24,7 +24,8 @@ export interface TrackedAction extends ActionFields {
   } | null;
 }
 
-export function githubActionStatus(link: TrackedAction['github']) {
+export function githubActionStatus(link: TrackedAction['github'], verified: boolean) {
+  if (!verified) return null;
   if (link?.closed === false) return 'open';
   if (link?.closed && link.closeReason === 'completed') return 'closed';
   return null;

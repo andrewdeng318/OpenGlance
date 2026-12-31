@@ -14,13 +14,18 @@ import {
   updateAgendaDraftItem,
 } from '../src/lib/calendar-brief.ts';
 
+test('saved GitHub status alone cannot close a blocker or reopen a completed action', () => {
+  assert.equal(githubActionStatus({closed:true, closeReason:'completed'}, false), null);
+  assert.equal(githubActionStatus({closed:false}, false), null);
+});
+
 test('GitHub closure requires explicit completion before an action can adopt it', () => {
-  assert.equal(githubActionStatus({closed: true, closeReason: 'completed'}), 'closed');
+  assert.equal(githubActionStatus({closed: true, closeReason: 'completed'}, true), 'closed');
   for (const closeReason of ['duplicate', 'not_planned', undefined, 'unknown']) {
-    assert.equal(githubActionStatus({closed: true, closeReason}), null);
+    assert.equal(githubActionStatus({closed: true, closeReason}, true), null);
   }
-  assert.equal(githubActionStatus({closed: null}), null);
-  assert.equal(githubActionStatus({closed: false}), 'open');
+  assert.equal(githubActionStatus({closed: null}, true), null);
+  assert.equal(githubActionStatus({closed: false}, true), 'open');
 });
 
 test('calendar brief uses dated approved sources and keeps edited agenda separate', () => {

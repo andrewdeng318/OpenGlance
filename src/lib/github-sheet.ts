@@ -5,12 +5,13 @@ import { githubActionStatus, seriesActions, type ActionBoard, type ActionFields,
 type Translate = (cn:string,en:string)=>string;
 
 export function githubSheet(pop: HTMLDialogElement, sheet: (title:string,body:string)=>void, tr:Translate,
-  seriesId:string, board:ActionBoard, row:SeriesAction, update:(board:ActionBoard)=>void, destination = '') {
+  seriesId:string, board:ActionBoard, row:SeriesAction, update:(board:ActionBoard)=>void, destination = '', verified = false) {
   const link = row.github;
   const reference = link?.reference ?? crypto.randomUUID();
   const body = `Owner: ${row.owner ?? '—'}\nDue: ${row.due ?? '—'}\nOpenGlance: ${reference}`;
   const conflict = link?.closed != null && link.closed !== (row.status === 'closed');
-  const adoptStatus = githubActionStatus(link);
+  const adoptStatus = githubActionStatus(link, verified);
+  const cached = tr('GitHub 上次记录', 'GitHub last known');
   const remote = link?.closed === false ? tr('进行中','Open')
     : !link?.closed ? tr('状态未知','Unknown')
     : link.closeReason === 'completed' ? tr('已完成','Completed')
@@ -37,8 +38,10 @@ export function githubSheet(pop: HTMLDialogElement, sheet: (title:string,body:st
     ${!link ? `<span>${tr('正文预览 · 仅发送标题、负责人、日期和随机标记，不包含转写或笔记。','Body preview · Only the title, owner, date and random reference are shared. No transcript or notes.')}</span>
       <pre>${esc(body)}</pre>` : url ? `
       <label>${tr('已关联 Issue','Linked issue')}<input class="text-input" readonly value="${esc(url)}" id="gh-url"></label>
-      <div class="task-pair"><strong>${tr('本地','Local')} · ${status}</strong><strong>GitHub · ${remote}</strong></div>
-      ${conflict?`<div class="notice-bar">${adoptStatus
+      <div class="task-pair"><strong>${tr('本地','Local')} · ${status}</strong><strong><span data-gh-source>GitHub</span> · ${remote}</strong></div>
+      ${conflict?`<div class="notice-bar">${!verified
+        ? tr('请先刷新以核对最新状态。本地待办不会自动改变。','Refresh to check the current status. Local work stays unchanged.')
+        : adoptStatus
         ? tr('状态冲突。刷新不会覆盖本地待办。','Status conflict. Refresh never overwrites this action.')
         : tr('此 Issue 已关闭，但未确认完成。请核对后手动更新待办。','Completion unconfirmed. Review the issue and update the action manually.')}
         <button class="btn compact" data-do="dismiss">${tr('保留本地','Keep local')}</button>
@@ -58,17 +61,29 @@ export function githubSheet(pop: HTMLDialogElement, sheet: (title:string,body:st
   const address = pop.querySelector<HTMLInputElement>('#gh-url');
   if (address) address.onclick=()=>address.select();
   const adopt = pop.querySelector<HTMLButtonElement>('#gh-adopt');
+  function invalidate() {
+    const source = pop.querySelector<HTMLElement>('[data-gh-source]');
+    if (source) source.textContent = cached;
+    if (adopt) adopt.disabled = true;
+  }
+  if (!verified) invalidate();
   if (adopt && adoptStatus) adopt.onclick=async()=>{
+    if (adopt.disabled || !adopt.isConnected || !pop.open) return;
     pop.inert=true;
     try {
       const fields: ActionFields = {title:row.title,owner:row.owner,due:row.due,reason:null,status:adoptStatus};
       const next=await seriesActions(seriesId,board.evidenceRevision,board.revision,{kind:'put',id:row.id,fields,keys:row.keys});
       update(next);
       if (adopt.isConnected) pop.close();
-    } catch { notice.textContent=tr('请刷新后重试。','Reload the series and try again.'); }
+    } catch {
+      invalidate();
+      notice.textContent=tr('请刷新后重试。','Reload the series and try again.');
+    }
     finally {pop.inert=false;}
   };
   submit.onclick=async()=>{
+    // A failed retry must not leave the previous completion available for adoption.
+    invalidate();
     const input=pop.querySelector<HTMLInputElement>('#gh-number');
     const number=link?.number ?? (input?.value ? input.valueAsNumber : null);
     if (input?.validity.badInput || (number!==null && (!Number.isSafeInteger(number) || number<1))) {
@@ -88,7 +103,8 @@ export function githubSheet(pop: HTMLDialogElement, sheet: (title:string,body:st
       if (!submit.isConnected || !pop.open) return;
       const current=result.board.actions[row.id];
       // A rejected create also advances the revision when its pending link is removed.
-      if (current) githubSheet(pop,sheet,tr,seriesId,result.board,{...row,...current},update,request.repo);
+      if (current) githubSheet(pop,sheet,tr,seriesId,result.board,{...row,...current},update,request.repo,
+        result.error === null && !current.needsRelink && !!current.github?.number);
       pop.querySelector<HTMLElement>('[role=alert]')!.textContent=result.error ? errors[result.error] ?? errors.network : '';
     } catch (error) {
       notice.textContent=errors[String(error)] ?? tr('待办或关联可能已变化，请重新打开系列。','Action or link may have changed. Reopen this series.');
