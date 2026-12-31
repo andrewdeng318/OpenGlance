@@ -10,6 +10,8 @@ Try a call with synthetic audio on a Mac. Can you record both sides without shar
 
 ## Windows preview
 
+[#215](https://github.com/andrewdeng318/OpenGlance/issues/215) · [Prepare from a local iCalendar invitation](docs/windows.md#prepare-from-an-invitation) in the Windows preview. Review the meeting and project before starting. Join from the original invitation.
+
 [#168](https://github.com/andrewdeng318/OpenGlance/issues/168) · [Read an approved project brief on Windows](docs/windows.md#read-an-approved-project-brief) from the local CLI, JSON lines or MCP. Revocation applies to the next read.
 
 [#147](https://github.com/andrewdeng318/OpenGlance/issues/147) · [Take private notes and highlight a turn](docs/windows.md#private-notes-and-highlights) from the keyboard in the focused Windows overlay.

@@ -11,6 +11,14 @@ This development target uses the existing OpenGlance desktop views. Start with a
 
 When you switch headsets, check both level meters. A switch can leave a brief gap. The app finishes the previous utterance before processing audio at the new rate. If the new endpoint cannot open after bounded retries, check Windows settings and pause and resume the meeting. Pausing or ending stops further retries.
 
+## Prepare from an invitation
+
+Save an invitation to a local fixed or removable drive. Open **New meeting → Calendar → Choose .ics file**. Pick one UTF-8 [iCalendar](https://www.rfc-editor.org/rfc/rfc5545) file up to 1 MB. Choose a meeting and select **Prepare meeting**. Check the suggested project and [preview its brief](meeting-series.md#prepare-from-calendar). You can also enter a title manually.
+
+OpenGlance reads up to 100 ongoing and upcoming meetings starting within two hours. Use single events with both `DTSTART` and `DTEND` in UTC or floating local time. All-day events, named time zones, ambiguous local times, recurring events and cancellations are skipped. If the file has no supported meetings, check the invitation in your calendar app. Choose the file again to refresh it.
+
+Only the title, times and available attendee display names are used for preparation. Check the title before saving a meeting. The reader ignores invitation notes, attachments and links. Join from the original invitation. Choosing a file never changes the calendar or starts recording. No Windows calendar permission or account connection is required.
+
 ## Private notes and highlights
 
 Focus the overlay during an active or paused meeting. Press **Ctrl+Shift+N** to open [private notes](guide.md#private-meeting-notes) and **Ctrl+Shift+B** to star the current moment. Press Enter to add a note or Escape to return to the question. These shortcuts work only in the overlay. Close a snapshot preview or dialog first.
@@ -56,4 +64,4 @@ For acceptance, install in an isolated test profile, then record a fictional two
 
 ## Limits
 
-Calendar, app reminders, single-window snapshots and the Core ML speaker helper remain macOS-only. Overlay protection depends on the capture client. Keep sensitive windows out of shared content. The runner check does not establish audio routing or interactive desktop behavior on a user device.
+Direct calendar account access, joining from the calendar, app reminders, single-window snapshots and the Core ML speaker helper remain macOS-only. Overlay protection depends on the capture client. Keep sensitive windows out of shared content. The runner check does not establish audio routing or interactive desktop behavior on a user device.
