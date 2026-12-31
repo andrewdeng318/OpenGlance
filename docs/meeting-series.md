@@ -77,6 +77,10 @@ In **Search & ask**, filter by meeting notes or approved files. Both filters sta
 
 Ask “How has the pilot changed?” or “试点后来有什么变化？” to compare the earliest and latest matching meetings. When space permits, suggestions also include statements you marked as current or conflicting in the approved brief. A newer proposal does not replace a confirmed decision. A statement repeated across meetings uses one slot. File revisions can match the question but do not set the meeting dates. Use specific terms such as “pilot budget” to narrow the comparison. If the wording varies, add an alias to the glossary or select the excerpts yourself.
 
+To narrow the search, enter `last meeting pilot`, `last week's meetings` or `meeting:2026-12-08` in the search field. With **Auto-suggest** on, you can also ask “What did we decide in the last meeting?” or “上周会议的试点预算是多少？” The search and question filters apply together. Last week runs from Monday through Sunday in local time. A date on its own still searches the text.
+
+A meeting filter hides files and out-of-range pins. It keeps the original E and M numbers and limits repeated excerpts to the matching meetings, including in the local model request. If the last meeting has no usable notes, review the gaps or clear the filter to see older meetings.
+
 Review up to eight checked excerpts, the local model and its endpoint before choosing **Ask locally**. Typing sends nothing. Multiple numeric dates trigger a reminder to check the timeline. The reminder does not determine which date is correct. Verify any disputed or superseded items against the original passages. A file must belong to this project and its current revision must be approved.
 
 Select an E number to inspect the exact text. Meeting links show the date and a short revision identifier even for renamed meetings. File rows show the revision date with the exact timestamp on hover. A changed source invalidates the request. If no local model is configured, search still shows original excerpts. This lookup never uses a cloud fallback.

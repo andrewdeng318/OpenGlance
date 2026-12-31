@@ -14,6 +14,7 @@ pub struct Question {
     target: DraftRequest,
     version: Option<String>,
     keys: Vec<String>,
+    meetings: Option<BTreeSet<usize>>,
     #[serde(default)]
     files: Vec<FileExcerpt>,
     question: String,
@@ -55,6 +56,17 @@ fn input(
     {
         return Err("invalid".into());
     }
+    if let Some(meetings) = &req.meetings {
+        if !req.files.is_empty() || meetings.is_empty() {
+            return Err("invalid".into());
+        }
+        for &number in meetings {
+            let index = number.checked_sub(1).ok_or("invalid")?;
+            if data.sources.get(index).is_none_or(|s| s.status != "ready") {
+                return Err("stale".into());
+            }
+        }
+    }
     let mut entries = Vec::new();
     let mut allowed = BTreeSet::new();
     for (i, item) in data.items.iter().enumerate() {
@@ -63,23 +75,26 @@ fn input(
         }
         let number = i + 1;
         allowed.insert(number);
-        let occurrence = |id| {
-            data.sources
-                .iter()
-                .enumerate()
-                .find(|(_, s)| s.session_id == id)
-                .map(|(index, s)| {
-                    json!({
-                        "meeting": index + 1,
-                        "revision": s.digest,
-                        "date": s.started_at.map(|t| t.date_naive()),
-                    })
-                })
+        // Derive both endpoints from this revision, including for repeated excerpts.
+        let mut occurrences = data.sources.iter().enumerate().filter(|(index, source)| {
+            req.meetings
+                .as_ref()
+                .is_none_or(|m| m.contains(&(index + 1)))
+                && item.sources.contains(&source.session_id)
+        });
+        let first = occurrences.next().ok_or("stale")?;
+        let last = occurrences.next_back().unwrap_or(first);
+        let occurrence = |(index, s): (usize, &crate::series::Source)| {
+            json!({
+                "meeting": index + 1,
+                "revision": s.digest,
+                "date": s.started_at.map(|t| t.with_timezone(&chrono::Local).date_naive()),
+            })
         };
         entries.push(json!({
             "ref":format!("[E{number}]"),
-            "first":item.sources.first().copied().and_then(occurrence),
-            "last":item.sources.last().copied().and_then(occurrence),
+            "first":occurrence(first),
+            "last":occurrence(last),
             "status":data.approved.as_ref().and_then(|a| a.labels.get(&item.key)),
             "heading":item.heading,
             "text":item.text,
@@ -289,6 +304,7 @@ mod tests {
                 destination_key: context::current_llm_destination(settings).key,
             },
             version: None,
+            meetings: None,
             files: Vec::new(),
             keys: vec![data.items[0].key.clone(), data.items[2].key.clone()],
             question: "What was the final pilot size and how did it change?".into(),
@@ -382,6 +398,29 @@ mod tests {
         assert_eq!(items[0]["last"]["meeting"], 3);
         assert_eq!(items[0]["last"]["date"], items[1]["last"]["date"]);
         assert!(!body.contains(&last.to_string()));
+    }
+
+    #[test]
+    fn a_meeting_filter_limits_both_endpoints_and_rejects_unrelated_excerpts() {
+        let (root, mut req, _) = fixture(&Settings::default());
+        let mut data = evidence(&root, req.target.series_id).unwrap();
+        fs::remove_dir_all(root).unwrap();
+        req.meetings = Some(BTreeSet::from([2]));
+        assert_eq!(input(&data, &req, &[]).unwrap_err(), "stale");
+        data.items[0].sources.push(data.sources[1].session_id);
+        let body = input(&data, &req, &[]).unwrap().0;
+        let parsed: serde_json::Value = serde_json::from_str(&body).unwrap();
+        let entries = &parsed["evidence"];
+        assert_eq!(entries[0]["ref"], "[E1]");
+        assert_eq!(entries[0]["first"]["meeting"], 2);
+        assert_eq!(entries[0]["first"], entries[0]["last"]);
+        assert_eq!(
+            entries[0]["first"]["revision"],
+            entries[1]["first"]["revision"]
+        );
+        assert_eq!(entries[1]["ref"], "[E3]");
+        req.meetings = Some(BTreeSet::from([2, 3]));
+        assert_eq!(input(&data, &req, &[]).unwrap_err(), "stale");
     }
 
     #[tokio::test]
