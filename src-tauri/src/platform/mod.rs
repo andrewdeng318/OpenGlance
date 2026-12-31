@@ -8,7 +8,10 @@ mod macos;
 
 #[cfg(unix)]
 pub(crate) mod agent;
-#[cfg(not(unix))]
+#[cfg(windows)]
+#[path = "windows_agent.rs"]
+pub(crate) mod agent;
+#[cfg(not(any(unix, windows)))]
 pub(crate) mod agent {
     pub(crate) struct Endpoint;
     pub(crate) fn serve(_: impl Fn(bool) -> Option<String> + Send + 'static) -> std::io::Result<(Endpoint, String)> {

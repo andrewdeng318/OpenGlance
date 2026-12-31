@@ -182,9 +182,9 @@ Set the meeting start time and optionally choose a series. **Save as new** requi
 
 Open a project, then choose **Manage → Local agent access**. Check the exact text, remove sensitive details from the source before approving, name the client and choose **Authorize**. The preview uses the same local redaction as context packs. Redaction cannot recognize every secret. The label is for your reference. The key is a bearer credential, so use a trusted client and clear the clipboard after copying.
 
-Set `OPENGLANCE_GRANT` in that client's private environment. Launch the executable inside the app bundle with `--mcp` using MCP stdio (2025-11-25). List resources and read `openglance://project/brief` for the approved Markdown and inline [M1] citations. There are no meeting, transcript, draft, credential or write tools. Running the helper does not start the desktop app or capture audio.
+Set `OPENGLANCE_GRANT` in that client's private environment. Launch the executable inside the app bundle (or [`openglance.exe` on Windows](windows.md#read-an-approved-project-brief)) with `--mcp` using MCP stdio (2025-11-25). List resources and read `openglance://project/brief` for the approved Markdown and inline [M1] citations. There are no meeting, transcript, draft, credential or write tools. Running the helper does not start the desktop app or capture audio.
 
-Keep the desktop app running. Each read checks the grant, current approved revision and saving preference through a private Unix socket. No network port is opened. Changes to the approved text require a new grant. Reissuing replaces the single active key for the project. **Revoke access** blocks subsequent reads, including on an existing client. Quitting ends all grants. A client may retain text it has already read.
+Keep the desktop app running. Each read checks the grant, current approved revision and saving preference through a private Unix socket on macOS or a local named pipe on Windows. No network port is opened. Changes to the approved text require a new grant. Reissuing replaces the single active key for the project. **Revoke access** blocks subsequent reads, including on an existing client. Quitting ends all grants. A client may retain text it has already read.
 
 ## Local automation
 

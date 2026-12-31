@@ -10,6 +10,8 @@ Try a call with synthetic audio on a Mac. Can you record both sides without shar
 
 ## Windows preview
 
+[#168](https://github.com/andrewdeng318/OpenGlance/issues/168) · [Read an approved project brief on Windows](docs/windows.md#read-an-approved-project-brief) from the local CLI, JSON lines or MCP. Revocation applies to the next read.
+
 [#147](https://github.com/andrewdeng318/OpenGlance/issues/147) · [Take private notes and highlight a turn](docs/windows.md#private-notes-and-highlights) from the keyboard in the focused Windows overlay.
 
 [#138](https://github.com/andrewdeng318/OpenGlance/issues/138) · [Link a project note on Windows](docs/windows.md#link-a-project-note) and review local changes before replacing the approved text.

@@ -224,7 +224,7 @@ pub(crate) fn stdio() {
     let _ = serve(io::stdin().lock(), io::stdout().lock(), &token);
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, any(unix, windows)))]
 mod tests {
     use super::*;
     #[test]

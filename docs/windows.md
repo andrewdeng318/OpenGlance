@@ -33,6 +33,14 @@ Select a UTF-8 file up to 200 KB on a local fixed or removable drive. Network sh
 
 The Windows job exercises temporary project notes, provider labels, approval, refresh, removal and a folder replaced by a junction. Native picker interaction and specific sync clients still need manual verification.
 
+## Read an approved project brief
+
+Open the project and use [Manage → Local agent access](guide.md#local-agent-access). Review the exact brief, name your local client and authorize it. Keep OpenGlance running. Give only that client the current grant in its private `OPENGLANCE_GRANT` environment. Never paste a key into a command, log or issue.
+
+Use the installed `openglance.exe` with `--brief` for the project ID and revision. Add `--text` to read the approved brief with its inline citations. Use [`--brief-api`](guide.md#local-automation) for JSON lines or `--mcp` for the read-only resource `openglance://project/brief`. Neither client opens an archive or starts a meeting.
+
+Each lookup uses a fresh local [Windows named pipe](https://learn.microsoft.com/en-us/windows/win32/ipc/named-pipe-security-and-access-rights) connection. The desktop checks the key, approved revision and saving preference. No TCP port is opened. Revoke or reissue access to invalidate the previous key, including for a running client. A changed brief needs a new grant. Copies already read by a client remain with it.
+
 ## Build and verify
 
 Use a Windows x64 development machine with the Tauri prerequisites, WebView2, stable Rust, Node 24 and pnpm 11.0.3. Run in Git Bash from the repository root.
@@ -48,4 +56,4 @@ For acceptance, install in an isolated test profile, then record a fictional two
 
 ## Limits
 
-No local Unix socket grants for the brief CLI, macOS-only calendar, app reminders, single-window snapshots or Core ML speaker helper. Overlay protection depends on the capture client. Keep sensitive windows out of shared content. The runner check does not establish audio routing or interactive desktop behavior on a user device.
+Calendar, app reminders, single-window snapshots and the Core ML speaker helper remain macOS-only. Overlay protection depends on the capture client. Keep sensitive windows out of shared content. The runner check does not establish audio routing or interactive desktop behavior on a user device.
