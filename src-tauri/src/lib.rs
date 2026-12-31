@@ -1821,6 +1821,7 @@ pub fn run() {
             delete_saved_session,
             annotations::annotate_meeting,
             annotations::meeting_annotations,
+            review::subtitles::export_subtitles,
             chapters::meeting_chapters,
             playback::meeting_audio_info,
             playback::meeting_audio_clip,

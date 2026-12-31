@@ -318,7 +318,7 @@ export interface MeetingReview {
   followups: { sourceFingerprint?: string | null; question: string; answer: string; scope: ReviewScope; model: string }[];
 }
 
-export type SavedDetail = { fingerprint: string; review: MeetingReview | null } & (
+export type SavedDetail = { fingerprint: string; subtitleKey: string; review: MeetingReview | null } & (
   | { format: 'markdown'; data: string; markdownTurns?: TranscriptSegment[]; markdownSpeakers?: Record<string, string> }
   | { format: 'json'; data: {
       template?: MeetingTemplate;

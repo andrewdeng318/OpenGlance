@@ -1,5 +1,6 @@
 //! Meeting review is transactional and never reads the live session, mounted packs, or images.
 pub(crate) mod notion;
+pub(crate) mod subtitles;
 use crate::archive::{self, SavedDetail};
 use crate::context::{atomic_write_private, current_llm_destination, redact_secrets};
 use crate::state::{
@@ -50,6 +51,7 @@ pub struct SavedMeeting {
     #[serde(flatten)]
     markdown: crate::chapters::MarkdownTranscript,
     fingerprint: String,
+    subtitle_key: String,
     review: Option<Review>,
 }
 
@@ -150,6 +152,7 @@ pub fn open(dir: &Path, id: &str) -> Result<SavedMeeting, String> {
             SavedDetail::Json(_) => Default::default(),
         },
         fingerprint: fingerprint(&detail)?,
+        subtitle_key: subtitles::key(&detail)?,
         detail,
         review: read(dir, id).ok(),
     })

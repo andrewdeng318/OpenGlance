@@ -31,6 +31,43 @@ test('contact references stay in the supplied project and respect literal name b
   assert.equal(mentions([{text:'周工复核'}], {name:'周明',alias:'周工'}).length, 1);
 });
 
+test('saved subtitles stay local, honor scope and keep the command after cancel', async () => {
+  const exports = [];
+  const { ReviewPanel } = load('review', {
+    './dom': dom, './i18n': i18n, './chapters': load('chapters'),
+    './api': { api: {
+      exportSubtitles: async (...args) => { exports.push(args); return exports.length === 1 ? null : 2; },
+      updateReview: () => assert.fail('No follow-up expected'),
+    } },
+  });
+  const settings = { language:'en', saveTranscripts:true, saveAnswers:true };
+  const detail = { format:'markdown', markdownTurns:[{text:'Private'}], subtitleKey:'speech',
+    fingerprint:'all', review:{ summary:'Summary', followups:[] } };
+  const panel = ReviewPanel.open('sample',detail,() => ({settings,llmDestination:{isCloud:true}}),() => {});
+  panel.question = '/srt';
+  await panel.click('review-ask');
+  assert.match(panel.html('en'), /Select Transcript only/);
+  panel.changeScope('transcript');
+  await panel.click('review-ask');
+  assert.equal(panel.question, '/srt');
+  assert.match(panel.html('en'), /Export canceled/);
+  await panel.click('review-ask');
+  assert.equal(panel.question, '');
+  assert.match(panel.html('en'), /Exported 2 SRT/);
+  panel.question = '／导出字幕 VTT';
+  await panel.click('review-ask');
+  assert.match(panel.html('en'), /Exported 2 VTT/);
+  panel.question = '/vtt extra';
+  await panel.click('review-ask');
+  assert.match(panel.html('en'), /Use .* to export local subtitles/);
+  settings.saveTranscripts = false;
+  panel.question = '/srt';
+  await panel.click('review-ask');
+  assert.deepEqual(exports, [['sample','speech','srt'],['sample','speech','srt'],['sample','speech','vtt']]);
+  assert.equal(detail.review.followups.length,0);
+  assert.doesNotMatch(panel.html('en'), /review-confirm/);
+});
+
 test('chapter lookups use only saved ranges and never request or store an answer', async () => {
   let requests = 0;
   const { ReviewPanel } = load('review', {

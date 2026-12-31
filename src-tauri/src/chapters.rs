@@ -5,7 +5,7 @@ use crate::{
     context,
     state::{AppState, Settings, TranscriptSegment},
 };
-use chrono::{Days, NaiveTime};
+use chrono::{Days, NaiveTime, Timelike};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -144,7 +144,7 @@ pub(crate) struct MarkdownTranscript {
         rename = "markdownSpeakers",
         skip_serializing_if = "BTreeMap::is_empty"
     )]
-    speakers: BTreeMap<String, String>,
+    pub(crate) speakers: BTreeMap<String, String>,
 }
 
 // Only the first section may be speech. Later sections can quote an entire transcript.
@@ -157,7 +157,8 @@ pub(crate) fn markdown_transcript(raw: &str) -> MarkdownTranscript {
         return MarkdownTranscript::default();
     };
     let mut day = summary.started_at.date_naive();
-    let mut previous = None;
+    // The first spoken line can already be on the next UTC day.
+    let mut previous = summary.started_at.time().with_nanosecond(0);
     let mut transcript = MarkdownTranscript::default();
     for (index, line) in lines.take_while(|(_, line)| !line.starts_with("## ")) {
         let Some((source, rest)) = line

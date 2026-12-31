@@ -228,6 +228,14 @@ cargo test --locked --manifest-path src-tauri/Cargo.toml --lib
 
 Use `pnpm tauri dev` to run a development build. The [desktop workflow](../.github/workflows/desktop.yml) also tests native boundaries and packages a development app without distribution credentials.
 
+## Export subtitles
+
+Open an ended meeting with a saved JSON or OpenGlance Markdown transcript. In **Ask about this meeting**, select **Transcript only**, enter `/srt` for SubRip or `/vtt` for WebVTT and choose **Send**. Chinese commands include `/导出字幕 srt` and `/导出字幕 vtt`. Choose a new filename in the save dialog. Canceling keeps the command in the field. Existing files stay intact. Reopen the meeting if its transcript changed.
+
+Both **Save transcripts** and **Save answers** must be enabled. The command runs locally and leaves no follow-up. The UTF-8 file contains speech and saved speaker names. It omits notes, questions and answers, screenshots and audio. Anyone with access to the file can read the speech. Deleting a meeting does not delete exported copies.
+
+Timing is approximate. Each cue uses a retained playback position when available, otherwise elapsed transcript time. Markdown times have one-second precision. Turns starting together share a cue. Cues end at the next start, the known end when later than the start, or six seconds, whichever comes first. Review synchronization in your editor before sharing.
+
 ## Topic chapters
 
 Open an ended meeting with a saved transcript in JSON or OpenGlance Markdown. Choose **Generate chapters** to split the transcript locally at long pauses, English or Chinese agenda cues and changes in repeated topic words. Continuous speech with no clear changes falls back to length. Titles use words from the discussion. The short excerpt pairs the opening with a closing turn so you can check what changed. The rules can miss a topic or split one too early. Use **Edit** to rename a chapter or change its first and last turns. Click the time to find the transcript and seek retained audio when available. A recording is optional.
