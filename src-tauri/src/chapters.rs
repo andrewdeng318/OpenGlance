@@ -209,7 +209,10 @@ pub(crate) fn markdown_turns(raw: &str) -> Vec<TranscriptSegment> {
     markdown_transcript(raw).turns
 }
 
-fn generate_from_segments(segments: &[TranscriptSegment]) -> Vec<Chapter> {
+fn generate_from_segments(
+    segments: &[TranscriptSegment],
+    stars: &BTreeSet<String>,
+) -> Vec<Chapter> {
     if segments.is_empty() {
         return Vec::new();
     }
@@ -233,10 +236,23 @@ fn generate_from_segments(segments: &[TranscriptSegment]) -> Vec<Chapter> {
         let step = (segments.len() + bucket_count - 1) / bucket_count;
         starts = (0..segments.len()).step_by(step.max(1)).collect();
     }
-    if starts.len() > MAX_CHAPTERS {
-        let step = (starts.len() + MAX_CHAPTERS - 1) / MAX_CHAPTERS;
-        starts = starts.into_iter().step_by(step.max(1)).collect();
+    // Reserve the opening and exact highlighted turns first. Spread the remaining
+    // automatic boundaries across the whole recording, including its final part.
+    let mut selected = BTreeSet::from([0]);
+    for (idx, turn) in segments.iter().enumerate() {
+        if selected.len() == MAX_CHAPTERS {
+            break;
+        }
+        if stars.contains(&turn.segment_id) {
+            selected.insert(idx);
+        }
     }
+    starts.retain(|idx| !selected.contains(idx));
+    let slots = starts.len().min(MAX_CHAPTERS - selected.len());
+    for i in 0..slots {
+        selected.insert(starts[i * starts.len() / slots]);
+    }
+    let starts: Vec<_> = selected.into_iter().collect();
     starts
         .iter()
         .enumerate()
@@ -246,9 +262,13 @@ fn generate_from_segments(segments: &[TranscriptSegment]) -> Vec<Chapter> {
                 .map(|&next| next.saturating_sub(1))
                 .unwrap_or(segments.len() - 1)
                 .max(start_idx);
-            let lead_idx = (start_idx..=end_idx)
-                .find(|&idx| !terms[idx].is_empty())
-                .unwrap_or(start_idx);
+            let lead_idx = if stars.contains(&segments[start_idx].segment_id) {
+                start_idx
+            } else {
+                (start_idx..=end_idx)
+                    .find(|&idx| !terms[idx].is_empty())
+                    .unwrap_or(start_idx)
+            };
             let lead = segments[lead_idx].text.trim();
             let subject = agenda_subject(lead).unwrap_or(lead);
             let title = if subject.is_empty() {
@@ -344,6 +364,7 @@ fn sort_chapters(chapters: &mut [Chapter], segments: &[TranscriptSegment]) {
 fn apply_edit(
     chapters: &mut Vec<Chapter>,
     segments: &[TranscriptSegment],
+    stars: &BTreeSet<String>,
     edit: ChapterEdit,
 ) -> Result<(), String> {
     match edit {
@@ -351,7 +372,7 @@ fn apply_edit(
             if segments.is_empty() {
                 return Err("empty".into());
             }
-            *chapters = generate_from_segments(segments);
+            *chapters = generate_from_segments(segments, stars);
         }
         ChapterEdit::Add {
             title,
@@ -440,7 +461,12 @@ pub async fn meeting_chapters(
             SavedDetail::Json(record) => record.segments,
             SavedDetail::Markdown(raw) => markdown_turns(&raw),
         };
-        apply_edit(&mut chapters, &segments, edit)?;
+        let stars = if matches!(edit, ChapterEdit::Generate) {
+            crate::annotations::starred_turns(&dir, &session_id)?
+        } else {
+            BTreeSet::new()
+        };
+        apply_edit(&mut chapters, &segments, &stars, edit)?;
         save(&dir, &session_id, &chapters)?;
     }
     Ok(chapters)
@@ -507,7 +533,7 @@ mod tests {
     #[test]
     fn generates_chapters_on_time_gaps_and_preserves_order() {
         let rec = sample_record();
-        let chapters = generate_from_segments(&rec.segments);
+        let chapters = generate_from_segments(&rec.segments, &BTreeSet::new());
         assert_eq!(chapters.len(), 2);
         assert_eq!(chapters[0].start_segment_id, "s1");
         assert_eq!(chapters[0].end_segment_id, "s2");
@@ -550,7 +576,7 @@ mod tests {
                 .enumerate()
                 .map(|(i, line)| seg(&i.to_string(), line, "2026-12-30T09:00:00Z"))
                 .collect();
-            let chapters = generate_from_segments(&turns);
+            let chapters = generate_from_segments(&turns, &BTreeSet::new());
             assert_eq!(chapters.len(), 2, "{lines:?}");
             assert_eq!(chapters[0].end_segment_id, "1");
             assert_eq!(chapters[1].start_segment_id, "2");
@@ -569,22 +595,104 @@ mod tests {
                 &format!("2026-12-30T10:00:{:02}Z", i * 4),
             ));
         }
-        let chapters = generate_from_segments(&rec.segments);
+        let chapters = generate_from_segments(&rec.segments, &BTreeSet::new());
         assert!(chapters.len() >= 3 && chapters.len() <= TARGET_BUCKETS);
         assert_eq!(chapters.first().unwrap().start_segment_id, "t0");
         assert_eq!(chapters.last().unwrap().end_segment_id, "t11");
     }
 
     #[test]
+    fn stars_start_chapters_even_when_turns_share_a_timestamp() {
+        let mut rec = sample_record();
+        rec.started_at = rec.segments[0].timestamp;
+        for turn in &mut rec.segments {
+            turn.timestamp = rec.started_at;
+            turn.text = "Same discussion".into();
+        }
+        rec.segments[1].text = "Budget approved".into();
+        let dir = std::env::temp_dir().join(format!("og-stars-{}", Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        for json in [true, false] {
+            rec.session_id = Uuid::new_v4().to_string();
+            rec.annotations = [("s2", true), ("s3", false)]
+                .map(|(segment, star)| {
+                    serde_json::from_value(serde_json::json!({
+                        "id": Uuid::new_v4(), "at": rec.started_at, "segmentId": segment,
+                        "text": "Private draft", "star": star, "included": false
+                    }))
+                    .unwrap()
+                })
+                .to_vec();
+            let settings = Settings {
+                export_json: json,
+                export_markdown: !json,
+                ..Settings::default()
+            };
+            archive::persist_session_in_dir(&dir, &rec, &settings, &Default::default());
+            let turns = match archive::read_session_in_dir(&dir, &rec.session_id).unwrap() {
+                SavedDetail::Json(record) => record.segments,
+                SavedDetail::Markdown(raw) => markdown_turns(&raw),
+            };
+            let stars = crate::annotations::starred_turns(&dir, &rec.session_id).unwrap();
+            let mut chapters = Vec::new();
+            apply_edit(&mut chapters, &turns, &stars, ChapterEdit::Generate).unwrap();
+            assert_eq!(chapters.len(), 2);
+            assert_eq!(chapters[0].end_segment_id, turns[0].segment_id);
+            assert_eq!(chapters[1].start_segment_id, turns[1].segment_id);
+            assert_eq!(chapters[1].title, "Budget approved");
+            assert!(
+                !serde_json::to_string(&chapters)
+                    .unwrap()
+                    .contains("Private draft")
+            );
+            assert_eq!(
+                generate_from_segments(&turns, &BTreeSet::from(["stale".into()])).len(),
+                1
+            );
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn stars_take_priority_over_automatic_cuts_at_the_limit() {
+        let turns: Vec<_> = (0..100)
+            .map(|i| {
+                seg(
+                    &i.to_string(),
+                    "Next topic: testing",
+                    "2026-12-30T09:00:00Z",
+                )
+            })
+            .collect();
+        let chapters = generate_from_segments(&turns, &BTreeSet::from(["99".into()]));
+        assert_eq!(chapters.len(), MAX_CHAPTERS);
+        assert_eq!(chapters[0].start_segment_id, "0");
+        assert_eq!(chapters.last().unwrap().start_segment_id, "99");
+        assert!(
+            chapters
+                .windows(2)
+                .all(|pair| pair[0].end_segment_id.parse::<usize>().unwrap() + 1
+                    == pair[1].start_segment_id.parse::<usize>().unwrap())
+        );
+    }
+
+    #[test]
     fn validates_rename_bounds_and_stale_ids() {
         let rec = sample_record();
         let mut chapters = Vec::new();
-        apply_edit(&mut chapters, &rec.segments, ChapterEdit::Generate).unwrap();
+        apply_edit(
+            &mut chapters,
+            &rec.segments,
+            &BTreeSet::new(),
+            ChapterEdit::Generate,
+        )
+        .unwrap();
         let id = chapters[1].id;
         assert_eq!(
             apply_edit(
                 &mut chapters,
                 &rec.segments,
+                &BTreeSet::new(),
                 ChapterEdit::Update {
                     id,
                     title: "Budget".into(),
@@ -599,6 +707,7 @@ mod tests {
             apply_edit(
                 &mut chapters,
                 &rec.segments,
+                &BTreeSet::new(),
                 ChapterEdit::Update {
                     id,
                     title: "Budget".into(),
@@ -612,6 +721,7 @@ mod tests {
         apply_edit(
             &mut chapters,
             &rec.segments,
+            &BTreeSet::new(),
             ChapterEdit::Update {
                 id,
                 title: "Budget review".into(),
@@ -648,12 +758,19 @@ mod tests {
         assert_eq!(turns[0].text, rec.segments[0].text);
         assert_eq!(turns[2].timestamp, rec.segments[2].timestamp);
         let mut chapters = Vec::new();
-        apply_edit(&mut chapters, &turns, ChapterEdit::Generate).unwrap();
+        apply_edit(
+            &mut chapters,
+            &turns,
+            &BTreeSet::new(),
+            ChapterEdit::Generate,
+        )
+        .unwrap();
         assert_eq!(chapters.len(), 2);
         let id = chapters[1].id;
         apply_edit(
             &mut chapters,
             &turns,
+            &BTreeSet::new(),
             ChapterEdit::Update {
                 id,
                 title: "Budget review".into(),
@@ -698,7 +815,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("og-chapters-{}", Uuid::new_v4()));
         fs::create_dir_all(&dir).unwrap();
         let rec = sample_record();
-        let chapters = generate_from_segments(&rec.segments);
+        let chapters = generate_from_segments(&rec.segments, &BTreeSet::new());
         save(&dir, &rec.session_id, &chapters).unwrap();
         assert_eq!(read(&dir, &rec.session_id).unwrap().len(), 2);
         assert_eq!(

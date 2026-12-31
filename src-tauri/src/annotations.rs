@@ -174,6 +174,18 @@ fn read(dir: &Path, id: &str) -> Result<Vec<Note>, String> {
     Ok(notes)
 }
 
+// Chapter generation needs anchors only. Never include private text or infer a turn by time.
+pub(crate) fn starred_turns(
+    dir: &Path,
+    id: &str,
+) -> Result<std::collections::BTreeSet<String>, String> {
+    Ok(read(dir, id)?
+        .into_iter()
+        .filter(|note| note.star)
+        .filter_map(|note| note.segment_id)
+        .collect())
+}
+
 #[derive(Deserialize)]
 pub struct Edit {
     id: Uuid,
@@ -269,6 +281,11 @@ mod tests {
         let turns = crate::chapters::markdown_turns(&raw);
         let notes = read(&dir, id).unwrap();
         assert_ne!(turns[0].segment_id, turns[1].segment_id);
+        let stars = starred_turns(&dir, id).unwrap();
+        assert_eq!(
+            stars.into_iter().collect::<Vec<_>>(),
+            [turns[1].segment_id.clone()]
+        );
         for i in 0..2 {
             assert_eq!(notes[i].segment_id.as_ref(), Some(&turns[i].segment_id));
         }
@@ -318,6 +335,7 @@ mod tests {
         assert!(result.mirror_copied);
         let id = &rec.session_id;
         let mut notes = read(&dir, id).unwrap();
+        assert!(starred_turns(&dir, id).unwrap().is_empty());
         assert_eq!(notes.len(), 2);
         assert_eq!(notes[0].segment_id.as_deref(), Some("turn"));
         assert!(notes.iter().all(|n| !n.included));
