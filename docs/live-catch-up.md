@@ -19,6 +19,10 @@ Because matching uses bounded local rules (last 5 minutes, up to 30 turns, and c
 
 Only the first two unhidden hints of each kind appear. Material matches use consecutive dash bullets under recognized decision or open-work headings, not general notes. A snoozed remark outside the five-minute window does not return unless it comes up again. A matching weekday or equivalent amount (for example, $50k and $50,000) alone is not a conflict.
 
+When someone proposes moving the launch from January 12 to January 25, the hint compares January 25 with the approved launch date. It keeps the original quote and the matching decision for review. Clear English and Chinese change phrases work for dates, weekdays, percentages and budgets. Explicit yuan amounts such as 5.5万元 and 55,000元 are equivalent. Dollar and yuan values are compared separately.
+
+The local rules look for a shared topic and a clear change between comparable values. A time range alone does not select a new date. Ambiguous alternatives, dates split across captions or unsupported units can still hide a change.
+
 ## Catch-up command
 
 In the overlay, leave **Transcript** enabled and enter `/catchup 5` in the question field. Use a whole number from 1 to 30. The shorter `/catchup` and “Catch me up” both request five minutes. The Chinese equivalents include “快速回顾” and “回顾最近 5 分钟”.

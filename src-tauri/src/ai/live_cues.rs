@@ -322,6 +322,22 @@ fn month_num(word: &str) -> Option<u32> {
     }
 }
 
+// Convert explicit yuan amounts to fen so 5.5万元 and 55,000元 compare exactly.
+fn yuan_fen(prefix: &str) -> Option<u64> {
+    let prefix = prefix.trim_end();
+    let (number, places) = match prefix.strip_suffix('万') {
+        Some(value) => (value.trim_end(), 6),
+        None => (prefix, 2),
+    };
+    let value = number.rsplit(|c: char| !c.is_ascii_digit() && c != '.').next()?;
+    let (whole, fraction) = value.split_once('.').unwrap_or((value, ""));
+    if whole.is_empty() || fraction.len() > places {
+        return None;
+    }
+    let digits = format!("{whole}{fraction}").parse::<u64>().ok()?;
+    digits.checked_mul(10_u64.pow((places - fraction.len()) as u32))
+}
+
 fn extract_markers(text: &str) -> BTreeSet<String> {
     let lower = text.to_lowercase();
     let mut out = BTreeSet::new();
@@ -386,6 +402,12 @@ fn extract_markers(text: &str) -> BTreeSet<String> {
         normalized.push(chars[i]);
     }
 
+    for (end, _) in normalized.match_indices('元') {
+        if let Some(fen) = yuan_fen(&normalized[..end]) {
+            out.insert(format!("cny:{fen}"));
+        }
+    }
+
     // Extract ISO dates, slash dates, English month+day, and numeric budgets/durations.
     let tokens: Vec<&str> = normalized
         .split(|ch: char| !(ch.is_ascii_alphanumeric() || matches!(ch, '-' | '/' | '$' | '%')))
@@ -444,6 +466,47 @@ fn extract_markers(text: &str) -> BTreeSet<String> {
         }
     }
     out
+}
+
+// A proposed change often repeats the approved value. Compare the destination
+// without making the old value a shared topic. Keep the original quotes for review.
+fn proposed_change(text: &str) -> Option<String> {
+    let lower = text.to_lowercase();
+    let (subject, old, new) = if let Some((subject, rest)) = lower.split_once(" from ") {
+        let mut words = subject.split_whitespace();
+        if !words.clone().any(|word| matches!(word,
+            "move" | "moved" | "moving" | "shift" | "shifted" | "change" | "changed"
+            | "push" | "pushed" | "reschedule" | "rescheduled" | "delay" | "delayed"
+            | "raise" | "increase" | "reduce" | "cut"))
+            || words.any(|word| word == "not" || word.ends_with("n't"))
+        {
+            return None;
+        }
+        let (old, new) = rest.split_once(" to ")?;
+        (subject, old, new)
+    } else {
+        let (subject, rest) = lower.split_once(['从', '由'])?;
+        if ["不要", "不能", "不会", "不想", "不打算"].iter().any(|s| subject.contains(s)) {
+            return None;
+        }
+        let (old, new) = ["改到", "改为", "改成", "推迟到", "推到", "提前到", "调整为",
+            "调整到", "延至", "延期至", "提高到", "降到"]
+            .iter().find_map(|sep| rest.split_once(sep))?;
+        (subject, old, new)
+    };
+    let mut before = extract_markers(old);
+    let mut after = extract_markers(new);
+    // “下周一” is a single destination even though it includes a week qualifier.
+    for markers in [&mut before, &mut after] {
+        if markers.iter().any(|m| m.starts_with("wd:")) {
+            markers.remove("rel:next_week");
+        }
+    }
+    // Leave ranges, alternatives and mixed units to the normal conservative comparison.
+    if before.len() != 1 || after.len() != 1 || !marker_conflict(&before, &after) {
+        return None;
+    }
+    Some(format!("{subject} {new}"))
 }
 
 fn is_objection(text: &str) -> bool {
@@ -619,8 +682,8 @@ fn marker_conflict(call: &BTreeSet<String>, src: &BTreeSet<String>) -> bool {
     if call.is_empty() || src.is_empty() {
         return false;
     }
-    // Compare only within matching marker families (date/wd/rel/num) to avoid spurious mismatches.
-    for family in ["date:", "wd:", "rel:", "num:", "pct:"] {
+    // Compare only like units. Different currencies do not imply a conflict.
+    for family in ["date:", "wd:", "rel:", "num:", "cny:", "pct:"] {
         let c_fam: BTreeSet<_> = call.iter().filter(|m| m.starts_with(family)).collect();
         let s_fam: BTreeSet<_> = src.iter().filter(|m| m.starts_with(family)).collect();
         if !c_fam.is_empty() && !s_fam.is_empty() && c_fam.is_disjoint(&s_fam) {
@@ -691,8 +754,10 @@ pub(crate) fn suggestions(
             let call_quote = clip(&row.text);
             let elapsed = (row.timestamp - session.started_at).num_seconds().max(0);
             let call_ref = format!("{:02}:{:02}", elapsed / 60, elapsed % 60);
-            let call_terms = topic_terms(&row.text);
-            let call_markers = extract_markers(&row.text);
+            let change = proposed_change(&row.text);
+            let claim = change.as_deref().unwrap_or(&row.text);
+            let call_terms = topic_terms(claim);
+            let call_markers = extract_markers(claim);
 
             // 1. Possible contradiction against an approved decision line only.
             if !call_markers.is_empty() {
@@ -965,6 +1030,16 @@ mod tests {
             .collect();
         assert_eq!(open_items.len(), 2);
 
+        // Mentioning the old date as well as the proposed one must not hide the change.
+        let proposal = "Can we move the launch from January 12 to January 25?";
+        let captions = &mut guard.current_session.as_mut().unwrap().segments;
+        captions.truncate(1);
+        captions[0].text = proposal.into();
+        let moved = suggestions(&guard, &scope, true, &HashSet::new(), now).unwrap();
+        assert!(moved.iter().any(|item| item.kind == SuggestionKind::Contradiction
+            && item.uncertain && item.call_quote.as_deref() == Some(proposal)
+            && item.source_quote.as_deref().unwrap_or("").contains("[M1]")));
+
         // Disabling transcript keeps only approved project open items.
         let project_only = suggestions(&guard, &scope, false, &HashSet::new(), now).unwrap();
         assert_eq!(suggestions(&guard, &scope, true, &HashSet::new(), now + Duration::minutes(5)).unwrap(), project_only);
@@ -987,6 +1062,26 @@ mod tests {
     }
 
     #[test]
+    fn explicit_changes_compare_the_proposal_without_reinterpreting_ranges() {
+        for (line, old, new) in [
+            ("上线日期从1月12日改到1月25日", "1月12日", "1月25日"),
+            ("Move the launch from Friday to Monday", "周五", "周一"),
+            ("上线从周五推迟到下周一", "Friday", "Monday"),
+            ("预算从5万元调整为5.5万元", "50,000元", "55,000元"),
+            ("Raise the budget from $40k to $50k", "$40,000", "$50,000"),
+        ] {
+            let proposal = proposed_change(line).unwrap();
+            let markers = extract_markers(&proposal);
+            assert!(marker_conflict(&markers, &extract_markers(old)));
+            assert!(!marker_conflict(&markers, &extract_markers(new)));
+        }
+        for line in ["Review runs from Monday to Friday", "Don't move the launch from Friday to Monday",
+            "上线窗口从1月12日到1月25日", "Change the slot from Friday to Monday or Tuesday"] {
+            assert!(proposed_change(line).is_none());
+        }
+    }
+
+    #[test]
     fn equivalent_bilingual_weekdays_do_not_trigger_false_contradiction() {
         let en = extract_markers("Launch stays on Friday");
         let zh = extract_markers("上线时间维持在周五");
@@ -1001,6 +1096,8 @@ mod tests {
         assert!(!extract_markers("Compare phase 1/2 rollout.").iter().any(|m| m.starts_with("date:")));
         assert!(extract_markers("Budget cap is $50,000.").contains("num:$50000"));
         assert_eq!(extract_markers("$50k"), extract_markers("$50,000"));
+        assert_eq!(extract_markers("5.5万元"), extract_markers("55,000 元"));
+        assert!(!marker_conflict(&extract_markers("5万元"), &extract_markers("$50k")));
         assert!(!marker_conflict(&extract_markers("$50k"), &extract_markers("20%")));
         assert!(extract_markers("改为 1月25日 发布").contains("date:1-25"));
         assert!(!is_open_question("Can you hear me?", &topic_terms("Can you hear me?")));
