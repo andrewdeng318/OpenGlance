@@ -1,0 +1,121 @@
+// This companion never enumerates the archive. Only the operator's selection crosses the boundary.
+import { createHash, randomUUID } from 'node:crypto';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { request } from 'node:https';
+import { checkedText, Fault } from './store.mjs';
+
+function check(ok, code = 'invalid') {
+  if (!ok) throw new Fault(400, code);
+}
+
+export function stage(kind, source) {
+  check(typeof source?.revision === 'string' && source.revision);
+  const meeting = kind === 'meeting' && source.sessionId && Array.isArray(source.followups);
+  const project = kind === 'project' && source.project && source.apiVersion === 1;
+  check(meeting || project, 'expected-review-or-approved-brief');
+  const text = checkedText(meeting ? source.summary : source.text);
+  return { id: randomUUID(), revision: 0, kind, text };
+}
+
+function writeNew(file, data) {
+  check(file);
+  writeFileSync(file, JSON.stringify(data, null, 2) + '\n', { mode: 0o600, flag: 'wx' });
+}
+
+export function connect(endpoint, token, ca) {
+  const url = new URL(endpoint);
+  check(url.protocol === 'https:' && url.pathname === '/' && !url.username && !url.password
+    && !url.search && !url.hash && /^[a-f0-9]{64}$/.test(token ?? ''), 'check-endpoint-and-credential');
+  const call = payload => new Promise((resolve, reject) => {
+    const req = request(new URL('/v1', url), {
+      ca, rejectUnauthorized: true, method: 'POST', minVersion: 'TLSv1.2',
+      signal: AbortSignal.timeout(15000),
+      headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
+    }, async res => {
+      try {
+        const chunks = [];
+        let size = 0;
+        for await (const chunk of res) {
+          size += chunk.length;
+          check(size <= 1024 * 1024, 'response-too-large');
+          chunks.push(chunk);
+        }
+        if (res.statusCode !== 200) {
+          const reason = {401:'unauthorized',403:'forbidden',404:'unavailable',409:'conflict',410:'deleted'};
+          throw new Fault(res.statusCode, reason[res.statusCode] ?? 'request-failed');
+        }
+        resolve(JSON.parse(Buffer.concat(chunks).toString()));
+      } catch (error) { reject(error); }
+    });
+    req.once('error', reject);
+    req.end(JSON.stringify(payload));
+  });
+  return { origin: url.origin, call };
+}
+
+// A second invocation must match the exact text, recipient, role, device, revision and destination.
+export async function run(client, args, confirmation) {
+  const [op, target, member, role] = args;
+  const { origin, call } = client;
+  if (op === 'list' || op === 'devices') return call({ op });
+  if (op === 'pull') {
+    check(member, 'choose-new-local-file');
+    const { id, kind, revision, text, account } = await call({ op, id: target });
+    writeNew(member, { origin, account, id, kind, revision, text: checkedText(text) });
+    return { id, revision };
+  }
+  check(['push', 'share', 'delete', 'revoke'].includes(op) && target, 'unknown-command');
+  const { account, device } = await call({ op: 'devices' });
+  const preview = { origin, account, device, op };
+  let body;
+  if (op === 'revoke') {
+    body = { op, device: target };
+    preview.revokeDevice = target;
+  } else if (op === 'push') {
+    const local = JSON.parse(readFileSync(target, 'utf8'));
+    const { id, kind, revision, text } = local;
+    check(kind === 'meeting' || kind === 'project');
+    check(Number.isSafeInteger(revision) && revision >= 0);
+    if (revision > 0) {
+      check(local.origin === origin && local.account === account, 'wrong-destination');
+      const remote = await call({ op: 'inspect', id });
+      check(remote.role !== 'viewer', 'forbidden');
+      check(remote.revision === revision && remote.kind === kind, 'conflict');
+      preview.owner = remote.owner;
+      preview.visibility = remote.members ?? 'Owner and existing project members';
+    } else {
+      preview.visibility = 'Private to this account';
+    }
+    body = { op, id, kind, revision, text: checkedText(text) };
+    Object.assign(preview, body);
+  } else {
+    const current = await call({ op: 'inspect', id: target });
+    check(current.role === 'owner', 'forbidden');
+    const { revision, kind, text, members } = current;
+    body = { op, id: target, revision };
+    if (op === 'share') {
+      check(kind === 'project' && member && ['viewer','editor','remove'].includes(role), 'project-role-required');
+      Object.assign(body, { member, role });
+    }
+    Object.assign(preview, body, { kind, text, members });
+  }
+  const code = createHash('sha256').update(JSON.stringify(preview)).digest('hex').slice(0, 20);
+  if (confirmation !== code) return { preview, confirm: code };
+  return call(body);
+}
+
+if (import.meta.main) {
+  const args = process.argv.slice(2);
+  try {
+    if (args[0] === 'stage') {
+      writeNew(args[2], stage(args[1], JSON.parse(readFileSync(0, 'utf8'))));
+    } else {
+      const confirm = args.at(-1)?.startsWith('--confirm=') ? args.pop().slice(10) : null;
+      const client = connect(process.env.OPENGLANCE_SYNC_URL, process.env.OPENGLANCE_SYNC_TOKEN);
+      console.log(JSON.stringify(await run(client, args, confirm), null, 2));
+    }
+  } catch (error) {
+    console.error(error instanceof Fault ? error.message : 'Check input, destination and local file. Inspect remote state before retrying.');
+    process.exitCode = 1;
+  }
+}

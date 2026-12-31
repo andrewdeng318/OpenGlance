@@ -1,0 +1,65 @@
+# Selected sync and project roles
+
+This optional command-line preview runs independently of the desktop app. It has no background job, hosted endpoint or archive scanner. Use a trusted test server and fictional data until independent review. No package installation is required.
+
+## What leaves a device
+
+| Selection | Transferred after preview | Access |
+| --- | --- | --- |
+| One saved meeting review | Only the saved summary text | Devices of the same account |
+| One approved project brief | Only the approved text, including any inline reference labels | Owner's devices until the owner grants access |
+
+Each copy gets a new identifier. The server keeps the kind, owner, revision, modification time, role grants, device labels and last successful transfers. It does not receive the original meeting or project ID, file path, other review fields, local access grant, raw audio, screenshots or API credentials. The device token authenticates requests. Common credential patterns in text are blocked, but private facts can still occur in summaries. Review all text and recipients before confirming.
+
+Use a trusted operator. TLS protects transfer and the server can read stored text. This preview does not provide end-to-end encryption. Protect the database, backups and local JSON files with private directories and encrypted storage. Anyone holding a device token can act as that account until revoked. Revocation blocks future service access. Previously downloaded copies remain on recipients' devices.
+
+## Run a private test endpoint
+
+Use Node 24.2 or newer. Run commands in this directory. Keep the database, certificates and selections outside the checkout. The operator provisions each device separately. Choose lowercase account and device labels beginning with a letter. Generate a fresh 32-byte random value as 64 lowercase hex characters per device using a credential manager. Deliver it privately and pipe it to the enrollment command on standard input. Never pass a token in an argument, commit it or capture it in logs.
+
+```sh
+node server.mjs enroll "$DB" casey desktop
+node server.mjs enroll "$DB" casey laptop
+node server.mjs enroll "$DB" river desktop
+node server.mjs serve "$DB" "$TLS_CERT" "$TLS_KEY"
+```
+
+Enrollment creates a device once and stores its token digest. Existing names and tokens cannot be replaced. The listener binds only to 127.0.0.1 on port 8743. For a second device use a private authenticated tunnel with a trusted certificate matching the client hostname. Keep certificate verification enabled. There is no public enrollment API.
+
+Set `OPENGLANCE_SYNC_URL` to the trusted HTTPS origin without a path. Supply `OPENGLANCE_SYNC_TOKEN` through the credential manager for just the client process. Keep these separate from the local desktop grant. Use a different token for each device.
+
+## Choose, preview and sync
+
+1. Stage one file offline. For a meeting, select a single saved `.review` file. For a brief, use the existing [approved project grant](../docs/guide.md#local-agent-access) with the desktop executable and pipe its text export directly into the client. Staging creates a new private JSON file and does not contact the service.
+2. Run `push` to see the exact text and destination. Repeat the same command with the displayed confirmation code only if the selection is correct. Changed text, destination, account, device, role or revision requires another preview. A successful write returns the copy ID and new revision.
+3. Use `list` on another device and `pull` one ID into a **new** file. Only the chosen text is downloaded. Use `devices` to see successful sync times. Previews do not count as transfers.
+
+```sh
+node client.mjs stage meeting "$NEW_NOTE" < "$REVIEW_FILE"
+"$OPENGLANCE_BIN" --brief --text | node client.mjs stage project "$NEW_BRIEF"
+node client.mjs push "$NEW_BRIEF"
+node client.mjs push "$NEW_BRIEF" --confirm="$CODE"
+node client.mjs list
+node client.mjs pull "$ID" "$NEW_COPY"
+node client.mjs devices
+```
+
+To work offline, edit only the `text` value of a pulled JSON file. Push that file when ready. After each successful write, pull the latest revision into a fresh file before the next edit. Never change revision numbers manually. A conflict preserves both copies. Pull into a separate file, compare and combine the texts yourself, then preview the merged version and confirm. If a response is lost, inspect the ID and remote text before retrying. A repeated creation cannot overwrite an existing copy with that ID.
+
+## Control access
+
+All commands below preview first. Repeat with the displayed `--confirm` value to apply. Confirm on a private terminal. Membership changes advance the revision, so older previews cannot silently send an update to a new audience.
+
+```sh
+node client.mjs share "$ID" river viewer
+node client.mjs share "$ID" river editor
+node client.mjs share "$ID" river remove
+node client.mjs revoke laptop
+node client.mjs delete "$ID"
+```
+
+A viewer can read one project copy and subsequent updates. An editor can also change its text for the project members. Only the owner can change membership or delete. A meeting summary cannot be shared with another account. Device revocation affects only the acting account and requires a second active device. Deletion removes text and grants, retaining a revision marker so a stale device cannot restore it accidentally. Nothing here changes desktop records, their retention rules or the original project brief.
+
+## Check the workflow
+
+Run `node --test tests/selected-sync.test.mjs` from the repository root with OpenSSL available. The tests use disposable accounts, a temporary database and a loopback HTTPS listener. They cover the selected summary, conflicts, deletion, device revocation, project isolation, viewer and editor behavior and removed access. Native desktop controls, remote deployment and a physical two-device trial are outside this milestone.

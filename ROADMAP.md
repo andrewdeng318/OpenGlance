@@ -48,6 +48,8 @@ Try a call with synthetic audio on a Mac. Can you record both sides without shar
 
 ## Context sharing
 
+[Selected sync #93](https://github.com/andrewdeng318/OpenGlance/issues/93) and [scoped roles #94](https://github.com/andrewdeng318/OpenGlance/issues/94) · An optional [command-line companion](companion/README.md) transfers chosen summaries and project briefs over HTTPS. Review every write, compare offline changes and revoke device or project access. No hosted service or automatic desktop sync.
+
 [Manual cloud approval #41](docs/guide.md#manual-cloud-approval) can remember one reviewed pack revision for one endpoint and model. Reuse is optional and never enables automatic answers.
 
 ## Project sources
@@ -83,7 +85,7 @@ Each link opens a public issue with a user scenario, acceptance criteria and dat
 
 [Model discovery #53](https://github.com/andrewdeng318/OpenGlance/issues/53) keeps custom IDs separate by provider and explains local excerpt mode. See [Select a model](docs/guide.md#select-a-model).
 
-For v1.0, the aim is a stable installation and upgrade path, dependable capture and clear user documentation. Longer-term ideas include cross-device sync, shared team spaces, enterprise controls and role-specific interview practice. These ideas have no assigned release.
+For v1.0, the aim is a stable installation and upgrade path, dependable capture and clear user documentation. Longer-term ideas include integrated desktop sync, shared team spaces, enterprise controls and role-specific interview practice. These ideas have no assigned release.
 
 ## Project defaults
 
