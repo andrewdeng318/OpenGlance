@@ -30,6 +30,8 @@ struct Fields {
     completed_on: Option<NaiveDate>,
     #[serde(default, rename = "blockedOn", skip_serializing_if = "Option::is_none")]
     blocked_on: Option<NaiveDate>,
+    #[serde(default, rename = "openedOn", skip_serializing_if = "Option::is_none")]
+    opened_on: Option<NaiveDate>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -196,12 +198,14 @@ pub(super) fn board(dir: &Path, req: Request) -> Result<Board, String> {
             // Only a local transition sets a date. Ignore form dates and preserve
             // missing dates on unchanged actions saved by earlier versions.
             let previous = original.map(|task| &task.fields);
-            (fields.completed_on, fields.blocked_on) = match (&fields.status, previous) {
-                (Status::Closed, Some(old)) if old.status == Status::Closed => (old.completed_on, None),
-                (Status::Blocked, Some(old)) if old.status == Status::Blocked => (None, old.blocked_on),
-                (Status::Closed, _) => (Some(chrono::Local::now().date_naive()), None),
-                (Status::Blocked, _) => (None, Some(chrono::Local::now().date_naive())),
-                (Status::Open, _) => (None, None),
+            let today = Some(chrono::Local::now().date_naive());
+            (fields.completed_on, fields.blocked_on, fields.opened_on) = match (&fields.status, previous) {
+                (Status::Closed, Some(old)) if old.status == Status::Closed => (old.completed_on, None, None),
+                (Status::Blocked, Some(old)) if old.status == Status::Blocked => (None, old.blocked_on, None),
+                (Status::Open, Some(old)) if old.status == Status::Open => (None, None, old.opened_on),
+                (Status::Closed, _) => (today, None, None),
+                (Status::Blocked, _) => (None, today, None),
+                (Status::Open, _) => (None, None, today),
             };
             fields.title = checked(Some(fields.title), 240)?.ok_or("invalid")?;
             fields.owner = checked(fields.owner, 100)?;
@@ -333,15 +337,19 @@ mod tests {
                 reason: Some("Waiting for access".into()),
                 completed_on: NaiveDate::from_ymd_opt(1999, 1, 1),
                 blocked_on: NaiveDate::from_ymd_opt(1999, 1, 1),
+                opened_on: NaiveDate::from_ymd_opt(1999, 1, 1),
                 owner: None,
                 due: None,
             },
             keys: BTreeSet::from([key.clone()]),
             repair_sources: false,
         };
-        let result = query(first, Some(put(None, Status::Blocked))).unwrap();
-        let id = *result.actions.keys().next().unwrap();
+        let created = query(first, Some(put(None, Status::Open))).unwrap();
+        let id = *created.actions.keys().next().unwrap();
         let today = chrono::Local::now().date_naive();
+        assert_eq!(created.actions[&id].fields.opened_on, Some(today));
+        let result = query(first, Some(put(Some(id), Status::Blocked))).unwrap();
+        assert!(result.actions[&id].fields.opened_on.is_none());
         assert_eq!(result.actions[&id].fields.blocked_on, Some(today));
         assert!(result.actions[&id].fields.completed_on.is_none());
         let saved = query(first, None).unwrap();
@@ -350,7 +358,11 @@ mod tests {
         assert_eq!(edited.actions[&id].fields.blocked_on, Some(today));
         assert!(query(first, Some(put(None, Status::Open))).is_err());
         assert!(query(groups[1].0, None).unwrap().actions.is_empty());
+        let resumed = query(first, Some(put(Some(id), Status::Open))).unwrap();
+        assert_eq!(resumed.actions[&id].fields.opened_on, Some(today));
+        assert!(resumed.actions[&id].fields.blocked_on.is_none());
         let result = query(first, Some(put(Some(id), Status::Closed))).unwrap();
+        assert!(result.actions[&id].fields.opened_on.is_none());
         assert!(result.actions[&id].fields.reason.is_none());
         assert!(result.actions[&id].fields.blocked_on.is_none());
         assert_eq!(result.actions[&id].fields.completed_on, Some(today));
@@ -364,6 +376,7 @@ mod tests {
         let list = query(first, None).unwrap();
         assert!(list.actions[&id].fields.status == Status::Open);
         assert!(list.actions[&id].fields.completed_on.is_none());
+        assert_eq!(serde_json::to_value(&list.actions[&id]).unwrap()["openedOn"], today.to_string());
         assert!(list.actions[&id].fields.owner.is_none());
         assert!(!list.actions[&id].covered_sources[&key].contains(&a));
         let extra = add(&dir, 3, "- Prepare walkthrough");

@@ -97,6 +97,27 @@ test('deadlines bring unresolved actions into a quiet day with their earlier cit
   assert.equal(week.text.match(/North job/g).length, 1);
 });
 
+test('work opened or resumed between meetings appears once with the earlier source', () => {
+  const {data,board} = project('North');
+  const job = board.actions.job;
+  job.status = 'open';
+  job.due = null;
+  job.openedOn = '2026-12-30';
+  board.approved.deferred.job = ['North0'];
+  data.items.find(item => item.key === 'job').text = 'North job [T5]';
+  const day = date => projectReport('North', data, board, date, date, en, date);
+  const report = day(job.openedOn);
+  assert.ok(report);
+  assert.equal(report.count, 1);
+  assert.match(report.text, /Next steps\n- North job · Kai · Marked open 2026-12-30 \[M2 · 2026-12-28 · T5\]/);
+  assert.doesNotMatch(report.text, /Waiting for samples|M1|M3|M4/);
+  assert.equal(day('2026-12-29'), null);
+  assert.doesNotMatch(day('2026-12-28').text, /Marked open/);
+  job.due = job.openedOn;
+  assert.equal(day(job.openedOn).text.match(/North job/g).length, 1);
+  assert.doesNotMatch(day('2026-12-31').text, /Marked open/);
+});
+
 test('a new blocker appears on its own day with prior evidence, even before its deadline', () => {
   const {data, board} = project('North');
   const job = board.actions.job;
