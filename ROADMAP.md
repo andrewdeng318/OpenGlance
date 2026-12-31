@@ -42,6 +42,8 @@ Try a call with synthetic audio on a Mac. Can you record both sides without shar
 
 [#81](https://github.com/andrewdeng318/OpenGlance/issues/81) · [Record a voice note](docs/guide.md#voice-notes) outside a meeting. Search the text, keep audio locally, and attach the reviewed words to one project only.
 
+[#92](https://github.com/andrewdeng318/OpenGlance/issues/92) · [Mobile voice notes](docs/mobile-voice-notes.md) target iOS Safari and Android Chrome. The initial support matrix covers offline drafts, playback and search. Implementation and device verification are pending.
+
 ### Follow-ups
 
 [#46](https://github.com/andrewdeng318/OpenGlance/issues/46) · [Track commitments](docs/meeting-series.md#track-commitments) with linked evidence and a local follow-up draft. Closing an action excludes its linked mentions from the next meeting without hiding a later request.
