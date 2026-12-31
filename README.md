@@ -10,7 +10,7 @@
 
 OpenGlance is a meeting assistant for macOS. Ask questions alongside a live transcript, check decisions against what people said, and bring a short project brief to the next call. You can run speech recognition and chat locally with your own models. No OpenGlance account required.
 
-[Read the setup steps](#setup) · [User guide](docs/guide.md) · [Meeting series](docs/meeting-series.md) · [Roadmap](ROADMAP.md) · [Releases](https://github.com/andrewdeng318/OpenGlance/releases) · [Contribute](CONTRIBUTING.md)
+[Website](https://openglance.zczy318.com) · [Read the setup steps](#setup) · [User guide](docs/guide.md) · [Meeting series](docs/meeting-series.md) · [Roadmap](ROADMAP.md) · [Releases](https://github.com/andrewdeng318/OpenGlance/releases) · [Contribute](CONTRIBUTING.md)
 
 **Is the pilot for 20 people or 30? Who’s collecting feedback by Friday?** Follow one project through six weekly meetings to see how the team found the answers.
 
