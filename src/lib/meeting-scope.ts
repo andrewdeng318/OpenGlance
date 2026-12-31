@@ -1,4 +1,4 @@
-import type { ActionBoard } from './series-actions';
+import { actionEvidence, type ActionBoard } from './series-actions.ts';
 import { searchNotes, type Evidence } from './series-api.ts';
 
 // Require a meeting reference so deadlines and other dates remain searchable as text.
@@ -55,6 +55,22 @@ function byStatus(text: string, ask: boolean) {
   const subject = value.replace(/[?？。!！.]+$/u, '').trim()
     .replace(/\s+(?:in|from|at)(?: the)?$/iu, '').replace(/^的/u, '')
     .replace(/^(?:what (?:are|is)|what['’]s|list|show(?: me)?) (?:the |our )?|^(?:现在)?(?:还)?(?:有哪些|有什么|列出|查看)/iu, '');
+  const work = subject
+    .replace(/^(?:which|what) (?:tasks|actions|commitments|action items) (?:are )?|^哪些/iu, '')
+    .replace(/ (?:tasks|actions|commitments|action items)$|^(?:任务|待办|行动项|承诺)/iu, '')
+    .replace(/^(未跟踪|未分配|受阻|逾期)的?(?:任务|待办|行动项|承诺)$/u, '$1');
+  if (/^(?:untracked|还没建任务|未跟踪|还没跟踪)$/iu.test(work)) {
+    return {status:'open' as const, rest:'', condition:'untracked'};
+  }
+  if (/^(?:have no owner|need an owner|unassigned|没人负责|没有负责人|未分配)$/iu.test(work)) {
+    return {status:'open' as const, rest:'', condition:'unassigned'};
+  }
+  if (/^(?:blocked|受阻了?)$/iu.test(work)) {
+    return {status:'open' as const, rest:'', condition:'blocked'};
+  }
+  if (/^(?:overdue|逾期了?)$/iu.test(work)) {
+    return {status:'open' as const, rest:'', condition:'overdue'};
+  }
   const due = /^(?:(?:which|what) (?:tasks|actions|commitments|action items) are )?due (today|tomorrow|this week|next week)$/iu.exec(subject)
     ?? /^(今天|明天|本周|这周|下周)(?:有哪些|有什么|哪些)?(?:任务|待办|行动项)?(?:到期|截止)(?:的(?:任务|待办|行动项))?$/u.exec(subject);
   const finished = /^(?:what (?:did we (?:finish|complete)|have we (?:finished|completed))|(?:which (?:tasks|actions|commitments) (?:were|are) )?(?:done|completed|finished)(?: tasks| actions| commitments)?)(?: (today|yesterday|this week|last week))?$/iu.exec(subject)
@@ -85,17 +101,19 @@ function calendarDate(value: string, now: Date) {
 }
 
 // Both date filters use local calendar days. Neither changes the meeting date.
-function actionFilter(text: string, board: ActionBoard | undefined, now: Date, intent: ReturnType<typeof byStatus>) {
+function actionFilter(text: string, data: Evidence, board: ActionBoard | undefined, now: Date, intent: ReturnType<typeof byStatus>) {
   let rest = text.trim();
   const owner = /^(?:owner|负责人)\s*[:：]\s*(?:"([^"]+)"|([^\s"]+))(?=\s|$)/iu;
-  const state = /^(?:status|状态)\s*[:：]\s*(blocked|overdue|done|completed|受阻|逾期|已完成)(?=\s|$)/iu;
+  const state = /^(?:status|状态)\s*[:：]\s*(blocked|overdue|done|completed|untracked|unassigned|受阻|逾期|已完成|未跟踪|未分配)(?=\s|$)/iu;
   const due = /^(?:due|截止|到期)\s*[:：]\s*(today|tomorrow|this[- ]week|next[- ]week|今天|明天|本周|这周|下周|\d{4}-\d{2}-\d{2})(?=\s|$)/iu;
   const finished = /^(?:completed|完成)\s*[:：]\s*(today|yesterday|this[- ]week|last[- ]week|今天|昨天|本周|这周|上周|\d{4}-\d{2}-\d{2})(?=\s|$)/iu;
   const deadlines = intent?.due ? [calendarDate(intent.due, now)] : [];
   const completions = intent?.finishedOn ? [calendarDate(intent.finishedOn, now)] : [];
   let completed = !!intent?.completed;
   const linked = new Map<string, Set<string>>();
-  let name: string | undefined, blocked = false, overdue = false;
+  let name: string | undefined;
+  let blocked = intent?.condition === 'blocked', overdue = intent?.condition === 'overdue';
+  let untracked = intent?.condition === 'untracked', unassigned = intent?.condition === 'unassigned';
   while (rest) {
     const person = owner.exec(rest);
     const match = state.exec(rest);
@@ -104,6 +122,8 @@ function actionFilter(text: string, board: ActionBoard | undefined, now: Date, i
     if (person && name === undefined) name = (person[1] ?? person[2]).trim().toLowerCase();
     else if (match && /^(blocked|受阻)$/iu.test(match[1])) blocked = true;
     else if (match && /^(overdue|逾期)$/iu.test(match[1])) overdue = true;
+    else if (match && /^(untracked|未跟踪)$/iu.test(match[1])) untracked = true;
+    else if (match && /^(unassigned|未分配)$/iu.test(match[1])) unassigned = true;
     else if (match) completed = true;
     else if (date) deadlines.push(calendarDate(date[1], now));
     else if (end) completions.push(calendarDate(end[1], now));
@@ -111,13 +131,20 @@ function actionFilter(text: string, board: ActionBoard | undefined, now: Date, i
     rest = rest.slice((person ?? match ?? date ?? end)![0].length).trimStart();
   }
   if (completions.length) completed = true;
-  if (!completed && name === undefined && !blocked && !overdue && !deadlines.length) return;
-  if (completed && (blocked || overdue || deadlines.length || (intent && !intent.completed))) {
+  if (untracked) {
+    if (board?.revision && !completed && name === undefined && !blocked && !overdue && !unassigned && !deadlines.length) {
+      for (const row of actionEvidence(data, board)) linked.set(row.key, new Set(row.sources));
+    }
+    return {linked, rest, completed};
+  }
+  if (!completed && name === undefined && !blocked && !overdue && !unassigned && !deadlines.length) return;
+  if (completed && (blocked || overdue || unassigned || deadlines.length || (intent && !intent.completed))) {
     return {linked, rest, completed};
   }
   const today = localDay(now);
   for (const action of Object.values(board?.actions ?? {})) {
     if (action.needsRelink || (action.status === 'closed') !== completed || (blocked && action.status !== 'blocked')) continue;
+    if (unassigned && action.owner?.trim()) continue;
     if (name !== undefined && (!name || action.owner?.trim().toLowerCase() !== name)) continue;
     if (completions.length) {
       // Older local boards have no completion date. Never substitute a deadline.
@@ -145,7 +172,7 @@ export function scopedSearch(data: Evidence, filter: string, question: string, n
   const searchText = search?.rest ?? filter;
   const askText = ask?.rest ?? question;
   const intent = byStatus(askText, true);
-  const action = actionFilter(searchText, board?.evidenceRevision === data.revision ? board : undefined, now, intent);
+  const action = actionFilter(searchText, data, board?.evidenceRevision === data.revision ? board : undefined, now, intent);
   const requested = byStatus(action?.rest ?? searchText, false);
   const completed = !!action?.completed;
   const status = action ? 'open' : requested?.status ?? intent?.status;

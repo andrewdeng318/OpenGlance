@@ -65,6 +65,8 @@ For example, a first call proposed one pilot team and left a delivery date open.
 
 In **Actions → From notes**, select the mentions of one commitment across meetings. Save one action with its owner, due date and any blocker. Leave unknown details blank. **Draft follow-up** prepares a local draft with numbered references. Review it before copying it elsewhere. OpenGlance does not send the draft.
 
+If the same request comes up again, **From notes** shows the meetings that have no action for that request yet. Selecting the note links all the meetings shown beside it. Check the M numbers before saving. Editing an existing action keeps its original meetings for that note. A new action has its own owner and status, so you can track the repeat without reopening the first action.
+
 Classify the source notes as open work and approve the brief to carry them forward. Open and blocked mentions stay in the next meeting. Marking an action **Done** removes its linked mentions from the brief, agenda and follow-up picker. Reopen the action to restore them. Existing notes and decisions stay intact. If a new meeting repeats the same request, it can appear again once you approve that meeting's notes. Repair missing links before relying on an action to close related work.
 
 ## Recurring materials
@@ -82,6 +84,11 @@ Ask “How has the pilot changed?” or “试点后来有什么变化？” to 
 To find the original notes behind a tracked action, enter `owner:"Alex Lee" status:blocked pilot` or `负责人:李明 状态:受阻 试点` in the search box. Use the full saved owner name, with double quotes for spaces. You can also search for `status:overdue` or `状态:逾期` to find unfinished actions due before today in local time. Combine the filters with a meeting range, for example `owner:Alex status:overdue last meeting`. These filters use current action values. A meeting date limits the cited notes, not the due date.
 
 By default, only approved open mentions linked to the matching actions qualify. A repeated note in an unrelated meeting stays out, as do closed actions and links awaiting repair. Open **Actions** for current owner, date and blocker details. The filter does not add those fields to a local model question. If an action changes, reopen the search to refresh its links.
+
+To check for gaps in approved open work, try these searches.
+
+- `status:untracked pilot` or `状态:未跟踪 试点` finds mentions without an action. Ask “Which commitments are untracked?” or “哪些待办还没建任务？” to see them across the project. Deferred mentions and sources reserved by an action awaiting repair stay out.
+- `status:unassigned` or `状态:未分配` finds open or blocked actions with no saved owner. Ask “Which tasks have no owner?” or “哪些任务没人负责？” to see their notes. Combine filters such as `status:unassigned status:blocked last meeting` to narrow the list.
 
 Find the approved notes behind completed work with `status:done` or `状态:已完成`. Combine filters such as `owner:"Alex Lee" status:done pilot` or `负责人:李明 完成:本周 试点`. The **Done** label applies only to the occurrences covered by the completed action. An open repeat in another meeting stays separate.
 

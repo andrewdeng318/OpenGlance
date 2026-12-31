@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {actionEvidence} from '../src/lib/series-actions.ts';
 import {scopedSearch} from '../src/lib/meeting-scope.ts';
 import {rankPassages, suggestPassages} from '../src/lib/evidence-ranking.ts';
 
@@ -179,4 +180,50 @@ test('completed work follows its own date and exact approved action links', () =
   assert.deepEqual(hits('completed:yesterday'),[]);
   board.evidenceRevision = 'old';
   assert.deepEqual(hits('status:done'),[]);
+});
+
+test('untracked mentions stay separate from actions waiting for a confirmed owner', () => {
+  const project = {revision:'notes', sources, items:[
+    {key:'pilot',heading:'Next',text:'Send pilot budget',sources:['m1','m2','m3','m4']},
+    {key:'vendor',heading:'Next',text:'Review vendor',sources:['m3']},
+    {key:'old',heading:'Next',text:'Previous action',sources:['m1']},
+    {key:'file',heading:'Next',text:'Pilot file',sources:[],file:{id:'f'}},
+  ],approved:{sourceIds:sources.map(s=>s.sessionId),labels:{pilot:'open',vendor:'open',old:'open'},
+    openSources:{pilot:['m2','m3'],vendor:['m3'],old:['m1']},deferred:{pilot:['m4']}}};
+  const board = {revision:'board',evidenceRevision:'notes',actions:{
+    earlier:{status:'closed',owner:'Kai',keys:['pilot'],coveredSources:{pilot:['m1']}},
+    current:{status:'blocked',owner:null,due:'2026-12-14',keys:['pilot'],coveredSources:{pilot:['m2']}},
+    broken:{status:'open',owner:null,keys:['old'],coveredSources:{old:['m1']},needsRelink:true},
+    other:{status:'open',owner:'Unassigned',keys:['vendor'],coveredSources:{vendor:['m3']}},
+  }};
+  const find = (filter,question='') => scopedSearch(project,filter,question,now,board);
+  const refs = hit => hit.matches.map(r=>[r.number, r.sources]);
+  const picker = row => actionEvidence(project,board,row).map(r=>[r.number,r.sources]);
+  assert.deepEqual(picker(),[[1,['m3','m4']]]);
+  assert.deepEqual(picker(board.actions.earlier),[[1,['m1']]]);
+  assert.deepEqual(picker(board.actions.other),[[1,['m3','m4']],[2,['m3']]]);
+  for (const hit of [find('status:untracked pilot'),find('状态：未跟踪 上周会议'),
+      find('', 'Which commitments are untracked?'),find('','哪些待办还没建任务？')]) {
+    assert.deepEqual(refs(hit),[[1,['m3']]]);
+    assert.equal(hit.actionRevision,'board');
+    assert.equal(hit.status,'open');
+  }
+  for (const query of ['Which tasks have no owner?', '哪些任务没人负责？', 'What is blocked?', '有哪些逾期任务？']) {
+    const hit = find('',query);
+    assert.deepEqual(refs(hit),[[1,['m2']]]);
+    assert.equal(hit.summary,true);
+  }
+  assert.deepEqual(refs(find('状态:未分配 截止:本周')),[[1,['m2']]]);
+  assert.deepEqual(refs(find('status:unassigned status:blocked')),[[1,['m2']]]);
+  assert.deepEqual(refs(find('owner:Unassigned')),[[2,['m3']]]);
+  assert.deepEqual(refs(find('status:untracked owner:Kai')),[]);
+  board.actions.later = {status:'open',owner:null,keys:['pilot'],coveredSources:{pilot:['m3']}};
+  assert.deepEqual(refs(find('status:untracked')),[]);
+  assert.deepEqual(refs(find('status:unassigned')),[[1,['m2','m3']]]);
+  board.actions.later.owner = 'Sam';
+  assert.deepEqual(refs(find('status:unassigned')),[[1,['m2']]]);
+  assert.deepEqual(refs(find('owner:Sam')),[[1,['m3']]]);
+  delete board.actions.later;
+  board.evidenceRevision = 'old';
+  assert.deepEqual(refs(find('status:untracked')),[]);
 });

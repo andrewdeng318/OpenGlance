@@ -39,6 +39,24 @@ export interface SeriesAction extends TrackedAction {
   overdue: boolean;
 }
 
+// Match the native write scope. Even completed actions and links awaiting
+// repair reserve their original mentions. Keep E numbers stable when filtering.
+export function actionEvidence(data: Evidence, board: ActionBoard, current?: TrackedAction) {
+  const reserved = new Map<string, Set<string>>();
+  for (const action of Object.values(board.actions)) {
+    for (const [key, sources] of Object.entries(action.coveredSources)) {
+      const ids = reserved.get(key) ?? new Set<string>();
+      for (const id of sources) ids.add(id);
+      reserved.set(key, ids);
+    }
+  }
+  return data.items.flatMap((item, i) => {
+    const bound = current?.coveredSources[item.key];
+    const sources = item.sources.filter(id => bound ? bound.includes(id) : !reserved.get(item.key)?.has(id));
+    return sources.length ? [{...item, sources, number:i + 1}] : [];
+  });
+}
+
 // One action may cite differently worded notes as well as exact repetitions.
 // Rebuild citations from the current series, not from old meeting numbers.
 export function actionRows(data: Evidence, board: ActionBoard, today: string): SeriesAction[] {
