@@ -403,6 +403,26 @@ mod tests {
         assert!(body.contains("Draft answer: 我会先试点") && !body.contains("Delivery lead"));
         req.question = "/feedback Delivery lead | ".into();
         assert_eq!(input(&data, &req, &packs).unwrap_err(), "invalid");
+        for (prompt, first, second) in [
+            ("/rehearse Pilot | Start small | Try two teams", "Start small", "Try two teams"),
+            ("／复练 试点｜先小范围试点｜两个团队先试点", "先小范围试点", "两个团队先试点"),
+        ] {
+            req.question = prompt.into();
+            let (body, allowed, exercise) = input(&data, &req, &packs).unwrap();
+            let parsed: serde_json::Value = serde_json::from_str(&body).unwrap();
+            let question = parsed["question"].as_str().unwrap();
+            assert!(question.contains(&format!("Earlier draft: {first}")));
+            assert!(question.contains(&format!("Revised answer: {second}")));
+            assert!(exercise.contains("Compare") && exercise.contains("unverified claims"));
+            assert_eq!(allowed, refs);
+            assert!(body.contains("Plan pilot") && body.contains("two teams"));
+            assert!(!body.contains("nine teams") && !body.contains("Private"));
+            assert!(!parsed["evidence"].to_string().contains(first));
+        }
+        for prompt in ["/rehearse Pilot | Only one", "/复练 试点｜ ｜修改稿", "/rehearse | Old | New"] {
+            req.question = prompt.into();
+            assert_eq!(input(&data, &req, &packs).unwrap_err(), "projectDraft");
+        }
         req.question = "/练习 交付负责人".into();
         req.keys[0] = other;
         assert_eq!(input(&data, &req, &packs).unwrap_err(), "stale");

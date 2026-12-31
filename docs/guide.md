@@ -150,7 +150,7 @@ Choose a local model. After the feedback example above, enter `/rehearse Cache d
 
 Keep the topic before the bar identical, including capitalization. Use the same meeting and evidence scope. Both transcript options count as speech alone. OpenGlance looks for the latest successful feedback or rehearsal with that topic and scope. If it finds none, start with `/feedback`. Only the previous user draft, your new answer, the topic and the selected meeting evidence go to the local model. Prior coaching stays out. Cloud and hybrid destinations cannot run this comparison.
 
-Look for a specific change, a claim that still needs support and a follow-up question. Check the comparison against the original evidence. The new exercise stays in this meeting's local review. Project exercises have no saved answer history.
+Look for a specific change, a claim that still needs support and a follow-up question. Check the comparison against the original evidence. The new exercise stays in this meeting's local review. Project exercises have no saved answer history. To [compare across meetings](meeting-series.md#practice-for-one-role), include both answers in the same request with `/rehearse topic | first answer | revision`.
 
 ## Private meeting notes
 

@@ -85,6 +85,7 @@ Keep one series for each role. Link the mock meetings you want to revisit and ad
 
 - Enter `/practice Delivery lead` to request up to three practice questions with supporting evidence and points to cover.
 - Enter `/feedback How did you choose the pilot size? | I started with two teams.` to get feedback on your own draft. Include both the focus and the draft, separated by a vertical bar. The [Chinese commands](guide.md#interview-practice) work here too.
+- To compare two answers, enter `/rehearse Pilot size | I started small. | I proposed two teams and a review date.` or `/复练 试点规模｜先小范围试点｜我提议先选两个团队并约定复盘时间`. You can edit your feedback request in place. Replace `/feedback` with `/rehearse` and append a second bar and the revision. Use exactly two bars and keep the whole request within 1,500 characters. Look for what improved or got worse, a gap to check and a follow-up question.
 
 Check the selection and choose **Ask locally**. Select each E number to compare the response with the original. A proposal in a meeting does not establish what you did. The existing citation check rejects missing or unselected references. It cannot guarantee that the model understood the passage.
 
