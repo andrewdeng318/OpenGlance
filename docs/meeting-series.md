@@ -65,6 +65,10 @@ In **Actions → From notes**, select the mentions of one commitment across meet
 
 Classify the source notes as open work and approve the brief to carry them forward. Open and blocked mentions stay in the next meeting. Marking an action **Done** removes its linked mentions from the brief, agenda and follow-up picker. Reopen the action to restore them. Existing notes and decisions stay intact. If a new meeting repeats the same request, it can appear again once you approve that meeting's notes. Repair missing links before relying on an action to close related work.
 
+When creating an action, try selecting a line such as `Send the revised quote · Owner: Sam Lee · Due: 2027-02-08 [T4]`. The first selected note supplies an editable title. OpenGlance checks the selected lines locally for explicit English or Chinese owner and due date labels. It accepts full dates with a year, including `2027/2/8` and `2027年2月8日`. A relative date such as Friday needs manual entry. Verify the fields against the original notes, especially for proposed work.
+
+Conflicting values leave that suggestion blank. Selecting or removing notes updates suggestions until you edit or clear a field yourself. Confirm the owner again after changing the evidence, or leave it blank. Choose **Save action** to record your choice. Existing actions keep their saved fields when you change links. This step never contacts a task tracker.
+
 ## Link an action to GitHub
 
 Save the action and verify its sources. Select **GitHub** in the action footer. Check the destination repository and visibility, title, owner, due date and random recovery reference. Only the saved title and displayed body are submitted. Edit sensitive text in the saved action first. Owner and date are plain text, with no assignment or notification settings changed by OpenGlance. Normal GitHub notifications may still apply.

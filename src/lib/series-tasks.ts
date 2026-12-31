@@ -3,6 +3,7 @@ import type { Evidence } from './series-api';
 import { actionDraft, actionRows, seriesActions, type ActionBoard, type ActionFields, type SeriesAction } from './series-actions';
 
 import { githubSheet } from './github-sheet';
+import { suggestAction } from './action-suggestions';
 
 interface Options {
   id: string; title: string; zh: boolean; data: Evidence;
@@ -52,6 +53,8 @@ export function mountActions(root: HTMLElement, board: ActionBoard, opts: Option
         ${r.needsRelink?`<div class="warn">${tr('请核对来源','Verify sources')}</div>`:''}</article>`).join('');
     }).join('') || `<p class="quiet">${rows.length?tr('没有匹配项。','No matches.'):tr('从纪要中选出待办。多次提及的同一件事只需跟进一次。','Pick related notes to track one commitment across meetings.')}</p>`;
   }
+  const linkCount = (count:number) =>
+    tr('关联证据','Link evidence')+' · '+count+' '+tr('场',count===1?'meeting':'meetings');
   function edit(row?:SeriesAction) {
     selected = row;
     draw();
@@ -65,7 +68,7 @@ export function mountActions(root: HTMLElement, board: ActionBoard, opts: Option
       <label>${tr('负责人','Owner')}<input class="text-input" name="owner" maxlength="100" value="${esc(row?.owner??'')}"></label>
       <label><input type="checkbox" name="confirmed" ${row?.owner?'checked':''}> ${tr('已明确确认负责人','Owner confirmed')}</label>
       <label class="task-reason">${tr('受阻原因','Blocker')}<textarea class="text-input" name="reason" rows="2" maxlength="500">${esc(row?.reason??'')}</textarea></label>
-      <details ${!row||row.needsRelink?'open':''}><summary>${tr('关联证据','Link evidence')} · ${row?.refs.length??0} ${tr('场','meetings')}</summary>
+      <details ${!row||row.needsRelink?'open':''}><summary>${linkCount(row?.refs.length??0)}</summary>
         ${items.map(item=>`<div class="task-proof"><label><input type="checkbox" name="keys" value="${esc(item.key)}" ${row?.keys.includes(item.key)?'checked':''}>
           E${item.number} · ${esc(item.text)}</label><div>${item.sources.map(cite).join(' ')}</div></div>`).join('')}
       </details>${row?.needsRelink?`<label><input name="repair" type="checkbox" required> ${tr('已核对来源变更','Source changes reviewed')}</label>`:''}
@@ -82,10 +85,36 @@ export function mountActions(root: HTMLElement, board: ActionBoard, opts: Option
     const reflect = () => {form.querySelector<HTMLElement>('.task-reason')!.hidden=status.value!=='blocked';};
     status.onchange=reflect;
     reflect();
+    const fields = { title: form.querySelector<HTMLInputElement>('[name=title]')!,
+      owner, due: form.querySelector<HTMLInputElement>('[name=due]')! };
+    const edited = new Set<string>();
+    const selectedNotes = new Map(items.filter(i=>row?.keys.includes(i.key)).map(i=>[i.key,i] as const));
+    const refreshEmptyDate = () => {
+      // WebKit can keep a stale invalid state after a suggested date is cleared.
+      if (!fields.due.value && fields.due.validity.valid) fields.due.setCustomValidity('');
+    };
+    fields.due.addEventListener('input',refreshEmptyDate);
+    if (!row) {
+      for (const input of Object.values(fields)) {
+        input.addEventListener('input', () => edited.add(input.name));
+      }
+    }
     form.onchange=e=>{
       const box = e.target as HTMLInputElement;
-      const name = form.querySelector<HTMLInputElement>('[name=title]')!;
-      if (box.name==='keys' && box.checked && !name.value.trim()) name.value=(data.items.find(i=>i.key===box.value)?.text??'').slice(0,240);
+      if (box.name!=='keys') return;
+      const item = items.find(i=>i.key===box.value);
+      if (box.checked && item) selectedNotes.set(box.value,item);
+      else selectedNotes.delete(box.value);
+      const picked = [...selectedNotes.values()];
+      form.querySelector('summary')!.textContent=linkCount(new Set(picked.flatMap(i=>i.sources)).size);
+      if (row) return;
+      const draft = suggestAction(picked.map(i=>i.text));
+      for (const key of ['title','owner','due'] as const) {
+        if (!edited.has(key)) fields[key].value=draft[key];
+      }
+      refreshEmptyDate();
+      confirmed.checked=false;
+      notice.textContent='';
     };
     form.onsubmit=async e=>{
       e.preventDefault();
