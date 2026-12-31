@@ -48,6 +48,8 @@ Try a call with synthetic audio on a Mac. Can you record both sides without shar
 
 ## Context sharing
 
+[#190](https://github.com/andrewdeng318/OpenGlance/issues/190) · [Update selected notes together](companion/README.md#update-selected-notes-together) with one download preview. Keep offline edits and conflicts untouched and back up each replaced file.
+
 [#179](https://github.com/andrewdeng318/OpenGlance/issues/179) · [Name a selected copy](companion/README.md#name-a-copy) so other devices can identify it without downloading the text. The owner previews the name and audience before confirming.
 
 [#169](https://github.com/andrewdeng318/OpenGlance/issues/169) · [Combine independent offline edits](companion/README.md#combine-independent-offline-edits) in a selected Markdown checkout. Review and confirm the local draft before a separate upload.

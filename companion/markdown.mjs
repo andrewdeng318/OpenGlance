@@ -1,7 +1,7 @@
 // Each explicit checkout links one editable note to one remote copy.
 import { createHash, randomUUID } from 'node:crypto';
 import { linkSync, lstatSync, mkdirSync, readFileSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { checkedText, Fault } from './store.mjs';
 
 const digest = text => createHash('sha256').update(text).digest('hex');
@@ -129,10 +129,54 @@ export async function status(client, files) {
   return { account, device, synced: devices.find(d => d.device === device)?.synced, notes };
 }
 
+// A batch can only receive changes. Bind the confirmation to the selected paths and
+// versions, without transferring paths or retrieving text for skipped copies.
+export async function update(client, files, approve) {
+  const paths = files.map(file => resolve(file));
+  check(new Set(paths).size === paths.length, 'duplicate-file');
+  const { account, device, notes } = await status(client, files);
+  const downloads = new Map();
+  for (const [index, row] of notes.entries()) {
+    row.path = paths[index];
+    if (row.status !== 'download') continue;
+    const copy = await compare(client, account, files[index], 'inspect');
+    const { remote, local, state } = copy;
+    check(copy.change === 'download' && remote.id === row.id && remote.revision === row.revision
+      && remote.role === row.role && state.revision === row.baseRevision, 'review-current-versions');
+    downloads.set(index, copy);
+    Object.assign(row, { owner: remote.owner, kind: remote.kind, title: remote.title, local, incoming: remote.text });
+  }
+  const result = { op: 'update', origin: client.origin, account, device, notes };
+  if (!downloads.size) return result;
+  const pending = approve(result);
+  if (pending) return pending;
+
+  for (const index of downloads.keys()) {
+    const row = notes[index];
+    delete row.local;
+    delete row.incoming;
+    row.status = 'pending';
+  }
+  for (const [index, copy] of downloads) {
+    const row = notes[index];
+    try {
+      await applySync(client, files[index], copy, 'download', { receipt: row });
+      row.status = 'updated';
+    } catch (error) {
+      row.status = row.backup ? 'check-receipt' : 'check-file';
+      row.error = error instanceof Fault ? error.message : 'check-connection-and-file';
+      result.incomplete = true;
+      break;
+    }
+  }
+  return result;
+}
+
 export async function sync(client, file, resolution, approve) {
   const { origin, call } = client;
   const { account, device } = await call({ op: 'devices' });
-  const { dir, state, remote, local, change } = await compare(client, account, file, 'inspect');
+  const copy = await compare(client, account, file, 'inspect');
+  const { state, remote, local, change } = copy;
   const { owner, id, kind, revision } = state;
   const incoming = remote.text;
   const conflict = change === 'conflict';
@@ -161,6 +205,12 @@ export async function sync(client, file, resolution, approve) {
     if (pending) return pending;
   }
 
+  return applySync(client, file, copy, direction, { merged: preview.merged });
+}
+
+async function applySync({ call }, file, { dir, state, remote, local, change }, direction, { merged, receipt }) {
+  const { id, kind } = state;
+  const incoming = remote.text;
   // Serialize local commits. The server separately checks the revision on every write.
   const lock = join(dir, 'busy');
   mkdirSync(lock);
@@ -168,8 +218,8 @@ export async function sync(client, file, resolution, approve) {
     check(read(file) === local && read(join(dir, 'base.json')) === JSON.stringify(state), 'local-change');
     const body = { id, revision: remote.revision };
     let backup, result;
-    if (upload) {
-      if (conflict) {
+    if (direction === 'upload') {
+      if (change === 'conflict') {
         backup = join(dir, 'remote-' + randomUUID() + '.md');
         create(backup, incoming);
       }
@@ -180,7 +230,7 @@ export async function sync(client, file, resolution, approve) {
         const latest = await call({ op: 'inspect', id });
         check(latest.revision === remote.revision && latest.text === incoming, 'conflict');
         const temp = join(dir, randomUUID());
-        create(temp, preview.merged ?? incoming);
+        create(temp, merged ?? incoming);
         try {
           check(read(file) === local, 'local-change');
           backup = join(dir, 'local-' + randomUUID() + '.md');
@@ -189,6 +239,7 @@ export async function sync(client, file, resolution, approve) {
           try {
             check(read(backup) === local, 'local-change');
             linkSync(temp, file);
+            if (receipt) receipt.backup = backup;
           } catch (error) {
             if (error.code !== 'EEXIST') {
               linkSync(backup, file);

@@ -2,7 +2,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { request } from 'node:https';
-import { checkout, readNote, status, sync } from './markdown.mjs';
+import { checkout, readNote, status, sync, update } from './markdown.mjs';
 import { checkedText, checkedTitle, Fault, isSelection } from './store.mjs';
 
 function check(ok, code = 'invalid') {
@@ -91,6 +91,7 @@ export async function run(client, args, confirmation, source) {
     return { ...result, backup };
   }
   if (op === 'status') return status(client, args.slice(1));
+  if (op === 'update') return update(client, args.slice(1), approve);
   if (op === 'checkout') return checkout(client, target, member);
   if (op === 'sync') return sync(client, target, member, approve);
   if (op === 'list' || op === 'devices') return call({ op });
@@ -160,7 +161,9 @@ if (import.meta.main) {
         check(!process.stdin.isTTY, 'pipe-one-name-or-use-clear');
         source = readFileSync(0, 'utf8');
       }
-      console.log(JSON.stringify(await run(client, args, confirm, source), null, 2));
+      const result = await run(client, args, confirm, source);
+      console.log(JSON.stringify(result, null, 2));
+      if (result.incomplete) process.exitCode = 1;
     }
   } catch (error) {
     console.error(error instanceof Fault ? error.message : 'Check input, destination and local file. Inspect remote state before retrying.');

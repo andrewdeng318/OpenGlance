@@ -372,3 +372,81 @@ test('the owner names a copy before sharing it and can remove its name', async t
   await confirm(desktop, 'delete', id);
   assert.equal((await run(laptop, ['list'])).notes[0].title, null);
 });
+
+test('update downloads selected notes together and keeps offline and inaccessible copies', async t => {
+  const { desktop, partner, laptop, file } = await setup(t);
+  const files = [];
+  const meeting = stage('meeting', { sessionId: 'review', revision: 'v1', summary: 'Before', followups: [] });
+  const shared = brief('Before');
+  for (const [name, note] of [['recap', meeting], ['plan', shared], ['draft', brief('Before')],
+    ['disputed', brief('Before')], ['removed', brief('Before')], ['old', brief('Before')]]) {
+    const path = file(name + '.md');
+    const owner = ['plan', 'removed'].includes(name) ? partner : desktop;
+    await owner.call({ op: 'push', ...note });
+    if (owner === partner) await confirm(partner, 'share', note.id, 'casey', 'viewer');
+    await run(laptop, ['checkout', note.id, path]);
+    if (name === 'draft' || name === 'disputed') writeFileSync(path, 'Offline edit');
+    if (name === 'removed') await confirm(partner, 'share', note.id, 'casey', 'remove');
+    else if (name === 'old') await confirm(desktop, 'delete', note.id);
+    else if (name !== 'draft') await owner.call({ op: 'push', id: note.id, kind: note.kind,
+      revision: owner === partner ? 2 : 1, text: 'Updated ' + name });
+    files.push(path);
+  }
+  const requests = [];
+  const reader = { ...laptop, call(body) {
+    requests.push(body);
+    return laptop.call(body);
+  } };
+  const args = ['update', ...files];
+  const before = await run(laptop, ['devices']);
+  const first = await run(reader, args);
+  assert.ok(first.confirm);
+  assert.deepEqual(first.preview.notes.map(n => n.status),
+    ['download', 'download', 'upload', 'conflict', 'unavailable', 'deleted']);
+  assert.equal(first.preview.notes[1].role, 'viewer');
+  assert.equal(first.preview.notes[1].incoming, 'Updated plan');
+  assert.doesNotMatch(JSON.stringify(first.preview), /Offline edit/);
+  assert.deepEqual(await run(laptop, ['devices']), before);
+  await partner.call({ op: 'push', id: shared.id, kind: 'project', revision: 3, text: 'Final plan' });
+  const revised = await run(reader, args, first.confirm);
+  assert.notEqual(revised.confirm, first.confirm);
+  assert.equal(readFileSync(files[0], 'utf8'), 'Before');
+  writeFileSync(files[1], 'Train edit');
+  assert.ok((await run(reader, args, revised.confirm)).confirm);
+  assert.equal(readFileSync(files[0], 'utf8'), 'Before');
+  writeFileSync(files[1], 'Before');
+  const result = await run(reader, args, revised.confirm);
+  assert.deepEqual(result.notes.map(n => n.status),
+    ['updated', 'updated', 'upload', 'conflict', 'unavailable', 'deleted']);
+  for (const row of result.notes.slice(0, 2)) assert.equal(readFileSync(row.backup, 'utf8'), 'Before');
+  assert.deepEqual(files.map(path => readFileSync(path, 'utf8')),
+    ['Updated recap', 'Final plan', 'Offline edit', 'Offline edit', 'Before', 'Before']);
+  assert.equal((await run(reader, args)).confirm, undefined);
+  assert.equal(requests.filter(r => r.op === 'received').length, 2);
+  for (const req of requests) {
+    assert.ok(['devices', 'status', 'inspect', 'received'].includes(req.op));
+    assert.ok(Object.keys(req).every(key => ['op', 'id', 'revision'].includes(key)));
+    if (req.op === 'inspect') assert.ok([meeting.id, shared.id].includes(req.id));
+  }
+});
+
+test('an interrupted update reports saved files, backups and the remaining downloads', async t => {
+  const { desktop, laptop, file } = await setup(t);
+  const paths = ['first.md', 'second.md', 'third.md'].map(file);
+  for (const path of paths) {
+    const note = brief('Original');
+    await desktop.call({ op: 'push', ...note });
+    await run(laptop, ['checkout', note.id, path]);
+    await desktop.call({ op: 'push', id: note.id, revision: 1, kind: 'project', text: 'Changed' });
+  }
+  let receipts = 0;
+  const unreliable = { ...laptop, call(body) {
+    if (body.op === 'received' && ++receipts === 2) throw new Error('disconnected');
+    return laptop.call(body);
+  } };
+  const result = await confirm(unreliable, 'update', ...paths);
+  assert.equal(result.incomplete, true);
+  assert.deepEqual(result.notes.map(n => n.status), ['updated', 'check-receipt', 'pending']);
+  assert.equal(readFileSync(result.notes[1].backup, 'utf8'), 'Original');
+  assert.deepEqual(paths.map(path => readFileSync(path, 'utf8')), ['Changed', 'Changed', 'Original']);
+});

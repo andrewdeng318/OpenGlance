@@ -138,6 +138,19 @@ Run `node client.mjs status "$PLAN.md" "$REVIEW.md"` to check multiple local che
 | `deleted` or `unavailable` | The owner deleted the copy or access is no longer available. The local file stays intact. |
 | `check-local-file` | Check that the file and its hidden sibling directory are present and readable. Other selected notes are still checked. |
 
+## Update selected notes together
+
+Before a meeting, bring several existing Markdown checkouts up to date without uploading anything. Use a private terminal. The preview shows local paths, the server, account and device, and the previous and incoming text for each proposed replacement. Use `status` instead for a text-free check.
+
+```sh
+node client.mjs update "$PLAN.md" "$REVIEW.md"
+node client.mjs update "$PLAN.md" "$REVIEW.md" --confirm="$CODE"
+```
+
+Only rows marked `download` can change, including viewer copies. The command skips other rows, including edits, conflicts, deleted copies and lost access. No code is needed if nothing can be updated. A stale code returns a new preview when there are still downloads. Check the selection again before confirming. Use the single-file `sync` command separately to send an edit or resolve a conflict.
+
+Each replacement has its own backup. Updates run in order and stop on the first transfer failure. An `updated` row already succeeded. For `check-file`, inspect the checkout and its hidden directory. For `check-receipt`, the replacement reached disk but the local sync record or server acknowledgement may be missing. Keep the backup and check `status` and `devices` before retrying. Later `pending` downloads have not run. A partial update exits with an error and never rolls back other files.
+
 ## Control access
 
 All commands below preview first. Repeat with the displayed `--confirm` value to apply. Confirm on a private terminal. Membership changes advance the revision, so older previews cannot silently send an update to a new audience.
@@ -154,4 +167,4 @@ A viewer can read one project copy and subsequent updates. An editor can also ch
 
 ## Check the workflow
 
-Run `node --test tests/selected-sync.test.mjs` from the repository root with OpenSSL available. The tests use disposable accounts, a temporary database and a loopback HTTPS listener. They cover a private note across two devices, the selected summary, owner refresh of a shared brief, Markdown checkouts, multi-file status, failed download handling, manual conflict resolution, reviewed section merges, deletion, device revocation, project isolation, viewer and editor behavior and removed access. Native desktop controls, remote deployment and a physical two-device trial are outside this milestone.
+Run `node --test tests/selected-sync.test.mjs` from the repository root with OpenSSL available. The tests use disposable accounts, a temporary database and a loopback HTTPS listener. They cover a private note across two devices, the selected summary, owner refresh of a shared brief, Markdown checkouts, multi-file status and updates, partial transfers, failed download handling, manual conflict resolution, reviewed section merges, deletion, device revocation, project isolation, viewer and editor behavior and removed access. Native desktop controls, remote deployment and a physical two-device trial are outside this milestone.
