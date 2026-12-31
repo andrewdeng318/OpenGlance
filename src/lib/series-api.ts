@@ -39,6 +39,7 @@ export interface Evidence {
 }
 export interface ActionScope {
   revision: string;
+  completed?: boolean;
   sources: Record<string, string[]>;
 }
 export interface SeriesAnswer {

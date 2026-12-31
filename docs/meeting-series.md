@@ -81,7 +81,13 @@ Ask “How has the pilot changed?” or “试点后来有什么变化？” to 
 
 To find the original notes behind a tracked action, enter `owner:"Alex Lee" status:blocked pilot` or `负责人:李明 状态:受阻 试点` in the search box. Use the full saved owner name, with double quotes for spaces. You can also search for `status:overdue` or `状态:逾期` to find unfinished actions due before today in local time. Combine the filters with a meeting range, for example `owner:Alex status:overdue last meeting`. These filters use current action values. A meeting date limits the cited notes, not the due date.
 
-Only approved open mentions linked to the matching actions qualify. A repeated note in an unrelated meeting stays out, as do closed actions and links awaiting repair. Open **Actions** for current owner, date and blocker details. The filter does not add those fields to a local model question. If an action changes, reopen the search to refresh its links.
+By default, only approved open mentions linked to the matching actions qualify. A repeated note in an unrelated meeting stays out, as do closed actions and links awaiting repair. Open **Actions** for current owner, date and blocker details. The filter does not add those fields to a local model question. If an action changes, reopen the search to refresh its links.
+
+Find the approved notes behind completed work with `status:done` or `状态:已完成`. Combine filters such as `owner:"Alex Lee" status:done pilot` or `负责人:李明 完成:本周 试点`. The **Done** label applies only to the occurrences covered by the completed action. An open repeat in another meeting stays separate.
+
+Use `completed:today`, `completed:yesterday`, `completed:this-week`, `completed:last-week` or `completed:2027-01-15` for the local day an action was marked done. This uses the completion date recorded by [project reports](https://github.com/andrewdeng318/OpenGlance/pull/123). Older actions without a date still match `status:done`. Combine `meeting:2026-12-08 completed:2027-01-15` for work discussed on December 8 and marked done on January 15. A reopened action no longer qualifies.
+
+With **Auto-suggest** on, try “What did we complete this week?” or “昨天完成了哪些任务？”. If you choose **Ask locally**, the request identifies the selected occurrences as completed. The cited dates are meeting dates. The app does not append the action’s owner, deadline, completion date or external link to your question.
 
 Find upcoming work with `due:today`, `due:tomorrow`, `due:this-week`, `due:next-week` or `due:2027-01-15`. For example, use `owner:"Alex Lee" due:next-week status:blocked pilot` or `负责人:李明 截止:下周 状态:受阻 试点`. Weeks run from Monday through Sunday in local time, including earlier days of the current week. Undated and completed actions stay out. Combine `meeting:2026-12-08 due:2027-01-15` to find work discussed on December 8 and due on January 15.
 
@@ -89,7 +95,7 @@ With **Auto-suggest** on, ask “What's due this week?” or “明天有哪些�
 
 To check the approved project state, search for `status:open`, `status:current` or `status:conflicting`. The Chinese equivalents are `状态:待办`, `状态:决定` and `状态:分歧`. Add a topic or meeting filter, such as `status:open budget` or `status:current last meeting`. These filters show the current status of original notes from those meetings. They do not reconstruct a past version of the brief.
 
-With **Auto-suggest** enabled, ask “What is still open?”, “What are our current decisions?”, “What are the unresolved disagreements?” or “还有哪些待办？” to see matching evidence before submitting. Only approved mentions qualify. Closed occurrences, deferred sources, project files and notes awaiting review stay out. A completed task can still appear in a regular text search. Clear the status filter or turn off automatic suggestions for a broader search.
+With **Auto-suggest** enabled, ask “What is still open?”, “What are our current decisions?”, “What are the unresolved disagreements?” or “还有哪些待办？” to see matching evidence before submitting. Only approved mentions qualify. These three filters exclude closed occurrences, deferred sources, project files and notes awaiting review. A completed task can still appear in a regular text search. Clear the status filter or turn off automatic suggestions for a broader search.
 
 To narrow the search, enter `last meeting pilot`, `last week's meetings` or `meeting:2026-12-08` in the search field. With **Auto-suggest** on, you can also ask “What did we decide in the last meeting?” or “上周会议的试点预算是多少？” The search and question filters apply together. Last week runs from Monday through Sunday in local time. A date on its own still searches the text.
 

@@ -142,3 +142,41 @@ test('deadlines select the right approved meeting mentions across a week and yea
   board.evidenceRevision = 'stale';
   assert.deepEqual(ids('due:today'),[]);
 });
+
+test('completed work follows its own date and exact approved action links', () => {
+  const ids = sources.map(s=>s.sessionId);
+  const project = {revision:'notes', sources, closedSources:{send:['m1','m2','m4']},
+    items:[{key:'send',heading:'Tasks',text:'Send pilot estimate',sources:ids}],
+    approved:{sourceIds:ids, labels:{send:'open'},openSources:{send:['m3']},deferred:{send:['m4']}}};
+  const task = (owner, status, completedOn, ...refs) => ({
+    owner, status, completedOn, keys:['send'],coveredSources:{send:refs},due:'2026-12-08'});
+  const board = {revision:'board', evidenceRevision:'notes', actions:{
+    old:task('Sam Lee','closed',undefined,'m1'),
+    recent:task('Rae','closed','2026-12-15','m2','m4'),
+    repeat:task('Rae','open',undefined,'m3'),
+  }};
+  const lookup = (filter='', q='') => scopedSearch(project,filter,q,now,board);
+  const hits = (...args) => lookup(...args).matches.flatMap(row=>row.sources);
+  assert.deepEqual(hits('status:done pilot'),['m1','m2']);
+  assert.deepEqual(hits('owner:"sam lee" status:done'),['m1']);
+  assert.deepEqual(hits('负责人:Rae 状态:已完成 上周会议'),['m2']);
+  assert.deepEqual(hits('meeting:2026-12-07 completed:2026-12-15'),['m2']);
+  assert.deepEqual(hits('completed:yesterday'),['m2']);
+  assert.deepEqual(hits('完成:本周'),['m2']);
+  assert.deepEqual(hits('completed:last-week'),[]);
+  assert.deepEqual(hits('status:done due:this-week'),[]);
+  assert.deepEqual(hits('status:done','What is still open?'),[]);
+  assert.deepEqual(hits('owner:Rae'),['m3']);
+  for (const q of ['What did we complete this week?', '昨天完成了哪些任务？', '本周有哪些已完成的待办？']) {
+    const result = lookup('owner:Rae',q);
+    assert.ok(result.summary && result.completed);
+    assert.equal(result.actionRevision,'board');
+    assert.deepEqual(result.matches.map(row=>[row.number,row.sources]),[[1,['m2']]]);
+  }
+  assert.deepEqual(hits('', 'What have we completed?'),['m1','m2']);
+  assert.deepEqual(hits('', '上周会议有哪些已完成的任务？'),['m2']);
+  board.actions.recent.needsRelink = true;
+  assert.deepEqual(hits('completed:yesterday'),[]);
+  board.evidenceRevision = 'old';
+  assert.deepEqual(hits('status:done'),[]);
+});

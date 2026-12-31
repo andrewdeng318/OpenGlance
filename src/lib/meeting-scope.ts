@@ -48,12 +48,18 @@ function byStatus(text: string, ask: boolean) {
     return { status:categories[name], rest:value.slice(explicit[0].length) };
   }
   if (!ask) return;
+  if (/^(?:status|状态)\s*[:：]\s*(?:done|completed|已完成)$/iu.test(value)) {
+    return {status:'open' as const, rest:'', completed:true};
+  }
   // Only treat a whole request as a status filter. Keep words like "open source" literal.
   const subject = value.replace(/[?？。!！.]+$/u, '').trim()
     .replace(/\s+(?:in|from|at)(?: the)?$/iu, '').replace(/^的/u, '')
     .replace(/^(?:what (?:are|is)|what['’]s|list|show(?: me)?) (?:the |our )?|^(?:现在)?(?:还)?(?:有哪些|有什么|列出|查看)/iu, '');
   const due = /^(?:(?:which|what) (?:tasks|actions|commitments|action items) are )?due (today|tomorrow|this week|next week)$/iu.exec(subject)
     ?? /^(今天|明天|本周|这周|下周)(?:有哪些|有什么|哪些)?(?:任务|待办|行动项)?(?:到期|截止)(?:的(?:任务|待办|行动项))?$/u.exec(subject);
+  const finished = /^(?:what (?:did we (?:finish|complete)|have we (?:finished|completed))|(?:which (?:tasks|actions|commitments) (?:were|are) )?(?:done|completed|finished)(?: tasks| actions| commitments)?)(?: (today|yesterday|this week|last week))?$/iu.exec(subject)
+    ?? /^(今天|昨天|本周|这周|上周)?(?:(?:有哪些|哪些|有什么)?已完成的(?:任务|待办|行动项)|(?:我们)?完成了(?:什么|哪些(?:任务|待办|行动项)))$/u.exec(subject);
+  if (finished) return {status:'open' as const, rest:'', completed:true, finishedOn:finished[1]};
   if (due) return {status:'open' as const, rest:'', due:due[1]};
   if (/^(?:still open|(?:open|outstanding) (?:tasks|actions|commitments|action items)|待办(?:事项)?|未完成的任务)$/iu.test(subject)) {
     return {status:'open' as const, rest:''};
@@ -67,40 +73,58 @@ function byStatus(text: string, ask: boolean) {
 }
 
 // Compare saved calendar dates without converting a deadline into a UTC timestamp.
-function deadline(value: string, now: Date) {
+function calendarDate(value: string, now: Date) {
+  if (/^(?:last[- ]week|上周)$/iu.test(value)) return localWeek(now, -1);
   if (/^(?:this[- ]week|本周|这周)$/iu.test(value)) return localWeek(now, 0);
   if (/^(?:next[- ]week|下周)$/iu.test(value)) return localWeek(now, 1);
   const date = new Date(now);
   if (/^(?:tomorrow|明天)$/iu.test(value)) date.setDate(date.getDate() + 1);
+  if (/^(?:yesterday|昨天)$/iu.test(value)) date.setDate(date.getDate() - 1);
   const day = /^\d/u.test(value) ? Number(value.replaceAll('-', '')) : localDay(date);
   return (due: number) => due === day;
 }
 
-// A deadline narrows the original notes. Task fields stay out of the model request.
-function actionFilter(text: string, board: ActionBoard | undefined, now: Date, requestedDue?: string) {
+// Both date filters use local calendar days. Neither changes the meeting date.
+function actionFilter(text: string, board: ActionBoard | undefined, now: Date, intent: ReturnType<typeof byStatus>) {
   let rest = text.trim();
   const owner = /^(?:owner|负责人)\s*[:：]\s*(?:"([^"]+)"|([^\s"]+))(?=\s|$)/iu;
-  const state = /^(?:status|状态)\s*[:：]\s*(blocked|overdue|受阻|逾期)(?=\s|$)/iu;
+  const state = /^(?:status|状态)\s*[:：]\s*(blocked|overdue|done|completed|受阻|逾期|已完成)(?=\s|$)/iu;
   const due = /^(?:due|截止|到期)\s*[:：]\s*(today|tomorrow|this[- ]week|next[- ]week|今天|明天|本周|这周|下周|\d{4}-\d{2}-\d{2})(?=\s|$)/iu;
-  const deadlines = requestedDue ? [deadline(requestedDue, now)] : [];
+  const finished = /^(?:completed|完成)\s*[:：]\s*(today|yesterday|this[- ]week|last[- ]week|今天|昨天|本周|这周|上周|\d{4}-\d{2}-\d{2})(?=\s|$)/iu;
+  const deadlines = intent?.due ? [calendarDate(intent.due, now)] : [];
+  const completions = intent?.finishedOn ? [calendarDate(intent.finishedOn, now)] : [];
+  let completed = !!intent?.completed;
   const linked = new Map<string, Set<string>>();
   let name: string | undefined, blocked = false, overdue = false;
   while (rest) {
     const person = owner.exec(rest);
     const match = state.exec(rest);
     const date = due.exec(rest);
+    const end = finished.exec(rest);
     if (person && name === undefined) name = (person[1] ?? person[2]).trim().toLowerCase();
     else if (match && /^(blocked|受阻)$/iu.test(match[1])) blocked = true;
-    else if (match) overdue = true;
-    else if (date) deadlines.push(deadline(date[1], now));
+    else if (match && /^(overdue|逾期)$/iu.test(match[1])) overdue = true;
+    else if (match) completed = true;
+    else if (date) deadlines.push(calendarDate(date[1], now));
+    else if (end) completions.push(calendarDate(end[1], now));
     else break;
-    rest = rest.slice((person ?? match ?? date)![0].length).trimStart();
+    rest = rest.slice((person ?? match ?? date ?? end)![0].length).trimStart();
   }
-  if (name === undefined && !blocked && !overdue && !deadlines.length) return;
+  if (completions.length) completed = true;
+  if (!completed && name === undefined && !blocked && !overdue && !deadlines.length) return;
+  if (completed && (blocked || overdue || deadlines.length || (intent && !intent.completed))) {
+    return {linked, rest, completed};
+  }
   const today = localDay(now);
   for (const action of Object.values(board?.actions ?? {})) {
-    if (action.needsRelink || action.status === 'closed' || (blocked && action.status !== 'blocked')) continue;
+    if (action.needsRelink || (action.status === 'closed') !== completed || (blocked && action.status !== 'blocked')) continue;
     if (name !== undefined && (!name || action.owner?.trim().toLowerCase() !== name)) continue;
+    if (completions.length) {
+      // Older local boards have no completion date. Never substitute a deadline.
+      if (!('completedOn' in action) || typeof action.completedOn !== 'string') continue;
+      const day = Number(action.completedOn.replaceAll('-', ''));
+      if (!completions.every(matches => matches(day))) continue;
+    }
     if (overdue || deadlines.length) {
       if (!action.due) continue;
       const day = Number(action.due.replaceAll('-', ''));
@@ -112,7 +136,7 @@ function actionFilter(text: string, board: ActionBoard | undefined, now: Date, r
       linked.set(key, ids);
     }
   }
-  return {linked, rest};
+  return {linked, rest, completed};
 }
 
 export function scopedSearch(data: Evidence, filter: string, question: string, now = new Date(), board?: ActionBoard) {
@@ -121,8 +145,9 @@ export function scopedSearch(data: Evidence, filter: string, question: string, n
   const searchText = search?.rest ?? filter;
   const askText = ask?.rest ?? question;
   const intent = byStatus(askText, true);
-  const action = actionFilter(searchText, board?.evidenceRevision === data.revision ? board : undefined, now, intent?.due);
+  const action = actionFilter(searchText, board?.evidenceRevision === data.revision ? board : undefined, now, intent);
   const requested = byStatus(action?.rest ?? searchText, false);
+  const completed = !!action?.completed;
   const status = action ? 'open' : requested?.status ?? intent?.status;
   const last = data.sources.length - 1;
   const meetings = search || ask ? data.sources.flatMap((s, i) => {
@@ -145,9 +170,10 @@ export function scopedSearch(data: Evidence, filter: string, question: string, n
       edition?.comparisons?.[row.key]?.mode === 'merged')) return [];
     const sources = row.sources.filter(id => {
       if (ids && !ids.has(id)) return false;
-      if (action && (!board?.revision || (requested && requested.status !== 'open') || !action.linked.get(row.key)?.has(id))) return false;
+      if (action && (!board?.revision || (requested && (completed || requested.status !== 'open')) || !action.linked.get(row.key)?.has(id))) return false;
       if (!status) return true;
       if (!edition || !approved?.has(id) || edition.deferred?.[row.key]?.includes(id)) return false;
+      if (completed) return data.closedSources[row.key]?.includes(id);
       return status !== 'open' || edition.openSources[row.key]?.includes(id);
     });
     return sources.length ? [{ ...row, sources }] : [];
@@ -155,5 +181,5 @@ export function scopedSearch(data: Evidence, filter: string, question: string, n
   const topic = intent?.rest ?? (ask ? askText.replace(/\bdecide(?:d)?\b/gi, 'decision') : askText);
   const summary = intent ? !topic : !!ask && /^(?:summari[sz]e(?: the)?|what (?:happened|did we discuss) (?:in|at)(?: the)?|(?:请)?(?:总结|回顾)(?:一下)?|(?:都)?(?:讨论|说|讲)了什么)?$/iu
     .test(topic.replace(/[?？。!！]/gu, '').trim());
-  return { matches, filter, question: topic, meetings, status, summary, actionRevision:action && board?.revision };
+  return { matches, filter, question: topic, meetings, status, completed, summary, actionRevision:action && board?.revision };
 }

@@ -32,6 +32,8 @@ pub struct Question {
 #[derive(Deserialize)]
 struct ActionScope {
     revision: Uuid,
+    #[serde(default)]
+    completed: bool,
     sources: BTreeMap<String, BTreeSet<Uuid>>,
 }
 
@@ -97,6 +99,9 @@ fn input(
             }
         }
     }
+    // Completed and outstanding actions both originate in approved work.
+    // Only the current board can establish which occurrences were closed.
+    let completed = req.actions.as_ref().is_some_and(|filter| filter.completed);
     let mut entries = Vec::new();
     let mut allowed = BTreeSet::new();
     for (i, item) in data.items.iter().enumerate() {
@@ -120,7 +125,13 @@ fn input(
                 && req.status.is_none_or(|status| {
                     source.status == "ready"
                         && data.approved.as_ref().is_some_and(|view| {
-                            view.includes_status(&item.key, source.session_id, status)
+                            if completed {
+                                view.approved_mention(&item.key, source.session_id, status)
+                                    && data.closed_sources.get(&item.key)
+                                        .is_some_and(|ids| ids.contains(&source.session_id))
+                            } else {
+                                view.includes_status(&item.key, source.session_id, status)
+                            }
                         })
                 })
         });
@@ -137,7 +148,9 @@ fn input(
             "ref":format!("[E{number}]"),
             "first":occurrence(first),
             "last":occurrence(last),
-            "status":data.approved.as_ref().and_then(|a| a.labels.get(&item.key)),
+            "status":if completed { json!("completed") } else {
+                json!(data.approved.as_ref().and_then(|a| a.labels.get(&item.key)))
+            },
             "heading":item.heading,
             "text":item.text,
         }));
@@ -230,6 +243,11 @@ async fn answer(
     } else {
         "English"
     };
+    let date_hint = if req.actions.as_ref().is_some_and(|filter| filter.completed) {
+        " Completed means the linked work is currently marked done. Dates identify source meetings. Do not infer a completion date from a meeting."
+    } else {
+        ""
+    };
     let labels = allowed
         .iter()
         .map(|n| format!("[E{n}]"))
@@ -248,7 +266,7 @@ async fn answer(
     let (model, reply) = tokio::select! {
         biased;
         _ = job.cancelled() => return Err("cancelled".into()),
-        result = review::complete(&state.http,&settings,prompt,body) => result?,
+        result = review::complete(&state.http, &settings, format!("{prompt}{date_hint}"), body) => result?,
     };
     let current_data = snapshot(dir, state, target).await?;
     check_version(&current_data, req)?;
@@ -506,7 +524,8 @@ mod tests {
         req.keys.truncate(1);
         req.actions = Some(ActionScope {
             revision: load(&root).unwrap().revision.unwrap(),
-            sources: BTreeMap::from([(key, BTreeSet::from([later]))]),
+            completed: false,
+            sources: BTreeMap::from([(key.clone(), BTreeSet::from([later]))]),
         });
         check_actions(&root, &req).unwrap();
         let body = input(&data, &req, &[]).unwrap().0;
@@ -514,8 +533,31 @@ mod tests {
         assert_eq!(parsed["evidence"][0]["first"]["meeting"], 3);
         assert_eq!(parsed["evidence"][0]["last"]["meeting"], 3);
         assert!(!body.contains(&later.to_string()));
-        req.actions.as_mut().unwrap().revision = Uuid::new_v4();
+        req.actions.as_mut().unwrap().completed = true;
+        assert_eq!(input(&data, &req, &[]).unwrap_err(), "stale");
+        let write = serde_json::from_value(json!({
+            "seriesId": project, "revision": load(&root).unwrap().revision,
+            "evidenceRevision": data.revision,
+            "change": {"kind":"put", "keys":[key], "fields":{
+                "title":"Private task name", "status":"closed", "owner":"Morgan",
+                "due":"2027-02-01", "reason":null
+            }}
+        })).unwrap();
+        crate::series::actions::board(&root, write).unwrap();
         assert_eq!(check_actions(&root, &req).unwrap_err(), "stale");
+        let data = evidence(&root, project).unwrap();
+        req.version = data.approved.as_ref().map(|v| v.version.clone());
+        req.actions.as_mut().unwrap().revision = load(&root).unwrap().revision.unwrap();
+        check_actions(&root, &req).unwrap();
+        let body = input(&data, &req, &[]).unwrap().0;
+        let parsed: serde_json::Value = serde_json::from_str(&body).unwrap();
+        let row = &parsed["evidence"][0];
+        assert_eq!(row["status"], "completed");
+        assert_eq!(row["first"]["meeting"], 3);
+        assert_eq!(row["last"]["meeting"], 3);
+        for field in ["Private task name", "Morgan", "2027-02-01", "completedOn"] {
+            assert!(!body.contains(field));
+        }
         req.meetings = Some(BTreeSet::from([1]));
         assert_eq!(input(&data, &req, &[]).unwrap_err(), "stale");
         fs::remove_dir_all(root).unwrap();

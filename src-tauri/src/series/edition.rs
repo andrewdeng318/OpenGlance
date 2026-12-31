@@ -256,12 +256,16 @@ impl Edition {
 impl View {
     // Project search quotes original excerpts. A closed or deferred occurrence cannot
     // supply a date for an outstanding action, even if the same text is still open elsewhere.
-    pub(super) fn includes_status(&self, key: &str, id: Uuid, status: Label) -> bool {
+    pub(super) fn approved_mention(&self, key: &str, id: Uuid, status: Label) -> bool {
         matches!(status, Label::Current | Label::Conflicting | Label::Open)
             && self.labels.get(key) == Some(&status)
             && self.source_ids.contains(&id)
             && !self.deferred.get(key).is_some_and(|ids| ids.contains(&id))
             && !self.comparisons.get(key).is_some_and(|choice| choice.mode == Mode::Merged)
+    }
+
+    pub(super) fn includes_status(&self, key: &str, id: Uuid, status: Label) -> bool {
+        self.approved_mention(key, id, status)
             && (status != Label::Open || self.open_sources.get(key).is_some_and(|ids| ids.contains(&id)))
     }
 }

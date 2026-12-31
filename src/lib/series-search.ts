@@ -115,7 +115,7 @@ export function mountSearch(root: HTMLElement, { id, data, tasks, local, tr, nam
       <button class="es-link" data-all>${tr('选取匹配项（最多 8 条）','Select matches (up to 8)')}</button></div>`;
     results.innerHTML = ranked.map(({row:item}) => `<article data-number="${item.number}">
       <label><input type="checkbox" value="${item.number}"><strong>E${item.number}</strong><span>${mark(item.text)}</span></label>
-      <div class="es-source">${sources(item.number)} ${item.label ? `<span>${names[item.label]}</span>` : ''}
+      <div class="es-source">${sources(item.number)} ${item.label ? `<span>${scope.completed ? tr('已完成','Done') : names[item.label]}</span>` : ''}
       <button type="button" data-pin="${item.number}" class="es-link"></button>
       <button type="button" data-exclude="${item.number}" class="es-link"></button></div>
       </article>`).join('') || `<p class="quiet">${tr('没有匹配的内容，请核对范围或换个关键词。','Check the selected sources or try other keywords.')}</p>`;
@@ -222,6 +222,7 @@ export function mountSearch(root: HTMLElement, { id, data, tasks, local, tr, nam
         selected.flatMap(item => item.file ? [item.file] : []), scope.meetings, scope.status,
         scope.actionRevision ? {
           revision:scope.actionRevision,
+          completed:scope.completed,
           sources:Object.fromEntries([...chosen].map(n => [data.items[n-1].key, visibleSources.get(n) ?? []])),
         } : undefined);
       if (pending !== request || stopping) return;
