@@ -1199,17 +1199,22 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn split_question_lookup_keeps_three_saved_sources() {
+    async fn split_question_lookup_keeps_each_saved_source() {
         let dir = directory();
-        for json in [true, false] {
+        for (json, split) in [(true, false), (false, false), (true, true), (false, true)] {
             let mut rec = meeting("什么时候");
             let start = chrono::DateTime::from_timestamp(1_800_001_800, 0).unwrap();
             rec.segments[0].timestamp = start;
             rec.speaker_names.insert(rec.segments[0].segment_id.clone(), "Sam".into());
-            for (sec, name, text) in [(2, "Sam", "可以开始试点？"), (4, "Lee", "周五")] {
+            let parts: &[(&str, &str)] = if split {
+                &[("Sam", "可以开始"), ("Sam", "试点？"), ("Lee", "周五")]
+            } else {
+                &[("Sam", "可以开始试点？"), ("Lee", "周五")]
+            };
+            for (i, &(name, text)) in parts.iter().enumerate() {
                 let mut turn = rec.segments[0].clone();
                 turn.segment_id = Uuid::new_v4().to_string();
-                turn.timestamp = start + chrono::Duration::seconds(sec);
+                turn.timestamp = start + chrono::Duration::seconds((i + 1) as i64 * 2);
                 turn.text = text.into();
                 rec.speaker_names.insert(turn.segment_id.clone(), name.into());
                 rec.segments.push(turn);
@@ -1222,8 +1227,8 @@ mod tests {
             let result = run(&dir, &AppState::new(s), &req, &CancelHandle::new()).await.unwrap();
             let answer = &result.followups.last().unwrap().answer;
             let quotes: Vec<_> = answer.split("\n\n").filter(|s| s.starts_with("[T")).collect();
-            assert_eq!(quotes.len(), 3, "{answer}");
-            for (i, text) in ["什么时候", "可以开始试点？", "周五"].iter().enumerate() {
+            assert_eq!(quotes.len(), parts.len() + 1, "{answer}");
+            for (i, text) in std::iter::once("什么时候").chain(parts.iter().map(|p| p.1)).enumerate() {
                 assert!(quotes[i].starts_with(&format!("[T{}]", i + 1)) && quotes[i].ends_with(text));
             }
         }

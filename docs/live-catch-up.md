@@ -105,6 +105,8 @@ With **Transcript** on, use `/replies` or `/查问答` to check up to three like
 
 If Sam says “How many” and then “pilot seats are left?”, `/replies pilot` can return both times and a teammate’s “12”. The search recognizes short openers such as “How many”, “Can we” and “什么时候” when the next caption ends in a question mark. Both captions must have the same confirmed name and audio input and be at most six seconds apart. Each part keeps its own wording and source. The question counts once in `/questions`, `/replies`, `/unanswered` and `/wrapup`. With **Hints** on, a question split this way shows both times until a likely direct reply clears the prompt.
 
+If the topic is a separate middle caption, as in “How many” / “pilot seats” / “are left?”, the same search keeps all three times. The six seconds start at the first caption. A short unfinished middle caption can also connect an interview example to its outcome. Try `/questions outage` for “Tell me about a time when” / “you fixed an outage and” / “how did you measure recovery?”. These rules look for specific openings and a final question mark, so other phrasings may appear separately.
+
 Check the separate time and speaker on each excerpt. The [same local rules](#check-for-missed-questions) apply to live hints and wrap-up. A match does not establish agreement. No model is involved. The search uses the transcript window and retention settings of `/recall`.
 
 ## Check for missed questions

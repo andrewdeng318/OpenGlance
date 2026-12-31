@@ -366,51 +366,89 @@ impl<'a> Turn<'a> {
             && work_response(question, self.text)
     }
 
-    // Only a short, unfinished opener can extend the next caption. Never infer
-    // identity from a channel, the displayed reference or the spoken text.
-    fn opens(&self, next: &Turn<'_>) -> bool {
-        if !self.label.is_some_and(|name| !name.trim().is_empty())
-            || self.label != next.label
-            || self.channel != next.channel
-            || !(0..=6_000).contains(&(next.millis - self.millis))
-            || !next.text.trim_end().ends_with(['?', '？'])
-            || next.text.chars().nth(220).is_some()
+    fn continues_into(&self, last: &Turn<'_>) -> bool {
+        self.label.is_some_and(|name| !name.trim().is_empty())
+            && self.label == last.label
+            && self.channel == last.channel
+            && (0..=6_000).contains(&(last.millis - self.millis))
+    }
+
+    fn opens(&self, last: &Turn<'_>, middle: Option<&Turn<'_>>) -> bool {
+        if !self.continues_into(last) {
+            return false;
+        }
+        let prefix = self.text.trim().trim_end_matches([',', '，', '…']).trim_end().to_ascii_lowercase();
+        let interview = matches!(prefix.as_str(),
+            "tell me about a time when" | "describe a situation where" | "could you describe"
+            | "can you describe" | "能不能讲一次你遇到" | "请你讲讲" | "请你介绍一下");
+        if !interview && !matches!(prefix.as_str(),
+            "how many" | "how much" | "how long" | "who will" | "who owns"
+            | "what date" | "when will" | "when can" | "can we" | "can you"
+            | "请问" | "什么时候" | "谁来" | "能不能" | "是否")
         {
             return false;
         }
-        let prefix = self.text.trim().trim_end_matches([',', '，', '…']).trim_end();
-        matches!(
-            prefix.to_ascii_lowercase().as_str(),
-            "how many" | "how much" | "how long" | "who will" | "who owns"
-                | "what date" | "when will" | "when can" | "can we" | "can you"
-                | "请问" | "什么时候" | "谁来" | "能不能" | "是否"
-        )
+        let Some(mid) = middle else { return true };
+        let text = mid.text.trim();
+        if mid.millis < self.millis || !mid.continues_into(last)
+            || text.is_empty() || text.chars().nth(120).is_some()
+            || text.contains(['?', '？', '!', '！', '。', '.'])
+            || super::should_auto_answer(text)
+        {
+            return false;
+        }
+        // A fresh question starts a new turn unless it asks for the outcome
+        // explicitly connected to the example in the preceding caption.
+        let tail = super::question_key(last.text);
+        let bridge = super::question_key(text);
+        if matches!(bridge.as_str(), "never mind" | "nevermind" | "forget it" | "算了" | "不用了") {
+            return false;
+        }
+        let outcome = interview && [" and", "并说明", "以及", "并且", "然后"].iter().any(|s| bridge.ends_with(s))
+            && ["how ", "what ", "你是怎么", "你如何", "结果", "最后"].iter().any(|s| tail.starts_with(s));
+        outcome || !["who ", "when ", "what ", "which ", "where ", "how ", "why ", "can you ",
+            "could you ", "谁", "什么时候", "请问", "能不能", "如何", "为什么", "你是怎么", "你如何"]
+            .iter().any(|s| tail.starts_with(s))
     }
 }
 
-// Both lookup and opt-in hints read newest first. Consume a recognized pair
-// once, keeping the originals separate from the text used for classification.
+// Both search and hints read newest first. A failed lookahead must leave
+// earlier captions available for their own question or reply.
 pub(super) fn question_turns<'a>(
     rows: impl Iterator<Item = Turn<'a>>,
     join: bool,
-) -> impl Iterator<Item = (Turn<'a>, Option<Turn<'a>>, Cow<'a, str>)> {
+) -> impl Iterator<Item = (Turn<'a>, Vec<Turn<'a>>, Cow<'a, str>)> {
     let mut rows = rows.peekable();
+    let mut pending = None;
     std::iter::from_fn(move || {
-        let row = rows.next()?;
-        let opener = if join && rows.peek().is_some_and(|prior| prior.opens(&row)) {
-            rows.next()
-        } else {
-            None
-        };
-        let question = match &opener {
-            Some(first) => {
-                let prefix = super::question_key(first.text.trim_end().trim_end_matches('…'));
-                let gap = if prefix.is_ascii() { " " } else { "" };
-                Cow::Owned(format!("{prefix}{gap}{}", row.text.trim()))
+        let row = pending.take().or_else(|| rows.next())?;
+        let mut parts = Vec::new();
+        if join && row.text.trim_end().ends_with(['?', '？']) && row.text.chars().nth(220).is_none()
+            && let Some(prior) = rows.next()
+        {
+            if prior.opens(&row, None) {
+                parts.push(prior);
+            } else if let Some(first) = rows.next_if(|first| first.opens(&row, Some(&prior))) {
+                parts.extend([first, prior]);
+            } else {
+                pending = Some(prior);
             }
-            None => Cow::Borrowed(row.text),
+        }
+        let question = if parts.is_empty() {
+            Cow::Borrowed(row.text)
+        } else {
+            let mut combined = String::new();
+            for part in &parts {
+                let prefix = super::question_key(part.text.trim_end().trim_end_matches('…'));
+                combined.push_str(&prefix);
+                if prefix.is_ascii() {
+                    combined.push(' ');
+                }
+            }
+            combined.push_str(row.text.trim());
+            Cow::Owned(combined)
         };
-        Some((row, opener, question))
+        Some((row, parts, question))
     })
 }
 
@@ -524,7 +562,7 @@ fn rank_category<'a>(
     let mut replies = ReplyWindow::default();
     let paired = matches!(kind, Speech::Replies | Speech::Unanswered);
     let questions = kind == Speech::Questions || paired;
-    let matches = question_turns(rows, questions || kind == Speech::Requests).filter_map(|(row, opener, question)| {
+    let matches = question_turns(rows, questions || kind == Speech::Requests).filter_map(|(row, parts, question)| {
         let reply = if paired || kind == Speech::Requests {
             replies.observe(&row)
         } else {
@@ -554,10 +592,10 @@ fn rank_category<'a>(
         if paired && reply.is_some() != (kind == Speech::Replies) {
             return None;
         }
-        Some(((reference, reply, opener, text), question))
+        Some(((reference, reply, parts, text), question))
     });
     let mut hits = Vec::new();
-    for ((mut reference, reply, opener, original), mut text) in rank_passages(topic.trim(), matches) {
+    for ((mut reference, reply, parts, original), mut text) in rank_passages(topic.trim(), matches) {
         // Rank the whole question once but keep every quote independently navigable.
         let label = match (kind, zh) {
             (Speech::Requests, true) => "请求",
@@ -565,10 +603,14 @@ fn rank_category<'a>(
             (_, true) => "问",
             (_, false) => "Question",
         };
-        if let Some(first) = opener {
-            hits.push(format!("{} · {label}\n{}", first.reference, clip(first.text)));
+        if !parts.is_empty() {
+            let continued = if zh { "接上句" } else { "Continued" };
+            for (i, part) in parts.iter().enumerate() {
+                let tag = if i == 0 { label } else { continued };
+                hits.push(format!("{} · {tag}\n{}", part.reference, clip(part.text)));
+            }
             text = clip(original);
-            reference.push_str(if zh { " · 接上句" } else { " · Continued" });
+            reference.push_str(&format!(" · {continued}"));
         } else if reply.is_some() {
             reference.push_str(&format!(" · {label}"));
         }
@@ -921,6 +963,44 @@ mod tests {
             turn.timestamp += chrono::Duration::seconds(10);
         }
         assert_eq!(find(&call, Speech::Questions).len(), 1);
+    }
+
+    #[test]
+    fn two_pauses_keep_the_topic_and_the_individual_sources() {
+        let find = |kind, first, middle, last, speaker, time, query| {
+            let turns = [
+                ("Lee", 9_000, "T4", "12"),
+                ("Sam", time, "T3", last),
+                (speaker, 4_000, "T2", middle),
+                ("Sam", 1_000, "T1", first),
+            ];
+            rank_speech(query, kind, turns.into_iter().map(|(name, millis, id, text)| Turn {
+                label: Some(name), channel: "system_audio", millis, reference: id.into(), text,
+            }), false)
+        };
+        let pilot = |kind, speaker, time, last| {
+            find(kind, "How many", "pilot seats", last, speaker, time, "@Sam: pilot")
+        };
+        let hits = pilot(Speech::Replies, "Sam", 7_000, "are left?");
+        assert_eq!(hits.len(), 4, "{hits:?}");
+        for (i, text) in ["How many", "pilot seats", "are left?", "12"].iter().enumerate() {
+            assert!(hits[i].starts_with(&format!("T{}", i + 1)) && hits[i].ends_with(text));
+        }
+        assert!(pilot(Speech::Unanswered, "Sam", 7_000, "are left?").is_empty());
+        assert!(pilot(Speech::WrapUp, "Sam", 7_000, "are left?").is_empty());
+        assert!(pilot(Speech::Questions, "Lee", 7_000, "are left?").is_empty());
+        assert!(pilot(Speech::Questions, "Sam", 8_000, "are left?").is_empty());
+        assert!(pilot(Speech::Questions, "Sam", 7_000, "Who owns billing?").is_empty());
+
+        for (first, middle, last, topic) in [
+            ("Tell me about a time when", "you fixed a production outage and", "how did you measure recovery?", "outage"),
+            ("能不能讲一次你遇到", "生产故障并说明", "你是怎么处理的？", "故障"),
+            ("Could you describe,", "for the mobile client,", "a cache failure?", "mobile"),
+        ] {
+            let hits = find(Speech::Questions, first, middle, last, "Sam", 6_000, topic);
+            assert_eq!(hits.len(), 3, "{hits:?}");
+            assert!(hits[1].ends_with(middle));
+        }
     }
 
     #[test]

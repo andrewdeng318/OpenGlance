@@ -1048,24 +1048,24 @@ pub(crate) fn suggestions(
             super::lookup::Turn::live(session, segment, reference)
         });
         let mut replies = ReplyWindow::default();
-        for (row, opener, question) in super::lookup::question_turns(rows, true) {
+        for (row, parts, question) in super::lookup::question_turns(rows, true) {
             let reply = replies.observe(&row);
             let call_terms = topic_terms(&question);
             let flagged = |text: &str| flagged_quotes.contains(&clip(text).to_lowercase());
             if flagged(row.text)
-                || opener.as_ref().is_some_and(|first| flagged(first.text))
+                || parts.iter().any(|part| flagged(part.text))
                 || !is_open_question(&question, &call_terms)
                 || reply.is_some_and(|answer| answer.responds_to(&row, &question))
             {
                 continue;
             }
-            let (call_ref, call_quote, start) = match opener {
-                Some(first) => (
-                    format!("{} + {}", first.reference, row.reference),
-                    clip(&format!("{} {}", first.text.trim(), row.text.trim())),
-                    first.millis,
-                ),
-                None => (row.reference, clip(row.text), row.millis),
+            let (call_ref, call_quote, start) = if let Some(first) = parts.first() {
+                let sources = parts.iter().chain([&row]);
+                let refs = sources.clone().map(|part| part.reference.as_str()).collect::<Vec<_>>();
+                let words = sources.map(|part| part.text.trim()).collect::<Vec<_>>();
+                (refs.join(" + "), clip(&words.join(" ")), first.millis)
+            } else {
+                (row.reference, clip(row.text), row.millis)
             };
             let matched = project
                 .iter()
@@ -1388,6 +1388,24 @@ mod tests {
         assert_eq!(pending[0].kind, SuggestionKind::OpenQuestion);
         assert_eq!(pending[0].call_ref.as_deref(), Some("00:01 + 00:03"));
         assert_eq!(pending[0].call_quote.as_deref(), Some("How many, pilot seats are left?"));
+
+        let session = guard.current_session.as_mut().unwrap();
+        let turns = &mut session.segments;
+        let mut middle = turns[1].clone();
+        middle.timestamp = start + Duration::seconds(2);
+        middle.text = "pilot seats".into();
+        middle.segment_id = "2".into();
+        turns[1].text = "are left?".into();
+        turns.insert(1, middle);
+        session.speaker_names.insert("2".into(), "Sam".into());
+        let hints = |sec| {
+            suggestions(&guard, &scope, true, &HashSet::new(), start + Duration::seconds(sec)).unwrap()
+        };
+        let pending = hints(5);
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].call_ref.as_deref(), Some("00:01 + 00:02 + 00:03"));
+        assert_eq!(pending[0].call_quote.as_deref(), Some("How many, pilot seats are left?"));
+        assert!(hints(7).is_empty());
     }
 
     #[tokio::test]
