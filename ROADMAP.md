@@ -93,6 +93,8 @@ For v1.0, the aim is a stable installation and upgrade path, dependable capture 
 
 - **[Meeting filters #156](https://github.com/andrewdeng318/OpenGlance/issues/156)** [Find evidence by meeting date](docs/meeting-series.md#compare-meeting-notes-and-files) for the last meeting, last week or a specific day. Keep repeated excerpts linked to the selected meetings.
 
+- **[Revised decisions #159](https://github.com/andrewdeng318/OpenGlance/issues/159)** [Review changes across cited recaps](docs/meeting-series.md#review-a-saved-recap) when team counts, dates, durations or budgets change. Keep each original quotation and source.
+
 - **[Decision history #148](https://github.com/andrewdeng318/OpenGlance/issues/148)** [Compare early and recent evidence](docs/meeting-series.md#compare-meeting-notes-and-files) alongside current and disputed statements in project questions.
 
 - **[Automatic evidence #84](https://github.com/andrewdeng318/OpenGlance/issues/84)** [Find and verify passages](docs/meeting-series.md#compare-meeting-notes-and-files) with project terms, pinned selections, exclusions and revision-linked citations.
