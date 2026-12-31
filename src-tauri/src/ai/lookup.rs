@@ -6,8 +6,14 @@ use crate::state::{Language, RuntimeInner, SessionRecord};
 #[derive(Debug, PartialEq)]
 pub(crate) enum Query<'a> {
     Materials(&'a str),
-    Transcript(&'a str),
-    Questions(&'a str),
+    Transcript(&'a str, Speech),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum Speech {
+    Any,
+    Questions,
+    Promises,
 }
 
 pub(crate) fn topic(question: &str) -> Option<Query<'_>> {
@@ -16,6 +22,7 @@ pub(crate) fn topic(question: &str) -> Option<Query<'_>> {
         ("find", "查资料"),
         ("recall", "查发言"),
         ("questions", "查问题"),
+        ("promises", "查承诺"),
     ] {
         let rest = if let Some(tail) = command.strip_prefix(zh) {
             tail
@@ -26,7 +33,7 @@ pub(crate) fn topic(question: &str) -> Option<Query<'_>> {
             let tail = &command[en.len()..];
             if tail.starts_with(|c: char| c.is_ascii_alphanumeric()) {
                 // Never turn a malformed local command into a model request.
-                return Some(Query::Transcript(""));
+                return Some(Query::Transcript("", Speech::Any));
             }
             tail
         } else {
@@ -35,18 +42,90 @@ pub(crate) fn topic(question: &str) -> Option<Query<'_>> {
         let text = rest.trim_start_matches([':', '：']).trim();
         return Some(match en {
             "find" => Query::Materials(text),
-            "questions" => Query::Questions(text),
-            _ => Query::Transcript(text),
+            "questions" => Query::Transcript(text, Speech::Questions),
+            "promises" => Query::Transcript(text, Speech::Promises),
+            _ => Query::Transcript(text, Speech::Any),
         });
     }
     None
+}
+
+pub(crate) fn promise_notice(zh: bool) -> &'static str {
+    if zh {
+        "可能的承诺，请核对原话和后续变更。"
+    } else {
+        "Possible commitments. Check the original turns and any later changes."
+    }
+}
+
+// Look for a first-person offer to act. Quoting it never assigns work or infers progress.
+fn promise(text: &str) -> bool {
+    if text.contains(['?', '？']) || super::should_auto_answer(text) {
+        return false;
+    }
+    let lower = text.to_ascii_lowercase().replace('’', "'");
+    lower
+        .split(['.', '。', '!', '！', ';', '；', ',', '，'])
+        .any(|part| promise_clause(part.trim()))
+}
+
+fn promise_clause(clause: &str) -> bool {
+    const VERBS: &[&str] = &[
+        "send", "share", "deliver", "prepare", "draft", "write", "review", "check", "confirm",
+        "update", "finish", "schedule", "arrange", "follow", "handle", "take", "submit", "contact",
+        "test", "fix",
+    ];
+    for prefix in [
+        "i will ",
+        "i'll ",
+        "we will ",
+        "we'll ",
+        "i commit to ",
+        "we commit to ",
+    ] {
+        if let Some(rest) = clause.strip_prefix(prefix) {
+            return rest
+                .split_whitespace()
+                .next()
+                .is_some_and(|verb| VERBS.contains(&verb));
+        }
+    }
+    let Some(rest) = [
+        "我会",
+        "我们会",
+        "我来",
+        "我们来",
+        "我负责",
+        "我这边会",
+        "我将",
+        "我们将",
+    ]
+    .iter()
+    .find_map(|prefix| clause.strip_prefix(prefix)) else {
+        return false;
+    };
+    if rest.is_empty()
+        || ["不", "没法", "无法", "可能", "取消", "如果"]
+            .iter()
+            .any(|w| rest.contains(w))
+    {
+        return false;
+    }
+    clause.starts_with("我负责")
+        || rest.starts_with('发')
+        || [
+            "负责", "跟进", "发送", "发给", "发出", "提供", "分享", "提交", "交付", "准备", "整理",
+            "核对", "确认", "更新", "完成", "安排", "联系", "测试", "修复",
+        ]
+        .iter()
+        .any(|w| rest.contains(w))
 }
 
 // Keep the confirmed label separate from the display reference. A channel,
 // provisional ID or mention in the spoken words cannot identify a speaker.
 pub(crate) fn rank_speech<'a>(
     query: &str,
-    questions: bool,
+    kind: Speech,
     rows: impl Iterator<Item = (Option<&'a str>, String, &'a str)>,
 ) -> Vec<String> {
     let (speaker, topic) = match query.strip_prefix(['@', '＠']) {
@@ -66,9 +145,12 @@ pub(crate) fn rank_speech<'a>(
             return None;
         }
         // These are question candidates. A later answer can still exist.
-        if questions
+        if kind == Speech::Questions
             && (!super::should_auto_answer(text) || super::small_talk(&super::question_key(text)))
         {
+            return None;
+        }
+        if kind == Speech::Promises && !promise(text) {
             return None;
         }
         Some((reference, text))
@@ -84,7 +166,7 @@ pub(crate) fn rank_speech<'a>(
 
 const CALL_TURNS: usize = 1200;
 
-fn spoken(session: &SessionRecord, topic: &str, questions: bool) -> (Vec<String>, bool) {
+fn spoken(session: &SessionRecord, topic: &str, kind: Speech) -> (Vec<String>, bool) {
     let now = Utc::now();
     let mut turns: Vec<_> = session
         .segments
@@ -106,7 +188,7 @@ fn spoken(session: &SessionRecord, topic: &str, questions: bool) -> (Vec<String>
         );
         (label, reference, s.text.as_str())
     });
-    (rank_speech(topic, questions, rows), limited)
+    (rank_speech(topic, kind, rows), limited)
 }
 
 pub(super) fn answer(
@@ -123,10 +205,13 @@ pub(super) fn answer(
         }
     };
     let topic = match query {
-        Query::Materials(t) | Query::Transcript(t) | Query::Questions(t) => t,
+        Query::Materials(t) | Query::Transcript(t, _) => t,
     };
-    let questions = matches!(query, Query::Questions(_));
-    if (!questions && topic.is_empty()) || topic.chars().count() > 200 {
+    let needs_topic = matches!(
+        query,
+        Query::Materials(_) | Query::Transcript(_, Speech::Any)
+    );
+    if (needs_topic && topic.is_empty()) || topic.chars().count() > 200 {
         return Err(tr(
             "Enter a search topic of up to 200 characters.",
             "请输入最多 200 字的检索主题。",
@@ -168,20 +253,24 @@ pub(super) fn answer(
                 false,
             )
         }
-        Query::Transcript(_) | Query::Questions(_) => {
+        Query::Transcript(_, kind) => {
             if !include_transcript {
                 return Err(tr(
                     "Enable Transcript to search this call.",
                     "请先勾选「附带转写」再查询本场发言。",
                 ));
             }
-            let (rows, limited) = spoken(session, topic, questions);
+            let (rows, limited) = spoken(session, topic, kind);
             (
                 rows,
-                tr(
-                    "Verify these quotes in this call’s transcript. Times are from meeting start.",
-                    "请核对本场转写原文。时间从会议开始计算。",
-                ),
+                if kind == Speech::Promises {
+                    promise_notice(guard.live().language == Language::Zh).to_owned()
+                } else {
+                    tr(
+                        "Verify these quotes in this call’s transcript. Times are from meeting start.",
+                        "请核对本场转写原文。时间从会议开始计算。",
+                    )
+                },
                 tr(
                     "No matching speech found in this call.",
                     "在本场转写中未找到匹配发言。",
@@ -234,6 +323,31 @@ mod tests {
     };
     use std::time::Instant;
 
+    #[test]
+    fn offers_to_act_are_distinct_from_questions_negation_and_other_peoples_plans() {
+        for text in [
+            "I'll check the samples.",
+            "Agreed, we’ll share the dates.",
+            "我负责试点。",
+            "好的，我会在周五把报价发给你。",
+            "我来发预算表。",
+        ] {
+            assert!(promise(text), "{text}");
+        }
+        for text in [
+            "Can we send the budget?",
+            "I will not send it.",
+            "Sam will submit it.",
+            "Will you deliver it",
+            "我来负责吗？",
+            "我不会发给他们。",
+            "他会提交预算。",
+            "我会英语。",
+        ] {
+            assert!(!promise(text), "{text}");
+        }
+    }
+
     #[tokio::test]
     async fn questions_find_earlier_prompts_without_sending_or_guessing_answer_status() {
         let state = AppState::new(Settings {
@@ -251,6 +365,9 @@ mod tests {
             (95, "How do we test the demo"),
             (133, "Can you hear me?"),
             (134, "听得到吗？"),
+            (150, "I’ll send the pilot budget on Friday."),
+            (160, "我来整理试点反馈。"),
+            (170, "I will not send another budget."),
         ] {
             session.segments.push(TranscriptSegment {
                 timestamp: session.started_at + chrono::Duration::seconds(sec),
@@ -260,6 +377,7 @@ mod tests {
             });
         }
         session.speaker_names.insert("45".into(), "Sam Lee".into());
+        session.speaker_names.insert("150".into(), "Sam Lee".into());
         guard.current_session = Some(session);
         guard.session_phase = SessionPhase::Paused;
         let request = |guard: &mut RuntimeInner, q, include| {
@@ -287,6 +405,22 @@ mod tests {
             );
             assert!(!hit.content.contains("demo") && !hit.content.contains("试点什么时候"));
         }
+        // The first reserved local result has been displayed before the next lookup.
+        guard.ai_status = AiRequestStatus::Completed;
+        guard.active_request_id = None;
+        assert!(matches!(
+            request(&mut guard, "/promises", false),
+            ReserveResult::ManualError(_)
+        ));
+        let ReserveResult::Local(_, all) = request(&mut guard, "/promises", true) else {
+            panic!("commitment lookup must stay local");
+        };
+        assert!(all.quotes_transcript && all.content.contains("我来整理试点反馈"));
+        assert!(all.content.contains("00:02:30 · Sam Lee") && !all.content.contains("not send"));
+        let query = "／查承诺 ＠Sam Lee：预算";
+        let (_, hit) = answer(&guard, query, topic(query).unwrap(), true).unwrap();
+        assert!(hit.content.contains("I’ll send") && hit.content.contains("Possible commitments"));
+        assert!(!hit.content.contains("反馈") && !hit.content.contains("Who will approve"));
     }
 
     #[tokio::test]
@@ -357,7 +491,7 @@ mod tests {
         }
         for filter in ["@Sam", "@system_audio: pilot", "@: pilot"] {
             assert!(
-                spoken(guard.current_session.as_ref().unwrap(), filter, false)
+                spoken(guard.current_session.as_ref().unwrap(), filter, Speech::Any)
                     .0
                     .is_empty()
             );

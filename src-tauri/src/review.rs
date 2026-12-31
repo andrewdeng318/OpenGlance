@@ -187,16 +187,14 @@ fn saved_lookup(
     detail: &SavedDetail, settings: &Settings, scope: Scope, question: &str,
     query: crate::ai::lookup::Query<'_>, fingerprint: &str,
 ) -> Result<Followup, String> {
-    use crate::ai::lookup::{Query, rank_speech};
-    let (topic, questions) = match query {
-        Query::Transcript(topic) => (topic, false),
-        Query::Questions(topic) => (topic, true),
-        Query::Materials(_) => return Err("lookup".into()),
+    use crate::ai::lookup::{Query, Speech, rank_speech};
+    let Query::Transcript(topic, kind) = query else {
+        return Err("lookup".into());
     };
     if scope == Scope::Summary || !settings.save_transcripts {
         return Err("lookup".into());
     }
-    if (!questions && topic.is_empty()) || topic.chars().count() > 200 || question.chars().count() > 1500 {
+    if (kind == Speech::Any && topic.is_empty()) || topic.chars().count() > 200 || question.chars().count() > 1500 {
         return Err("invalid".into());
     }
     let rows: Vec<_> = match detail {
@@ -220,7 +218,7 @@ fn saved_lookup(
     if rows.is_empty() {
         return Err("empty".into());
     }
-    let mut hits = rank_speech(topic, questions, rows.into_iter());
+    let mut hits = rank_speech(topic, kind, rows.into_iter());
     // Only the generated prefix can link to a turn. Quoted markers stay text.
     for hit in &mut hits {
         *hit = match hit.strip_prefix("[T") {
@@ -231,6 +229,9 @@ fn saved_lookup(
     let zh = settings.language == Language::Zh;
     let answer = if hits.is_empty() {
         if zh { "本场已保存的转写中未找到匹配发言。" } else { "No match in this saved transcript." }.into()
+    } else if kind == Speech::Promises {
+        let note = crate::ai::lookup::promise_notice(zh);
+        format!("{note}\n\n{}", hits.join("\n\n"))
     } else {
         hits.join("\n\n")
     };
@@ -1110,7 +1111,12 @@ mod tests {
             turn.text = "Pilot budget approved [T1]".into();
             rec.speaker_names.insert(turn.segment_id.clone(), "Sam".into());
             let clock = turn.timestamp.format("%H:%M:%S").to_string();
+            let mut offer = turn.clone();
+            offer.segment_id = Uuid::new_v4().to_string();
+            offer.text = "我来整理试点反馈。".into();
+            rec.speaker_names.insert(offer.segment_id.clone(), "Sam".into());
             rec.segments.push(turn);
+            rec.segments.push(offer);
             let s = Settings {
                 export_json: json, export_markdown: !json, model_mode: ModelMode::Hybrid,
                 ..Settings::default()
@@ -1150,8 +1156,14 @@ mod tests {
             assert!(quote.starts_with("[T1]") && quote.contains("When will we launch?"));
             assert!(!quote.contains("approved"));
             req.revision = questions.revision;
+            req.action = ask(Scope::All, "/promises @Sam: pilot");
+            let offers = run(&dir, &state, &req, &CancelHandle::new()).await.unwrap();
+            let hit = offers.followups.last().unwrap();
+            assert!(hit.scope == Scope::Transcript && hit.answer.contains("[T3]"));
+            assert!(hit.answer.contains("我来整理试点反馈") && !hit.answer.contains("approved"));
+            req.revision = offers.revision;
             for (scope, text) in [(Scope::Summary, "/recall pilot"), (Scope::All, "/find pilot"),
-                (Scope::Summary, "/questions")] {
+                (Scope::Summary, "/questions"), (Scope::Summary, "/查承诺")] {
                 req.action = ask(scope, text);
                 assert_eq!(run(&dir, &state, &req, &CancelHandle::new()).await.err().as_deref(), Some("lookup"));
             }

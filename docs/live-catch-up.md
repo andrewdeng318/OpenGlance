@@ -41,6 +41,12 @@ Each time is a wall-clock offset from meeting start, including pauses. The label
 
 Results stay in the answer history during the meeting. Archiving or checkpointing a transcript lookup requires both transcript and answer saving, even if you pin it. Later reviews use the original speech under its own transcript setting and omit duplicate lookup quotes. Existing saved copies are unaffected by later changes to your settings.
 
+## Check spoken commitments
+
+With **Transcript** enabled, enter `/promises` or `/查承诺` to review up to three possible commitments. Narrow the results with `/promises budget`, `/promises @Sam Lee` or `/查承诺 @李明：预算`. Only a confirmed speaker label can match a name filter. The search uses the same local transcript window, time offsets and retention settings as `/recall`.
+
+The lookup recognizes common first-person statements such as “I’ll send the pilot budget on Friday” and “我来整理试点反馈”. Other wording may be missed, and an offer can be conditional or withdrawn. Read the surrounding turns before relying on it. No task is assigned or updated. You can also [check a saved transcript](guide.md#search-this-transcript).
+
 ## Review earlier questions
 
 With **Transcript** on, enter `/questions` or `/查问题` to see the latest three likely questions in this call. Try `/questions budget` for a topic, `/questions @Sam Lee` for one confirmed speaker or `/查问题 @李明：预算` for both. Each result keeps the original wording, speaker or channel and time from meeting start.
