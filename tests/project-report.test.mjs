@@ -37,3 +37,26 @@ test('one project, approved sources only, inclusive local week and deduplicated 
   assert.equal(projectReport('North',data,board,'2026-12-31','2026-12-31',en).count,1);
   assert.equal(weekStart(new Date(2027,0,3)), '2026-12-28');
 });
+
+test('same-title disagreements cite both versions without treating either as settled', () => {
+  const {data,board} = project('North');
+  const first = board.actions.job;
+  first.coveredSources.job = ['North1'];
+  const second = board.actions.done;
+  second.coveredSources.done = ['North2'];
+  second.title = 'North   JOB';
+  second.owner = 'Rae';
+  second.due = '2027-01-04';
+  const report = start => projectReport('North',data,board,start,'2026-12-31',en).text;
+  const [settled,conflicts] = report('2026-12-28').split('Conflicting updates');
+  assert.doesNotMatch(settled, /North\s+job/i);
+  assert.match(conflicts,/North job \[M3 · 2026-12-31\]/);
+  assert.match(conflicts,/North job · Blocked · Kai · 2027-01-03 · Waiting for samples \[M2 · 2026-12-28\]/);
+  assert.match(conflicts,/North   JOB · Done · Rae · 2027-01-04 \[M3 · 2026-12-31\]/);
+  assert.match(report('2026-12-31'), /Progress \(completed\)\n- North   JOB · Rae/);
+  second.status = first.status;
+  second.owner = first.owner;
+  assert.match(report('2026-12-28').split('Conflicting updates')[1],/2027-01-04/);
+  second.due = first.due;
+  assert.match(report('2026-12-28'),/Waiting for samples \[M2 · 2026-12-28, M3 · 2026-12-31\]/);
+});

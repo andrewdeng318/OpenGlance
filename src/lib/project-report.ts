@@ -1,5 +1,5 @@
 import { approvedItems, type Evidence } from './series-api.ts';
-import type { ActionBoard } from './series-actions';
+import type { ActionBoard, TrackedAction } from './series-actions';
 
 export function localDay(date: Date) {
   return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
@@ -28,9 +28,10 @@ export function projectReport(title: string, data: Evidence, board: ActionBoard,
   type Section = keyof typeof sections;
   const lines = new Map<string, {section: Section; text: string; refs: Set<string>}>();
   const used = new Set<string>();
+  const normalize = (text: string) => text.trim().replace(/\s+/g,' ').toLowerCase();
   function add(section: Section, text: string, refs: string[]) {
     if (!refs.length) return;
-    const key = section + ':' + text.trim().replace(/\s+/g,' ').toLowerCase();
+    const key = section + ':' + normalize(text);
     const line = lines.get(key) ?? {section, text, refs:new Set<string>()};
     for (const id of refs) { line.refs.add(id); used.add(id); }
     lines.set(key, line);
@@ -39,21 +40,43 @@ export function projectReport(title: string, data: Evidence, board: ActionBoard,
   const items = approvedItems(data.items, edition);
   const open = new Map(items.filter(item => edition.labels[item.key] === 'open')
     .map(item => [item.key, new Set(item.sources.filter(id => dates.has(id)))]));
+  const groups = new Map<string, {action: TrackedAction; refs: string[]}[]>();
   for (const action of Object.values(board.actions)) {
     if (action.needsRelink || !action.keys.every(key => open.has(key))) continue;
     const refs = action.keys.flatMap(key => (action.coveredSources[key] ?? [])
       .filter(id => open.get(key)!.delete(id)));
-    const details = [action.title, action.owner || tr('负责人待确认','Owner unconfirmed'), action.due,
-      action.status === 'blocked' && action.reason].filter(Boolean).join(' · ');
-    add(action.status === 'closed' ? 'progress' : action.status === 'blocked' ? 'blockers' : 'next', details, refs);
+    if (!refs.length) continue;
+    const title = normalize(action.title);
+    const group = groups.get(title) ?? [];
+    group.push({action, refs});
+    groups.set(title, group);
+  }
+
+  // Only compare explicit values with in-range evidence. A missing value is not a disagreement.
+  const status = {closed: tr('已完成','Done'), blocked: tr('受阻','Blocked'), open: tr('待跟进','Open')};
+  const disputedTitles = new Set<string>();
+  for (const [title, group] of groups) {
+    const differs = (field: 'owner' | 'due' | 'status') =>
+      new Set(group.map(({action}) => normalize(action[field] ?? '')).filter(Boolean)).size > 1;
+    const disputed = differs('status') || differs('owner') || differs('due');
+    if (disputed) disputedTitles.add(title);
+    for (const {action, refs} of group) {
+      const details = [action.title, disputed && status[action.status],
+        action.owner || tr('负责人待确认','Owner unconfirmed'), action.due,
+        action.status === 'blocked' && action.reason].filter(Boolean).join(' · ');
+      const section = action.status === 'closed' ? 'progress' : action.status === 'blocked' ? 'blockers' : 'next';
+      add(disputed ? 'conflicts' : section, details, refs);
+    }
   }
   for (const item of items) {
     const label = edition.labels[item.key];
     const refs = item.sources.filter(id => dates.has(id));
     if (label === 'current') add('decisions', item.text, refs);
     if (label === 'conflicting') add('conflicts', item.text, refs);
-    if (label === 'open') add('next', item.text, [...open.get(item.key)!]
-      .filter(id => edition.openSources[item.key]?.includes(id)));
+    if (label === 'open') {
+      const remaining = [...open.get(item.key)!].filter(id => edition.openSources[item.key]?.includes(id));
+      add(disputedTitles.has(normalize(item.text)) ? 'conflicts' : 'next', item.text, remaining);
+    }
   }
   if (!used.size) return null;
   const blocks = [tr('项目报告','Project report') + ' · ' + title + '\n' + start + ' – ' + end];
