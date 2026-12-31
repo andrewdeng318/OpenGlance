@@ -1,3 +1,4 @@
+import { reportSheet } from './report-sheet';
 import { esc } from './dom';
 import type { Evidence } from './series-api';
 import { actionDraft, actionRows, seriesActions, type ActionBoard, type ActionFields, type SeriesAction } from './series-actions';
@@ -24,7 +25,7 @@ export function mountActions(root: HTMLElement, board: ActionBoard, opts: Option
   root.classList.add('task-board');
   root.innerHTML = `<div class="task-toolbar"><div class="task-filters"></div>
     <input type="search" class="text-input" aria-label="${tr('筛选待办','Filter actions')}" placeholder="${tr('标题、负责人或 M#','Title, owner, M#')}">
-    ${button('add',tr('从笔记新建','From notes'))}${button('draft',tr('跟进草稿','Draft follow-up'))}</div>
+    ${button('add',tr('从笔记新建','From notes'))}${button('draft',tr('跟进草稿','Draft follow-up'))}${button('report',tr('项目报告','Project report'),'btn compact btn-primary')}</div>
     <div class="task-columns"><div class="task-list"></div><aside class="task-detail"></aside></div>`;
   const list = root.querySelector<HTMLElement>('.task-list')!;
   const detail = root.querySelector<HTMLElement>('.task-detail')!;
@@ -111,12 +112,13 @@ export function mountActions(root: HTMLElement, board: ActionBoard, opts: Option
     if (complete) complete.onclick=()=>{status.value=row?.status==='closed'?'open':'closed';reflect();form.requestSubmit();};
   }
 
-  async function draft() {
+  async function draft(report = false) {
     root.inert=true;
     try {
       const fresh=await seriesActions(id,data.revision);
       if (!root.isConnected) return;
       if (fresh.revision!==board.revision) throw new Error('stale');
+      if (report) return reportSheet(pop,sheet,title,data,fresh,tr);
       rows=actionRows(data,fresh,today);
     } catch {
       if (root.isConnected) sheet(tr('请刷新待办','Refresh actions'),
@@ -141,7 +143,7 @@ export function mountActions(root: HTMLElement, board: ActionBoard, opts: Option
   root.onclick=e=>{
     const key=(e.target as HTMLElement).closest<HTMLButtonElement>('[data-task]')?.dataset.task;
     if (key==='add') edit();
-    if (key==='draft') void draft();
+    if (key==='draft' || key==='report') void draft(key==='report');
     if (key?.startsWith('filter-')) { filter=Number(key.slice(7)); draw(); }
     if (key?.startsWith('pick-')) edit(rows.find(r=>r.id===key.slice(5)));
   };

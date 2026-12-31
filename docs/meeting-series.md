@@ -114,3 +114,11 @@ Preparing another meeting in the project selects the headings by default. Unchec
 Use **Save & End**, then **Update series brief** in the saved record. Wait for current notes, review the suggested changes and approve the next brief. Until approval, newly linked notes stay out of the earlier brief. If a source is edited, removed or moved, the affected brief may need fresh approval.
 
 A series stores its membership, names, optional meeting titles and review decisions locally. Deleting a series leaves the original meetings and their notes intact. Live-only meetings cannot be linked.
+
+## Project reports
+
+Choose a series and open **Actions → Project report**. Choose today, Monday through today, or an inclusive custom date range. Dates use the meeting start in the local time zone. The draft cites meeting numbers and dates in the current series. Only approved notes in the range can supply evidence. Unverified or deferred mentions stay out.
+
+The report shows decisions, completed commitments, blockers, next steps and disputed updates. For linked actions it shows the current saved status, owner and due date, even for historical ranges. A completion is associated with the source meetings, not a measured completion date. Repeated mentions of a tracked commitment share a line. Mark disagreements in the brief before approval to flag them in the report.
+
+Edit the plain text before copying. Regenerating replaces your edits. Closing discards the draft. Reports never update the approved brief, invoke a model, email anyone or publish automatically.

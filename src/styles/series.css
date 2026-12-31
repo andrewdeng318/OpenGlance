@@ -289,3 +289,10 @@ dialog [role=alert]:not(:empty) { color: var(--warn-text); padding: 8px 16px; }
 .es-source [data-pin], .es-source [data-exclude] { color: var(--accent-text); padding-inline: 4px; min-height: 24px; }
 .es-results .es-excluded label { color: var(--text-muted); text-decoration: line-through; }
 .es-tools { flex-wrap: wrap; }
+
+dialog:has(#report-text) { width: min(690px, 92vw); }
+.report-range, .report-summary { justify-content: space-between; }
+.report-range input { width: auto; padding: 4px 6px; }
+.report-summary { background: var(--bg-subtle); margin: 10px 0; padding: 6px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); }
+#report-text { display: block; resize: vertical; height: min(42vh, 370px); line-height: 1.6; font-family: ui-monospace, monospace; }
+.report-private { margin-right: auto; color: var(--text-secondary); font-size: 12px; }
