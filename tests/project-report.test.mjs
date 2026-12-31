@@ -116,3 +116,27 @@ test('a new blocker appears on its own day with prior evidence, even before its 
   delete job.blockedOn;
   assert.equal(day('2026-12-30'), null);
 });
+
+test('current reports carry overdue commitments until resolved and preserve earlier citations', () => {
+  const {data, board} = project('North');
+  const today = '2026-12-30';
+  const {job, done} = board.actions;
+  job.due = done.due = '2026-12-28';
+  board.approved.deferred.job = ['North0'];
+  board.actions.later = {...job, title:'Send agenda', status:'open', keys:['later'],
+    coveredSources:{later:['North1']}};
+  const generate = (start, end, tr = en) => projectReport('North', data, board, start, end, tr, today);
+  const report = generate(today, today);
+  assert.ok(report);
+  assert.equal(report.count, 1);
+  assert.match(report.text, /Blockers\n- North job · Kai · 2026-12-28 · Overdue · Waiting for samples \[M2 · 2026-12-28\]/);
+  assert.match(report.text, /Next steps\n- Send agenda · Kai · 2026-12-28 · Overdue \[M2 · 2026-12-28\]/);
+  assert.doesNotMatch(report.text, /North done|North plan|M1|M3|M4/);
+  assert.equal(generate('2026-12-29', '2026-12-29'), null);
+  const week = generate('2026-12-28', today, zh => zh);
+  assert.equal(week.text.match(/North job/g).length, 1);
+  assert.match(week.text, /已逾期/);
+  job.due = today;
+  board.actions.later.needsRelink = true;
+  assert.doesNotMatch(generate(today, today).text, /Overdue|Send agenda/);
+});

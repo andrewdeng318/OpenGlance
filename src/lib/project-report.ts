@@ -12,7 +12,7 @@ export function weekStart(date: Date) {
 }
 
 export function projectReport(title: string, data: Evidence, board: ActionBoard,
-  start: string, end: string, tr: (zh: string, en: string) => string) {
+  start: string, end: string, tr: (zh: string, en: string) => string, today = localDay(new Date())) {
   const edition = board.approved;
   if (!edition || data.revision !== board.evidenceRevision || !start || !end || start > end) return null;
   const dates = new Map<string, string>();
@@ -43,7 +43,7 @@ export function projectReport(title: string, data: Evidence, board: ActionBoard,
   const items = approvedItems(data.items, edition);
   const open = new Map(items.filter(item => edition.labels[item.key] === 'open')
     .map(item => [item.key, new Set(item.sources.filter(id => dates.has(id)))]));
-  const groups = new Map<string, {action: TrackedAction; refs: string[]}[]>();
+  const groups = new Map<string, {action: TrackedAction; refs: string[]; overdue: boolean}[]>();
   for (const action of Object.values(board.actions)) {
     if (action.needsRelink || !action.keys.every(key => open.has(key))) continue;
     // A later blocker must not backdate its reason. Keep the approved note available.
@@ -51,14 +51,15 @@ export function projectReport(title: string, data: Evidence, board: ActionBoard,
     if (blocked && blocked > end) continue;
     const completed = action.status === 'closed' && action.completedOn;
     const due = action.status !== 'closed' && action.due && includesDay(action.due);
-    // A status change or deadline can fall on a day with no meeting.
-    const carry = due || (blocked && includesDay(blocked));
+    // Only a report ending today carries unresolved work past its original deadline.
+    const overdue = end === today && action.status !== 'closed' && !!action.due && action.due < today;
+    const carry = overdue || due || (blocked && includesDay(blocked));
     const refs = action.keys.flatMap(key => (action.coveredSources[key] ?? [])
       .filter(id => open.get(key)!.delete(id) && (completed ? includesDay(completed) : carry || inRange.has(id))));
     if (!refs.length) continue;
     const title = normalize(action.title);
     const group = groups.get(title) ?? [];
-    group.push({action, refs});
+    group.push({action, refs, overdue});
     groups.set(title, group);
   }
 
@@ -70,9 +71,9 @@ export function projectReport(title: string, data: Evidence, board: ActionBoard,
       new Set(group.map(({action}) => normalize(action[field] ?? '')).filter(Boolean)).size > 1;
     const disputed = differs('status') || differs('owner') || differs('due');
     if (disputed) disputedTitles.add(title);
-    for (const {action, refs} of group) {
+    for (const {action, refs, overdue} of group) {
       const details = [action.title, disputed && status[action.status],
-        action.owner || tr('负责人待确认','Owner unconfirmed'), action.due,
+        action.owner || tr('负责人待确认','Owner unconfirmed'), action.due, overdue && tr('已逾期','Overdue'),
         action.status === 'closed' && action.completedOn && tr('标记完成于 ', 'Marked done ') + action.completedOn,
         action.status === 'blocked' && action.blockedOn && tr('标记受阻于 ', 'Marked blocked ') + action.blockedOn,
         action.status === 'blocked' && action.reason].filter(Boolean).join(' · ');
