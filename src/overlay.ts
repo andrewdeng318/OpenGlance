@@ -5,7 +5,7 @@ import { api, type CaptionMode, type Suggestion } from './lib/api';
 import { editMaterials, syncMaterials } from './lib/live-materials';
 import { formatSpeakerLabel, openSpeakerDialog } from './lib/speakers';
 import { applyAppearance, esc, renderSafeMarkdown } from './lib/dom';
-import { formatAnswerError, formatArchiveOutcome, getDict } from './lib/i18n';
+import { formatAnswerError, formatArchiveOutcome, getDict, isMeetingHelp, meetingHelp } from './lib/i18n';
 import { annotate } from './lib/annotations';
 import { questionVoice } from './lib/dictation';
 import { ICON, logoSvg } from './lib/icons';
@@ -317,6 +317,7 @@ function applyScrollIntent(
 
 let cueEpoch=0;
 let cueMessage='';
+let cueHelp=false;
 type CueList = Awaited<ReturnType<typeof api.liveCues>>;
 let cueView: { tasks:boolean; rows:CueList; epoch:number } | undefined;
 
@@ -324,6 +325,7 @@ function clearCues() {
   ++cueEpoch;
   cueView=undefined;
   cueMessage='';
+  cueHelp=false;
 }
 
 const HINT_SNOOZE_MS = 5 * 60 * 1000;
@@ -727,6 +729,7 @@ function liveTools(pane:HTMLElement, snap:AppSnapshot) {
 }
 
 function answerViewKey(): string {
+  if (cueHelp) return 'help:'+cueEpoch;
   if (cueView) return 'cue:'+cueView.epoch;
   if (hintViewOpen && hintEnabled) return 'hints:active';
   if (state.aiStatus === 'streaming') return `stream:${state.activeRequestId ?? ''}`;
@@ -1095,6 +1098,15 @@ function renderAnswerContent(pane: HTMLElement): void {
   const isBusy = state.aiStatus === 'queued' || state.aiStatus === 'streaming';
 
   pane.textContent = '';
+
+  if (cueHelp && !isBusy && !state.pendingSnapshot) {
+    const help = document.createElement('div');
+    help.className = 'meeting-text';
+    help.setAttribute('role','status');
+    help.textContent = meetingHelp(state.snapshot.settings.language, true);
+    pane.append(help);
+    return;
+  }
 
   if (!isBusy && !state.pendingSnapshot && ['active','paused'].includes(state.snapshot.sessionPhase)) {
     liveTools(pane,state.snapshot);
@@ -1763,10 +1775,17 @@ function render(): void {
     const input = document.getElementById('ov-ask-input') as HTMLInputElement | null;
     const question = input?.value.trim() ?? '';
     if (!question || isBusy || isSaving || state.pendingSnapshot || state.snapshot?.sessionId !== snap.sessionId) return;
+    const wasHelp = cueHelp;
     clearCues();
     hintViewOpen = false;
     state.questionDraft = '';
     if (input) input.value = '';
+    if (isMeetingHelp(question)) {
+      cueHelp = !wasHelp;
+      renderAnswerBody();
+      input?.focus();
+      return;
+    }
     state.streamingError = null;
     try {
       await api.askQuestion(question, state.includeTranscript, snap.questionScope);

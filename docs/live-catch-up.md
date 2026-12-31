@@ -43,6 +43,12 @@ Each time is a wall-clock offset from meeting start, including pauses. The label
 
 Results stay in the answer history during the meeting. Archiving or checkpointing a transcript lookup requires both transcript and answer saving, even if you pin it. Later reviews use the original speech under its own transcript setting and omit duplicate lookup quotes. Existing saved copies are unaffected by later changes to your settings.
 
+## Find local commands
+
+Type `/help` or `/帮助` in the question field during a call or while paused. Type it again to return to the previous answer. Help displays examples on this device without searching the meeting, contacting a model or saving a question.
+
+Try one command at a time. For a local review of the last five minutes, enable **Transcript** and use `/wrapup last:5m`. The separate [model recap](#catch-up-command) uses `/catchup 5` and can send speech to the configured provider. [Saved meetings](guide.md#search-this-transcript) have their own command list.
+
 ## Catch up locally
 
 Use `/wrapup last:5m` or `/收尾 最近5分钟` to check the past five minutes on this device. The result groups time-stamped quotes about possible decisions, commitments, requests, risks and unanswered questions. For the three latest excerpts regardless of category, use `/recall last:5m`. Neither command contacts the configured model. The separate [catch-up command](#catch-up-command) uses that model to write a summary.

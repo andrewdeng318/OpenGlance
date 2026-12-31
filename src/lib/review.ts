@@ -1,13 +1,13 @@
 import { api } from './api';
 import { exportRecap } from './notion-export';
 import { esc } from './dom';
-import { getDict } from './i18n';
+import { getDict, isMeetingHelp, meetingHelp } from './i18n';
 import type { AppSnapshot, Language, ReviewAction, ReviewScope, SavedDetail } from './types';
 
 const messages = {
   zh: {
     title: 'AI 会议纪要', make: '生成纪要', redo: '重新生成', edit: '编辑', save: '保存修改',
-    draft: '纪要转为上下文草稿', edited: '已编辑', follow: '追问这场会议', question: '例如，周五前需要确认哪些事？',
+    draft: '纪要转为上下文草稿', edited: '已编辑', follow: '追问这场会议', question: '例如，周五前需要确认哪些事？输入 /帮助 查本机指令。',
     scope: '依据', summary: '仅纪要', transcript: '仅转写', all: '转写、问答与截图观察', local: '本机', cloud: '云端',
     info: '纪要与追问仅保存在本机，不写入镜像目录。', send: '本次发送', confirm: '确认发送', replace: '将替换当前纪要，保留原始记录和追问。',
     privacy: '只发送以下文字和本次问题，不包含图片、音频或其他会议。服务商可能计费。', overwrite: '确认重新生成',
@@ -26,7 +26,7 @@ const messages = {
   },
   en: {
     title: 'AI meeting notes', make: 'Generate notes', redo: 'Regenerate', edit: 'Edit', save: 'Save edits',
-    draft: 'Draft context from notes', edited: 'Edited', follow: 'Ask about this meeting', question: 'What do we need to confirm before Friday?',
+    draft: 'Draft context from notes', edited: 'Edited', follow: 'Ask about this meeting', question: 'What needs attention by Friday? Type /help for local searches.',
     scope: 'Use', summary: 'Notes only', transcript: 'Transcript only', all: 'Transcript, Q&A and observations', local: 'Local', cloud: 'Cloud',
     info: 'Notes and follow-ups stay in the local archive, outside the mirror folder.', send: 'Send once', confirm: 'Confirm and send', replace: 'This replaces the notes and keeps the original record and follow-ups.',
     privacy: 'Only the selected text and current question will be sent. No images, audio or other meetings. Provider charges may apply.', overwrite: 'Confirm regeneration',
@@ -80,6 +80,7 @@ export class ReviewPanel {
   edit: string | null = null;
   scope: ReviewScope;
   private error = '';
+  private showHelp = false;
   private pending: { key: string; action: ReviewAction } | null = null;
   private job: { id: string; kind: ReviewAction['kind'] } | null = null;
 
@@ -147,6 +148,13 @@ export class ReviewPanel {
       return;
     }
     this.error = '';
+    this.showHelp = action === 'review-ask' && isMeetingHelp(this.question);
+    if (this.showHelp) {
+      this.question = '';
+      this.refresh();
+      document.getElementById('review-question')?.focus();
+      return;
+    }
     if (action === 'review-notion' && this.detail.review?.summary && !this.pending && this.edit === null) {
       return exportRecap(this.id,this.detail.fingerprint,this.detail.review.revision,this.snapshot().settings.language==='zh');
     }
@@ -232,6 +240,7 @@ export class ReviewPanel {
       <textarea id="review-question" class="textarea" maxlength="1500" rows="2" aria-label="${esc(m.follow)}" placeholder="${esc(m.question)}" ${blocked ? 'disabled' : ''}>${esc(this.question)}</textarea>
       <div class="card-header"><span class="muted-small">${esc(dest.isCloud ? m.cloud : m.local)} · ${esc(dest.model)}</span>
         ${button('ask',d.ovSend,true,blocked)}</div>
+      ${this.showHelp && !blocked ? `<div class="meeting-text" role="status">${esc(meetingHelp(lang, false))}</div>` : ''}
       ${asking ? notice : ''}
     </section>`;
   }

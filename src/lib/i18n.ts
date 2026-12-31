@@ -246,7 +246,7 @@ export const I18N = {
     ovDone: 'Completed',
     ovCancelled: 'Cancelled — partial answer kept',
     ovFailed: 'Request failed',
-    ovAskPlaceholder: 'Ask a follow-up…',
+    ovAskPlaceholder: 'Ask or type /help',
     ovIncludeTx: 'Include transcript',
     ovSend: 'Send',
     ovStopGen: 'Stop',
@@ -602,7 +602,7 @@ export const I18N = {
     ovDone: '已完成',
     ovCancelled: '已取消（已保留部分回答）',
     ovFailed: '请求失败',
-    ovAskPlaceholder: '输入问题，回车发送…',
+    ovAskPlaceholder: '提问或输入 /帮助',
     ovIncludeTx: '附带转写上下文',
     ovSend: '发送',
     ovStopGen: '停止',
@@ -714,6 +714,37 @@ export const I18N = {
     ovGrounded: (title: string) => `已引用 · ${title}`,
   },
 } as const;
+
+export function isMeetingHelp(text: string): boolean {
+  return /^[／/](?:help|帮助)(?:$|[\s:：])/i.test(text.trim());
+}
+
+export function meetingHelp(lang: Language, live: boolean): string {
+  const zh = lang === 'zh';
+  const lines = zh ? [
+    live ? '本机检索 · 勾选「附带转写」' : '本机检索 · 开启转写保存，选择「仅转写」',
+    '/收尾 最近5分钟  查看决定、承诺、请求、风险和漏答',
+    '/查发言 @小林：试点  按已确认姓名和话题查原话',
+    '/发言人 预算  查看谁谈过预算',
+    '每次输入一条指令',
+    '/查问题  /查问答  /查漏答  /查请求',
+    '/查决定  /查承诺  /查风险',
+  ] : [
+    live ? 'Local search · Enable Transcript' : 'Local search · Save transcripts and choose Transcript only',
+    '/wrapup last:5m  Review the last five minutes',
+    '/recall @Sam: pilot  Filter by confirmed speaker and topic',
+    '/speakers budget  Find who discussed the budget',
+    'Use one command at a time',
+    '/questions  /replies  /unanswered  /requests',
+    '/decisions  /promises  /risks',
+  ];
+  if (live) lines.push(
+    zh ? '/查资料 试点  在本机查找已附资料' : '/find pilot  Search attached material locally',
+    zh ? '/catchup 5  使用已配置的模型回顾，可能发送到云端' : '/catchup 5  Use the configured model, which may be in the cloud',
+    zh ? '再次输入 /帮助 返回' : 'Type /help again to go back',
+  );
+  return lines.join('\n');
+}
 
 export function getDict(lang: Language) {
   return I18N[lang] ?? I18N.en;

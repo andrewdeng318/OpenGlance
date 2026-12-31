@@ -386,6 +386,32 @@ test('hosted text presets do not inherit model IDs, speech settings or consent',
   assert.equal(settings.cloudModel, 'deepseek-flash');
 });
 
+test('meeting help stays in the question field without an API call or saved follow-up', async () => {
+  const {open,sent,detail} = fixture();
+  const panel = open();
+  for (const command of ['/HELP', '／帮助', '/help last:5m']) {
+    panel.question = command;
+    await panel.click('review-ask');
+    assert.equal(sent.length,0);
+    assert.equal(detail.review.followups.length,0);
+    assert.equal(panel.question,'');
+    const en = panel.html('en');
+    assert.match(en,/\/wrapup last:5m/);
+    assert.match(en,/\/recall @Sam: pilot/);
+    assert.doesNotMatch(en,/review-confirm|\/find|\/catchup/);
+    assert.match(panel.html('zh'),/\/收尾 最近5分钟/);
+  }
+  assert.equal(i18n.isMeetingHelp('/helpdesk'),false);
+  assert.match(i18n.meetingHelp('en',true),/\/find/);
+  assert.match(i18n.meetingHelp('zh',true),/\/catchup 5/);
+  panel.question = 'What did we agree?';
+  await panel.click('review-ask');
+  assert.equal(sent.length,0);
+  assert.match(panel.html('en'),/id="review-confirm"/);
+  assert.doesNotMatch(panel.html('en'),/\/wrapup last:5m/);
+  await panel.click('review-cancel');
+});
+
 test('calendar brief UI keeps attendees local and requires explicit choice on ambiguity', () => {
   const read = rel => readFileSync(new URL('../' + rel, import.meta.url), 'utf8');
   const meetingSrc = read('src/lib/meeting.ts');

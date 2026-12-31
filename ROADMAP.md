@@ -22,6 +22,8 @@ Try a call with synthetic audio on a Mac. Can you record both sides without shar
 
 [#180](https://github.com/andrewdeng318/OpenGlance/issues/180) · [Find who spoke about a topic](docs/live-catch-up.md#find-who-spoke-about-a-topic) in the current call or [one saved transcript](docs/guide.md#search-this-transcript). Group matching turns by confirmed label and check a recent quote for each.
 
+[#194](https://github.com/andrewdeng318/OpenGlance/issues/194) · [Find local commands](docs/live-catch-up.md#find-local-commands) with `/help` or `/帮助` in a live, paused or saved meeting. Read examples without sending or saving a question.
+
 [#191](https://github.com/andrewdeng318/OpenGlance/issues/191) · [Catch up locally](docs/live-catch-up.md#catch-up-locally) on the last few minutes of a call or [review the closing discussion](docs/guide.md#search-this-transcript) in a saved meeting. Use `/wrapup last:5m` for time-stamped quotes without a model.
 
 [#189](https://github.com/andrewdeng318/OpenGlance/issues/189) · [Find spoken follow-up requests](docs/live-catch-up.md#find-follow-up-requests) by speaker or topic during a call or [in a saved transcript](docs/guide.md#search-this-transcript). Keep them separate from offers to do the work.

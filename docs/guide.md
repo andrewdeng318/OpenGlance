@@ -108,6 +108,8 @@ Closing a window hides it. Use the Dock icon to return to the meeting or prefere
 
 ### Search this transcript
 
+Type `/help` or `/帮助` in the follow-up field to [find local commands](live-catch-up.md#find-local-commands) for this saved meeting. Help adds no follow-up, makes no model request and leaves your sharing choices unchanged. With a saved transcript, choose **Transcript only** and enter one search at a time.
+
 For the closing discussion, try `/wrapup last:5m` or `/收尾 最近5分钟`. [Recent transcript searches](live-catch-up.md#catch-up-locally) count back from the last saved nonempty turn, even when you reopen the meeting days later. Use `/recall last:10m @Sam: pilot` for a speaker and topic. The original turn numbers stay the same. Markdown uses the printed UTC clock to the nearest second and treats a backward jump of more than twelve hours as midnight.
 
 Use `/speakers` or `/发言人 预算` to [find who spoke about a topic](live-catch-up.md#find-who-spoke-about-a-topic) without knowing a name first. Select a transcript scope. This checks the saved transcript in this meeting and shows each matching confirmed label with a turn count and the last matching reference. Check the numbered turn in JSON or the timestamped line in Markdown. Earlier searches, other meetings and model suggestions stay out.
