@@ -2,6 +2,8 @@ import { esc } from './dom';
 import type { Evidence } from './series-api';
 import { actionDraft, actionRows, seriesActions, type ActionBoard, type ActionFields, type SeriesAction } from './series-actions';
 
+import { githubSheet } from './github-sheet';
+
 interface Options {
   id: string; title: string; zh: boolean; data: Evidence;
   tr: (zh: string, en: string) => string;
@@ -68,7 +70,7 @@ export function mountActions(root: HTMLElement, board: ActionBoard, opts: Option
           E${item.number} · ${esc(item.text)}</label><div>${item.sources.map(cite).join(' ')}</div></div>`).join('')}
       </details>${row?.needsRelink?`<label><input name="repair" type="checkbox" required> ${tr('已核对来源变更','Source changes reviewed')}</label>`:''}
       ${row?.refs.map(ref=>`<button type="button" class="es-link" data-do="cite:${esc(ref.sessionId)}">M${ref.number} · ${heading(ref.sessionId)}</button>`).join('')??''}
-      <footer><div role="status"></div><button class="btn btn-primary compact">${tr('保存待办','Save action')}</button></footer>
+      <footer>${row && !row.needsRelink ? button('github',row.github?.number ? 'GitHub #'+row.github.number : 'GitHub'):''}<div role="status"></div><button class="btn btn-primary compact">${tr('保存待办','Save action')}</button></footer>
       </form>`;
     detail.scrollTop=0;
     const form = detail.querySelector('form')!;
@@ -107,6 +109,17 @@ export function mountActions(root: HTMLElement, board: ActionBoard, opts: Option
         notice.textContent=String(err)==='duplicate'?tr('来源已关联其他待办','Evidence already tracked'):tr('未保存，请检查来源或刷新','Check sources and reload');
       } finally {root.inert=false;}
     };
+    const github=form.querySelector<HTMLButtonElement>('[data-task=github]');
+    if (github && row) {
+      form.addEventListener('input',()=>{github.disabled=true;notice.textContent=tr('请先保存','Save changes first');});
+      github.onclick=()=>githubSheet(pop,sheet,tr,id,board,row,next=>{
+        if (!root.isConnected) return;
+        board=next;
+        updated(next);
+        rows=actionRows(data,board,today);
+        edit(rows.find(r=>r.id===row.id));
+      });
+    }
     const complete = form.querySelector<HTMLButtonElement>('[data-task=complete]');
     if (complete) complete.onclick=()=>{status.value=row?.status==='closed'?'open':'closed';reflect();form.requestSubmit();};
   }

@@ -65,6 +65,18 @@ In **Actions → From notes**, select the mentions of one commitment across meet
 
 Classify the source notes as open work and approve the brief to carry them forward. Open and blocked mentions stay in the next meeting. Marking an action **Done** removes its linked mentions from the brief, agenda and follow-up picker. Reopen the action to restore them. Existing notes and decisions stay intact. If a new meeting repeats the same request, it can appear again once you approve that meeting's notes. Repair missing links before relying on an action to close related work.
 
+## Link an action to GitHub
+
+Save the action and verify its sources. Select **GitHub** in the action footer. Check the destination repository and visibility, title, owner, due date and random recovery reference. Only the saved title and displayed body are submitted. Edit sensitive text in the saved action first. Owner and date are plain text, with no assignment or notification settings changed by OpenGlance. Normal GitHub notifications may still apply.
+
+Use a [fine-grained token](https://docs.github.com/en/rest/issues/issues) for just the intended repository. Creating requires Issues write access. Refresh needs Issues read access. The token is cleared after use and never stored with the project. Confirm once to create an issue on github.com. The link remains with the local action. Deleting a local record does not delete anything on GitHub.
+
+Refresh reads completion status only. A difference offers **Keep local** or **Adopt GitHub status**. Adopting updates only the local action, and closing a blocked action clears its local blocker. Refresh before adopting to check for recent changes. No background sync runs.
+
+If the result is unknown, search the indicated repository for the displayed reference and enter the matching issue number to recover the link. The app checks the reference before linking. If no issue is found, the action stays pending to avoid an accidental duplicate. Do not recreate the action to retry.
+
+For Jira or Asana, a future connector would use the same reviewed action fields, provider-specific project and task identifiers, a scoped grant and a durable reference before sending. It must verify the destination and recover uncertain results before permitting another write. Neither provider is enabled.
+
 ## Recurring materials
 
 Open **Meeting series → Materials → Link from library**. Review a context pack and link it to this series. When preparing a meeting, the approved brief and current linked packs are selected together. Uncheck individual packs for this meeting, or choose **Link only** to skip the brief, recurring packs and glossary. Additional packs selected under **Meeting materials** apply only to this meeting.

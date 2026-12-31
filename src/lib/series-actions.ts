@@ -15,6 +15,7 @@ export interface TrackedAction extends ActionFields {
   sessions: string[];
   coveredSources: Record<string, string[]>;
   needsRelink: boolean;
+  github?: {repo:string; reference:string; number:number|null; closed:boolean|null} | null;
 }
 
 export interface ActionBoard {

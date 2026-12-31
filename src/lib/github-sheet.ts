@@ -1,0 +1,81 @@
+import { invoke } from '@tauri-apps/api/core';
+import { esc } from './dom';
+import { seriesActions, type ActionBoard, type SeriesAction } from './series-actions';
+
+type Translate = (cn:string,en:string)=>string;
+
+export function githubSheet(pop: HTMLDialogElement, sheet: (title:string,body:string)=>void, tr:Translate,
+  seriesId:string, board:ActionBoard, row:SeriesAction, update:(board:ActionBoard)=>void) {
+  const link = row.github;
+  const reference = link?.reference ?? crypto.randomUUID();
+  const body = `Owner: ${row.owner ?? '—'}\nDue: ${row.due ?? '—'}\nOpenGlance: ${reference}`;
+  const conflict = link?.closed != null && link.closed !== (row.status === 'closed');
+  const url = link?.number ? `https://github.com/${link.repo}/issues/${link.number}` : '';
+  const status = row.status === 'closed' ? tr('已完成','Done') : row.status === 'blocked' ? tr('受阻','Blocked') : tr('待跟进','Open');
+  const errors:Record<string,string> = {
+    repo:tr('请填写 owner/repo。','Enter owner/repo.'),
+    rejected:tr('GitHub 拒绝请求，请检查仓库及授权。','GitHub rejected the request. Check the repository and permissions.'),
+    permission:tr('请输入精细授权令牌。','Enter a fine-grained personal access token.'),
+    sensitive:tr('标题或负责人可能包含密钥，请先修改待办。','Remove possible credentials from the action before sharing.'),
+    mismatch:tr('无法核对 Issue 与待办标记。','The issue did not match the saved reference.'),
+    network:tr('无法确认结果，请核实 GitHub 记录。','Result unknown. Check the issue on GitHub.'),
+    busy:tr('请等待其他导出完成。','Wait for the other export to finish.'),
+  };
+  sheet('GitHub Issue', `<div class="github-sheet">
+    <label>${tr('目标仓库','Destination')} (owner/repo)
+      <input class="text-input" id="gh-repo" placeholder="owner/repo" value="${esc(link?.repo ?? '')}" ${link?'readonly':''}></label>
+    <label>${tr('已保存标题','Saved title')}<strong>${esc(row.title)}</strong></label>
+    ${!link ? `<span>${tr('正文预览 · 仅发送标题、负责人、日期和随机标记，不包含转写或笔记。','Body preview · Only the title, owner, date and random reference are shared. No transcript or notes.')}</span>
+      <pre>${esc(body)}</pre>` : url ? `
+      <label>${tr('已关联 Issue','Linked issue')}<input class="text-input" readonly value="${esc(url)}" id="gh-url"></label>
+      <div class="task-pair"><strong>${tr('本地','Local')} · ${status}</strong><strong>GitHub · ${link.closed?'Closed':'Open'}</strong></div>
+      ${conflict?`<div class="notice-bar">${tr('状态冲突。刷新不会覆盖本地待办。','Status conflict. Refresh never overwrites this action.')}
+        <button class="btn compact" data-do="dismiss">${tr('保留本地','Keep local')}</button>
+        <button class="btn compact" id="gh-adopt">${tr('采纳远端状态','Adopt GitHub status')}</button></div>`:''}`
+      : `<div class="notice-bar">${tr('创建结果待核实。请在仓库搜索以下标记，然后输入 Issue 编号。不会重复创建。','Creation unconfirmed. Search the repository for this reference and enter the issue number. No second issue will be created.')}<strong>${esc(reference)}</strong></div>
+        <label>${tr('核对 Issue 编号','Verify issue number')}<input class="text-input" id="gh-number" type="number" min="1"></label>`}
+    <label>${tr('一次性精细授权令牌','One-time fine-grained token')} · Issues ${link?'Read':'Read & Write'}
+      <input class="text-input" type="password" id="gh-token" autocomplete="off" spellcheck="false"></label>
+    </div>`);
+  const repo = pop.querySelector<HTMLInputElement>('#gh-repo')!;
+  const token = pop.querySelector<HTMLInputElement>('#gh-token')!;
+  const notice = pop.querySelector<HTMLElement>('[role=alert]')!;
+  const submit = pop.querySelector('.modal-foot')!.appendChild(document.createElement('button'));
+  submit.className='btn btn-primary';
+  submit.textContent=link ? tr('刷新状态','Refresh status') : tr('确认创建 GitHub Issue','Confirm and create GitHub issue');
+  pop.addEventListener('close',()=>{token.value='';},{once:true});
+  const address = pop.querySelector<HTMLInputElement>('#gh-url');
+  if (address) address.onclick=()=>address.select();
+  const adopt = pop.querySelector<HTMLButtonElement>('#gh-adopt');
+  if (adopt) adopt.onclick=async()=>{
+    pop.inert=true;
+    try {
+      const fields = {title:row.title,owner:row.owner,due:row.due,reason:null,status:link?.closed?'closed' as const:'open' as const};
+      const next=await seriesActions(seriesId,board.evidenceRevision,board.revision,{kind:'put',id:row.id,fields,keys:row.keys});
+      update(next);
+      if (adopt.isConnected) pop.close();
+    } catch { notice.textContent=tr('请刷新后重试。','Reload the series and try again.'); }
+    finally {pop.inert=false;}
+  };
+  submit.onclick=async()=>{
+    const number=link?.number ?? Number(pop.querySelector<HTMLInputElement>('#gh-number')?.value);
+    if (link && (!Number.isSafeInteger(number) || number<1)) {notice.textContent=errors.mismatch;return;}
+    const request={seriesId,actionId:row.id,revision:board.revision,evidenceRevision:board.evidenceRevision,
+      repo:repo.value.trim(),token:token.value.trim(),operation:link?{kind:'refresh',number}:
+        {kind:'create',title:row.title,body,reference,confirmed:true}};
+    token.value='';
+    if (!request.token) {notice.textContent=errors.permission;return;}
+    pop.inert=true;
+    notice.textContent=tr('正在联系 GitHub…','Contacting GitHub…');
+    try {
+      const result=await invoke<{board:ActionBoard;error:string|null}>('github_issue',{request});
+      update(result.board);
+      if (!submit.isConnected || !pop.open) return;
+      const current=result.board.actions[row.id];
+      if (current?.github) githubSheet(pop,sheet,tr,seriesId,result.board,{...row,...current},update);
+      pop.querySelector<HTMLElement>('[role=alert]')!.textContent=result.error ? errors[result.error] ?? errors.network : '';
+    } catch (error) {
+      notice.textContent=errors[String(error)] ?? tr('待办或关联可能已变化，请重新打开系列。','Action or link may have changed. Reopen this series.');
+    } finally {pop.inert=false;}
+  };
+}

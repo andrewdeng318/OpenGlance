@@ -1,0 +1,425 @@
+//! One confirmed create per saved action. Unknown outcomes allow recovery by GET only.
+use super::{
+    AppHandle, AppState, Arc, Board, Deserialize, Path, Request, Serialize, State, Uuid,
+    WebviewWindow, archive, board, load, save,
+};
+use reqwest::{Client, redirect::Policy};
+use serde_json::{Value, json};
+use std::time::Duration;
+
+#[derive(Clone, Serialize, Deserialize, PartialEq)]
+pub(super) struct Link {
+    repo: String,
+    reference: Uuid,
+    number: Option<u64>,
+    closed: Option<bool>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncRequest {
+    series_id: Uuid,
+    action_id: Uuid,
+    revision: Uuid,
+    evidence_revision: String,
+    repo: String,
+    token: String,
+    operation: Operation,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+enum Operation {
+    Create {
+        confirmed: bool,
+        title: String,
+        body: String,
+        reference: Uuid,
+    },
+    Refresh {
+        number: u64,
+    },
+}
+
+#[derive(Serialize)]
+pub struct ResultView {
+    board: Board,
+    error: Option<String>,
+}
+
+fn validate(req: &SyncRequest) -> Result<(), String> {
+    let (owner, repo) = req.repo.split_once('/').ok_or("repo")?;
+    if owner.is_empty()
+        || owner.len() > 39
+        || repo.is_empty()
+        || repo.len() > 100
+        || matches!(repo, "." | "..")
+        || !owner
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || c == b'-')
+        || !repo
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"-_.".contains(&c))
+    {
+        return Err("repo".into());
+    }
+    if !req.token.starts_with("github_pat_")
+        || !(24..=512).contains(&req.token.len())
+        || !req
+            .token
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || c == b'_')
+        || req.repo.contains(&req.token)
+    {
+        return Err("permission".into());
+    }
+    Ok(())
+}
+
+impl SyncRequest {
+    fn read(&self, dir: &Path) -> Result<Board, String> {
+        board(
+            dir,
+            Request {
+                series_id: self.series_id,
+                evidence_revision: self.evidence_revision.clone(),
+                revision: None,
+                change: None,
+            },
+        )
+    }
+
+    fn persist(
+        &self,
+        dir: &Path,
+        expected: Option<&Link>,
+        next: Option<Link>,
+    ) -> Result<(), String> {
+        let mut lib = load(dir)?;
+        let task = lib
+            .actions
+            .get_mut(&self.series_id)
+            .and_then(|tasks| tasks.get_mut(&self.action_id))
+            .ok_or("stale")?;
+        if task.github.as_ref() != expected {
+            return Err("stale".into());
+        }
+        task.github = next;
+        save(dir, &mut lib)
+    }
+
+    fn prepare(&self, dir: &Path) -> Result<(Link, Option<Value>), String> {
+        validate(self)?;
+        let current = self.read(dir)?;
+        let row = current.actions.get(&self.action_id).ok_or("stale")?;
+        if current.revision != Some(self.revision) || row.needs_relink {
+            return Err("stale".into());
+        }
+        match (&self.operation, &row.github) {
+            (
+                Operation::Create {
+                    confirmed: true,
+                    title,
+                    body,
+                    reference,
+                },
+                None,
+            ) => {
+                let owner = row.fields.owner.as_deref().unwrap_or("—");
+                let due = row
+                    .fields
+                    .due
+                    .map(|date| date.to_string())
+                    .unwrap_or_else(|| "—".into());
+                let expected = format!("Owner: {owner}\nDue: {due}\nOpenGlance: {reference}");
+                if *title != row.fields.title || *body != expected {
+                    return Err("stale".into());
+                }
+                for field in [title.as_str(), owner] {
+                    if field.contains(&self.token)
+                        || field.contains("github_pat_")
+                        || crate::context::redact_secrets(field).1 > 0
+                    {
+                        return Err("sensitive".into());
+                    }
+                }
+                let pending = Link {
+                    repo: self.repo.clone(),
+                    reference: *reference,
+                    number: None,
+                    closed: None,
+                };
+                // A crash after dispatch must not make a second POST possible.
+                self.persist(dir, None, Some(pending.clone()))?;
+                Ok((pending, Some(json!({"title":title,"body":body}))))
+            }
+            (Operation::Refresh { number }, Some(link))
+                if link.repo == self.repo
+                    && *number > 0
+                    && link.number.is_none_or(|known| known == *number) =>
+            {
+                Ok((link.clone(), None))
+            }
+            _ => Err("stale".into()),
+        }
+    }
+}
+
+async fn send(
+    api: &str,
+    req: &SyncRequest,
+    link: &Link,
+    payload: Option<Value>,
+) -> Result<Link, String> {
+    let client = Client::builder()
+        .redirect(Policy::none())
+        .retry(reqwest::retry::never())
+        .timeout(Duration::from_secs(8))
+        .user_agent("OpenGlance")
+        .build()
+        .map_err(|_| "network")?;
+    let path = format!("{api}/repos/{}/issues", link.repo);
+    let (builder, expected, status) = match (&req.operation, payload) {
+        (Operation::Create { .. }, Some(body)) => (client.post(path).json(&body), None, 201),
+        (Operation::Refresh { number }, None) => {
+            (client.get(format!("{path}/{number}")), Some(*number), 200)
+        }
+        _ => return Err("stale".into()),
+    };
+    let mut response = builder
+        .bearer_auth(&req.token)
+        .header("Accept", "application/vnd.github+json")
+        .send()
+        .await
+        .map_err(|_| "network")?;
+    match response.status().as_u16() {
+        code if code == status => (),
+        400 | 401 | 403 | 404 | 410 | 422 => return Err("rejected".into()),
+        _ => return Err("network".into()),
+    }
+    let mut bytes = Vec::new();
+    while let Some(part) = response.chunk().await.map_err(|_| "network")? {
+        if bytes.len() + part.len() > 1_000_000 {
+            return Err("network".into());
+        }
+        bytes.extend_from_slice(&part);
+    }
+    let issue: Value = serde_json::from_slice(&bytes).map_err(|_| "network")?;
+    let number = issue["number"]
+        .as_u64()
+        .filter(|n| *n > 0)
+        .ok_or("network")?;
+    let url = format!("https://github.com/{}/issues/{number}", link.repo);
+    let marker = format!("OpenGlance: {}", link.reference);
+    if expected.is_some_and(|id| id != number)
+        || issue.get("pull_request").is_some()
+        || !issue["html_url"]
+            .as_str()
+            .is_some_and(|s| s.eq_ignore_ascii_case(&url))
+        || (link.number.is_none()
+            && !issue["body"]
+                .as_str()
+                .is_some_and(|s| s.lines().any(|line| line == marker)))
+    {
+        return Err("mismatch".into());
+    }
+    let closed = match issue["state"].as_str() {
+        Some("open") => false,
+        Some("closed") => true,
+        _ => return Err("network".into()),
+    };
+    Ok(Link {
+        number: Some(number),
+        closed: Some(closed),
+        ..link.clone()
+    })
+}
+
+#[tauri::command]
+pub async fn github_issue(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: State<'_, Arc<AppState>>,
+    request: SyncRequest,
+) -> Result<ResultView, String> {
+    crate::require_main_window(&window)?;
+    let dir = archive::sessions_dir(&app)?;
+    let _writer = crate::review::notion::WRITER
+        .try_lock()
+        .map_err(|_| "busy")?;
+    let (link, payload) = {
+        let _lock = state.archive_lock.lock().await;
+        if !state.inner.lock().await.settings.save_answers {
+            return Err("disabled".into());
+        }
+        request.prepare(&dir)?
+    };
+    let creating = payload.is_some();
+    let outcome = send("https://api.github.com", &request, &link, payload).await;
+    let _lock = state.archive_lock.lock().await;
+    let error = match outcome {
+        Ok(next) => {
+            request.persist(&dir, Some(&link), Some(next))?;
+            None
+        }
+        Err(reason) => {
+            if creating && reason == "rejected" {
+                request.persist(&dir, Some(&link), None)?;
+            }
+            Some(reason)
+        }
+    };
+    Ok(ResultView {
+        board: request.read(&dir)?,
+        error,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::series::{Change, actions, evidence, tests::add, update};
+    use std::{
+        fs,
+        io::{BufRead, BufReader, Read, Write},
+        net::TcpListener,
+    };
+
+    #[tokio::test]
+    async fn saved_action_posts_once_then_recovers_and_refreshes_without_overwriting() {
+        let dir = std::env::temp_dir().join(format!("tracker-{}", Uuid::new_v4()));
+        fs::create_dir(&dir).unwrap();
+        let lib = update(
+            &dir,
+            None,
+            Some(Change::Create {
+                name: "North".into(),
+            }),
+        )
+        .unwrap();
+        let series_id = *lib.series.keys().next().unwrap();
+        let session = add(&dir, 1, "- Private meeting evidence");
+        let lib = update(
+            &dir,
+            lib.revision,
+            Some(Change::Assign {
+                from: None,
+                to: Some(series_id),
+                sessions: [session].into(),
+            }),
+        )
+        .unwrap();
+        let data = evidence(&dir, series_id).unwrap();
+        let result = board(
+            &dir,
+            Request {
+                series_id,
+                evidence_revision: data.revision,
+                revision: lib.revision,
+                change: Some(actions::Change::Put {
+                    id: None,
+                    fields: actions::Fields {
+                        title: "Prepare demo".into(),
+                        status: actions::Status::Blocked,
+                        owner: Some("Kai".into()),
+                        reason: Some("Private blocker".into()),
+                        due: None,
+                    },
+                    keys: [data.items[0].key.clone()].into(),
+                    repair_sources: false,
+                }),
+            },
+        )
+        .unwrap();
+        let action_id = *result.actions.keys().next().unwrap();
+        let reference = Uuid::new_v4();
+        let body = format!("Owner: Kai\nDue: —\nOpenGlance: {reference}");
+        let mut req = SyncRequest {
+            series_id,
+            action_id,
+            revision: result.revision.unwrap(),
+            evidence_revision: result.evidence_revision,
+            repo: "demo/north".into(),
+            token: format!("github_pat_{}", Uuid::new_v4().simple()),
+            operation: Operation::Create {
+                confirmed: false,
+                title: "Prepare demo".into(),
+                body: body.clone(),
+                reference,
+            },
+        };
+        assert!(req.prepare(&dir).is_err());
+        if let Operation::Create { confirmed, .. } = &mut req.operation {
+            *confirmed = true;
+        }
+        let (pending, payload) = req.prepare(&dir).unwrap();
+        req.revision = load(&dir).unwrap().revision.unwrap();
+        assert!(req.prepare(&dir).is_err());
+        assert!(
+            !fs::read_to_string(dir.join(".meeting-series"))
+                .unwrap()
+                .contains(&req.token)
+        );
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let api = format!("http://{}", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            for i in 0..3 {
+                let (mut socket, _) = listener.accept().unwrap();
+                socket
+                    .set_read_timeout(Some(Duration::from_secs(3)))
+                    .unwrap();
+                let mut reader = BufReader::new(&socket);
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                assert!(line.starts_with(if i == 0 {
+                    "POST /repos/demo/north/issues "
+                } else {
+                    "GET /repos/demo/north/issues/42 "
+                }));
+                let mut size = 0;
+                loop {
+                    line.clear();
+                    if reader.read_line(&mut line).unwrap() == 0 || line == "\r\n" {
+                        break;
+                    }
+                    if let Some(len) = line.to_lowercase().strip_prefix("content-length: ") {
+                        size = len.trim().parse().unwrap();
+                    }
+                }
+                if i == 0 {
+                    let mut bytes = vec![0; size];
+                    reader.read_exact(&mut bytes).unwrap();
+                    assert_eq!(
+                        serde_json::from_slice::<Value>(&bytes).unwrap(),
+                        json!({"title":"Prepare demo","body":body})
+                    );
+                    // Simulate an accepted issue whose response never arrives.
+                    continue;
+                }
+                let reply=json!({"html_url":"https://github.com/demo/north/issues/42","number":42,"body":body,
+                    "state":if i==1{"open"}else{"closed"}}).to_string();
+                write!(
+                    socket,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    reply.len(),
+                    reply
+                )
+                .unwrap();
+            }
+        });
+        assert!(send(&api, &req, &pending, payload).await.is_err());
+        req.operation = Operation::Refresh { number: 42 };
+        for closed in [false, true] {
+            let (current, payload) = req.prepare(&dir).unwrap();
+            let link = send(&api, &req, &current, payload).await.unwrap();
+            req.persist(&dir, Some(&current), Some(link)).unwrap();
+            let board = req.read(&dir).unwrap();
+            let row = &board.actions[&action_id];
+            assert_eq!(row.github.as_ref().unwrap().closed, Some(closed));
+            assert!(row.fields.status == actions::Status::Blocked);
+            req.revision = board.revision.unwrap();
+        }
+        server.join().unwrap();
+        fs::remove_dir_all(dir).unwrap();
+    }
+}

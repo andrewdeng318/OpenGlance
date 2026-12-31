@@ -22,6 +22,10 @@ OpenGlance helps people follow a conversation, ask a question, and revisit a sav
 
 Place a 26px microphone between the question field and its existing controls. Use the same row in the overlay and both project composers, including the series shadow root. On start, replace the controls with an emerald listening indicator, elapsed seconds, Stop and Cancel. Show the live meeting label when sharing its input. Keep Cancel available while transcribing and bind Escape to this row first. An amber inline message returns the user to their unchanged draft on failure. Preserve the selection across overlay updates. Never send on Stop.
 
+## GitHub issue sheet
+
+Keep the saved action visible beneath a 565px series dialog. Use a read-only title, destination, exact body preview and one-use token input. Keep the only create action in the footer. Use text with the existing notice style for pending and conflicting states. Refresh is read-only. Adopting a status requires a separate button in both themes.
+
 ## Meeting setup
 
 Use a two-column chooser with a preset rail, explicit interview role, four behavior cards and a persistent action row. Present the input source, trigger, reply style and recap sections before capture. Keep the meeting-only system audio control separate from the saved device setting. Synthetic trials never activate the microphone or send a prompt. A new selection resets materials and cloud permission. The overlay preserves the active trigger and live-only indicator at narrow widths.
