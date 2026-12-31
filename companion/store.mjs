@@ -13,6 +13,8 @@ function requireValue(ok, status = 400, code = 'invalid') {
   if (!ok) throw new Fault(status, code);
 }
 
+export const isSelection = kind => ['meeting', 'project', 'note'].includes(kind);
+
 export function checkedText(text) {
   requireValue(typeof text === 'string' && text.trim() && Buffer.byteLength(text) <= 65536);
   requireValue(!/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u202a-\u202e\u2066-\u2069]/u.test(text));
@@ -83,7 +85,7 @@ export function openStore(path) {
     requireValue(typeof id === 'string' && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id));
     const note = get('SELECT * FROM notes WHERE id=?', id);
     if (!note && op === 'push' && revision === 0) {
-      requireValue(kind === 'meeting' || kind === 'project');
+      requireValue(isSelection(kind));
       run('INSERT INTO notes VALUES(?,?,?,1,?,?)', id, kind, account, checkedText(text), now);
       return synced({ id, revision: 1 });
     }

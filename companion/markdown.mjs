@@ -17,8 +17,17 @@ function read(path) {
   return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(readFileSync(path));
 }
 
-function folder(file) {
+function checkMarkdownPath(file) {
   check(typeof file === 'string' && /\.md$/i.test(file), 'choose-markdown-file');
+}
+
+export function readNote(file) {
+  checkMarkdownPath(file);
+  return checkedText(read(file));
+}
+
+function folder(file) {
+  checkMarkdownPath(file);
   return join(dirname(file), '.' + basename(file) + '.sync');
 }
 

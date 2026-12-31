@@ -2,8 +2,8 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { request } from 'node:https';
-import { checkout, status, sync } from './markdown.mjs';
-import { checkedText, Fault } from './store.mjs';
+import { checkout, readNote, status, sync } from './markdown.mjs';
+import { checkedText, Fault, isSelection } from './store.mjs';
 
 function check(ok, code = 'invalid') {
   if (!ok) throw new Fault(400, code);
@@ -22,7 +22,8 @@ function selection(kind, source) {
 }
 
 export function stage(kind, source) {
-  return { id: randomUUID(), revision: 0, ...selection(kind, source) };
+  const data = kind === 'note' ? { kind, text: readNote(source) } : selection(kind, source);
+  return { id: randomUUID(), revision: 0, ...data };
 }
 
 function writeNew(file, data) {
@@ -72,6 +73,7 @@ export async function run(client, args, confirmation, source) {
   if (op === 'refresh') {
     // The original selection binds a desktop source to one copy without sending its identifier.
     const { id, kind, sourceDigest } = JSON.parse(readFileSync(target, 'utf8'));
+    check(kind !== 'note', 'use-markdown-sync');
     const next = selection(kind, source);
     check(sourceDigest === next.sourceDigest, 'wrong-source');
     const { text } = next;
@@ -108,7 +110,7 @@ export async function run(client, args, confirmation, source) {
   } else if (op === 'push') {
     const local = JSON.parse(readFileSync(target, 'utf8'));
     const { id, kind, revision, text } = local;
-    check(kind === 'meeting' || kind === 'project');
+    check(isSelection(kind));
     check(Number.isSafeInteger(revision) && revision >= 0);
     if (revision > 0) {
       check(local.origin === origin && local.account === account, 'wrong-destination');
@@ -140,7 +142,10 @@ if (import.meta.main) {
   const args = process.argv.slice(2);
   try {
     if (args[0] === 'stage') {
-      writeNew(args[2], stage(args[1], JSON.parse(readFileSync(0, 'utf8'))));
+      const [, kind, target, note] = args;
+      check(args.length === (kind === 'note' ? 4 : 3), 'choose-one-source');
+      const source = kind === 'note' ? note : JSON.parse(readFileSync(0, 'utf8'));
+      writeNew(target, stage(kind, source));
     } else {
       const confirm = args.at(-1)?.startsWith('--confirm=') ? args.pop().slice(10) : null;
       const client = connect(process.env.OPENGLANCE_SYNC_URL, process.env.OPENGLANCE_SYNC_TOKEN);

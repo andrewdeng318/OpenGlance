@@ -48,7 +48,7 @@ Try a call with synthetic audio on a Mac. Can you record both sides without shar
 
 ## Context sharing
 
-[Selected sync #93](https://github.com/andrewdeng318/OpenGlance/issues/93) and [scoped roles #94](https://github.com/andrewdeng318/OpenGlance/issues/94) · An optional [command-line companion](companion/README.md) transfers chosen summaries and project briefs over HTTPS. Refresh an existing copy from the same approved source while keeping its audience. [Check selected files](companion/README.md#check-selected-notes) for local edits, incoming changes or conflicts without transferring their text. Edit a Markdown copy offline, review both versions on conflict, link it as a project source and revoke device or project access. No hosted service or automatic desktop sync.
+[Selected sync #93](https://github.com/andrewdeng318/OpenGlance/issues/93) and [scoped roles #94](https://github.com/andrewdeng318/OpenGlance/issues/94) · An optional [command-line companion](companion/README.md) transfers chosen summaries, project briefs and [individual private Markdown notes](companion/README.md#start-with-one-private-markdown-note) over HTTPS. Refresh an existing copy from the same approved source while keeping its audience. [Check selected files](companion/README.md#check-selected-notes) for local edits, incoming changes or conflicts without transferring their text. Edit a Markdown copy offline, review both versions on conflict, link it as a project source and revoke device or project access. No hosted service or automatic desktop sync.
 
 [Manual cloud approval #41](docs/guide.md#manual-cloud-approval) can remember one reviewed pack revision for one endpoint and model. Reuse is optional and never enables automatic answers.
 

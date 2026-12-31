@@ -46,6 +46,31 @@ async function confirm(client, ...args) {
 
 const brief = text => stage('project', { apiVersion: 1, project: 'north', revision: 'v1', text });
 
+test('a single private Markdown note travels only between the owner’s devices', async t => {
+  const { file, desktop, laptop, partner } = await setup(t);
+  const source = file('private-project.md'), staged = file('selected.json'), copy = file('work.md');
+  const text = '# Project plan\r\n\r\n- 确认里程碑\r\n';
+  writeFileSync(source, text);
+  execFileSync(process.execPath, ['companion/client.mjs', 'stage', 'note', staged, source]);
+  const { preview, confirm: code } = await run(desktop, ['push', staged]);
+  assert.equal(preview.text, text);
+  assert.equal(preview.kind, 'note');
+  assert.doesNotMatch(readFileSync(staged, 'utf8'), /private-project/);
+  assert.equal((await run(laptop, ['list'])).notes.length, 0);
+  const { id } = await run(desktop, ['push', staged], code);
+  await run(laptop, ['checkout', id, copy]);
+  assert.equal(readFileSync(copy, 'utf8'), text);
+  writeFileSync(copy, text + '- Confirm scope');
+  assert.equal((await run(laptop, ['status', copy])).notes[0].status, 'upload');
+  await confirm(laptop, 'sync', copy);
+  assert.equal((await desktop.call({ op: 'inspect', id })).text, text + '- Confirm scope');
+  assert.equal(readFileSync(source, 'utf8'), text);
+  await assert.rejects(run(desktop, ['share', id, 'river', 'viewer']), /project-role-required/);
+  await assert.rejects(desktop.call({ op: 'share', id, revision: 2, member: 'river', role: 'viewer' }),
+    { status: 400 });
+  await assert.rejects(partner.call({ op: 'inspect', id }), /unavailable/);
+});
+
 test('a selected review round-trips over TLS, preserving offline edits on conflict and deletion', async t => {
   const { file, desktop, laptop } = await setup(t);
   const selection = stage('meeting', { sessionId: 'sample', revision: 'v1', summary: 'Review the May plan',

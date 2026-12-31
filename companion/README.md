@@ -7,9 +7,10 @@ This optional command-line preview runs independently of the desktop app. It has
 | Selection | Transferred after preview | Access |
 | --- | --- | --- |
 | One saved meeting review | Only the saved summary text | Devices of the same account |
+| One private Markdown note | The complete file text, including front matter and links | Devices of the same account |
 | One approved project brief | Only the approved text, including any inline reference labels | Owner's devices until the owner grants access |
 
-Each copy gets a new identifier. The server keeps the kind, owner, revision, modification time, role grants, device labels and last successful transfers. It does not receive the original meeting or project ID, file path, other review fields, local access grant, raw audio, screenshots or API credentials. The device token authenticates requests. Common credential patterns in text are blocked, but private facts can still occur in summaries. Review all text and recipients before confirming.
+Each copy gets a new identifier. The server keeps the kind, owner, revision, modification time, role grants, device labels and last successful transfers. It does not receive the original meeting or project ID, file path, other review fields, local access grant, raw audio, screenshots or API credentials. The device token authenticates requests. Common credential patterns in text are blocked, but private facts can still occur in the text. Review all text and recipients before confirming.
 
 Use a trusted operator. TLS protects transfer and the server can read stored text. This preview does not provide end-to-end encryption. Protect the database, backups and local working files with private directories and encrypted storage. Anyone holding a device token can act as that account until revoked. Revocation blocks future service access. Previously downloaded copies remain on recipients' devices.
 
@@ -45,6 +46,20 @@ node client.mjs devices
 ```
 
 To work offline, edit only the `text` value of a pulled JSON file. Push that file when ready. After each successful write, pull the latest revision into a fresh file before the next edit. Never change revision numbers manually. A conflict preserves both copies. Pull into a separate file, compare and combine the texts yourself, then preview the merged version and confirm. If a response is lost, inspect the ID and remote text before retrying. A repeated creation cannot overwrite an existing copy with that ID.
+
+## Start with one private Markdown note
+
+Choose one local UTF-8 `.md` file up to 64 KiB. The client reads it once without following a file symlink, scanning siblings or loading attachments. Check the entire text for private details, including front matter and embedded paths. Use matching client and server versions.
+
+```sh
+node client.mjs stage note "$NEW_SELECTION" "$ORIGINAL.md"
+node client.mjs push "$NEW_SELECTION"
+node client.mjs push "$NEW_SELECTION" --confirm="$CODE"
+# Use the returned ID and a new file on each device.
+node client.mjs checkout "$ID" "$WORKING.md"
+```
+
+Staging stores a private JSON snapshot offline. The original file stays independent. Continue editing the [working Markdown copy](#work-in-markdown) and use `sync` for later changes. Only the account's own devices can retrieve the note. Staging again creates another copy. To use a checkout as project context, review and approve it separately in the desktop app.
 
 ## Refresh from the desktop
 
@@ -107,8 +122,8 @@ node client.mjs revoke laptop
 node client.mjs delete "$ID"
 ```
 
-A viewer can read one project copy and subsequent updates. An editor can also change its text for the project members. Only the owner can change membership or delete. A meeting summary cannot be shared with another account. Device revocation affects only the acting account and requires a second active device. Deletion removes text and grants, retaining a revision marker so a stale device cannot restore it accidentally. Nothing here changes desktop records, their retention rules or the original project brief.
+A viewer can read one project copy and subsequent updates. An editor can also change its text for the project members. Only the owner can change membership or delete. Meeting summaries and private Markdown notes cannot be shared with another account. Device revocation affects only the acting account and requires a second active device. Deletion removes text and grants, retaining a revision marker so a stale device cannot restore it accidentally. Nothing here changes desktop records, their retention rules or the original project brief.
 
 ## Check the workflow
 
-Run `node --test tests/selected-sync.test.mjs` from the repository root with OpenSSL available. The tests use disposable accounts, a temporary database and a loopback HTTPS listener. They cover the selected summary, owner refresh of a shared brief, Markdown checkouts, multi-file status, failed download handling, both conflict resolutions, deletion, device revocation, project isolation, viewer and editor behavior and removed access. Native desktop controls, remote deployment and a physical two-device trial are outside this milestone.
+Run `node --test tests/selected-sync.test.mjs` from the repository root with OpenSSL available. The tests use disposable accounts, a temporary database and a loopback HTTPS listener. They cover a private note across two devices, the selected summary, owner refresh of a shared brief, Markdown checkouts, multi-file status, failed download handling, both conflict resolutions, deletion, device revocation, project isolation, viewer and editor behavior and removed access. Native desktop controls, remote deployment and a physical two-device trial are outside this milestone.
