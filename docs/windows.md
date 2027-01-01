@@ -15,7 +15,13 @@ When you switch headsets, check both level meters. A switch can leave a brief ga
 
 Save an invitation to a local fixed or removable drive. Open **New meeting → Calendar → Choose .ics file**. Pick one UTF-8 [iCalendar](https://www.rfc-editor.org/rfc/rfc5545) file up to 1 MB. Choose a meeting and select **Prepare meeting**. Check the suggested project and [preview its brief](meeting-series.md#prepare-from-calendar). You can also enter a title manually.
 
-OpenGlance reads up to 100 ongoing and upcoming meetings starting within two hours. Use single events with both `DTSTART` and `DTEND` in UTC, floating local time or a supported named time zone. All-day events, unknown zones, ambiguous or nonexistent local times, recurring events and cancellations are skipped. If the file has no supported meetings, check the invitation in your calendar app. Choose the file again to refresh it.
+OpenGlance reads up to 100 ongoing and upcoming meetings starting within two hours. Include both `DTSTART` and `DTEND` in UTC, floating local time or a supported named time zone. All-day events, unknown zones, ambiguous or nonexistent local times and cancellations are skipped. If the file has no supported meetings, check the invitation in your calendar app. Choose the file again to refresh it.
+
+A daily stand-up or weekly review can use one [recurrence rule](https://www.rfc-editor.org/rfc/rfc5545#section-3.3.10) and a unique `UID`. For example, `RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR` schedules weekdays. The first start must match the rule. Local start times follow seasonal clock changes. The duration stays the same as the first meeting, up to 12 hours.
+
+- Use `DAILY` or `WEEKLY` with optional `INTERVAL`, plain weekday codes in `BYDAY` and a week start in `WKST`. End with either `COUNT` or an inclusive `UNTIL`. Use a UTC cutoff for named zones and UTC meetings, or a floating cutoff for floating times.
+- A timed `EXDATE` skips an occurrence without extending the count. Other rules, additional dates and series with separate overrides or duplicate IDs are skipped. Check moved meetings in the original calendar.
+- The file reader checks up to 100,000 calendar days across all rules. Long series with a count can reach that limit. Select a smaller invitation if needed.
 
 For `TZID`, use an IANA region such as `Asia/Shanghai` or `America/New_York`. OpenGlance converts the start and end separately with the [bundled time zone data](https://docs.rs/chrono-tz/0.10.4/chrono_tz/). It does not load custom `VTIMEZONE` rules or fetch time zone URLs. Do not combine `TZID` with a UTC `Z` suffix.
 

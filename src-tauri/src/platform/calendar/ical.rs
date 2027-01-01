@@ -1,7 +1,9 @@
-//! One selected invitation. Only timed, non-recurring events are eligible for preparation.
+//! Read timed meetings from one explicitly selected invitation.
+mod recurrence;
 use super::{Choice, Event, event_choices};
-use chrono::{Local, NaiveDateTime};
+use chrono::{Local, NaiveDate, NaiveDateTime};
 use chrono_tz::Tz;
+use std::collections::HashSet;
 
 #[cfg(windows)]
 pub(super) fn pick(window: &tauri::WebviewWindow) -> Result<Vec<Choice>, String> {
@@ -49,7 +51,28 @@ fn zone(value: &str) -> Option<Tz> {
     iana.parse().ok()
 }
 
+#[derive(Clone, Copy)]
+struct Clock {
+    wall: NaiveDateTime,
+    zone: Option<Tz>,
+}
+
+impl Clock {
+    fn on(self, date: NaiveDate) -> Option<i64> {
+        let wall = date.and_time(self.wall.time());
+        Some(match self.zone {
+            Some(tz) => wall.and_local_timezone(tz).single()?.timestamp(),
+            None => wall.and_local_timezone(Local).single()?.timestamp(),
+        })
+    }
+}
+
 fn time<'a>(value: &str, fields: impl Iterator<Item = &'a str>) -> Option<i64> {
+    let clock = clock(value, fields)?;
+    clock.on(clock.wall.date())
+}
+
+fn clock<'a>(value: &str, fields: impl Iterator<Item = &'a str>) -> Option<Clock> {
     let utc = value.ends_with('Z');
     let clock = value.strip_suffix('Z').unwrap_or(value);
     if clock.len() != 15 {
@@ -66,13 +89,9 @@ fn time<'a>(value: &str, fields: impl Iterator<Item = &'a str>) -> Option<i64> {
         }
         named = Some(zone(id)?);
     }
-    let dt = NaiveDateTime::parse_from_str(clock, "%Y%m%dT%H%M%S").ok()?;
-    Some(if utc {
-        dt.and_utc().timestamp()
-    } else if let Some(tz) = named {
-        dt.and_local_timezone(tz).single()?.timestamp()
-    } else {
-        dt.and_local_timezone(Local).single()?.timestamp()
+    Some(Clock {
+        wall: NaiveDateTime::parse_from_str(clock, "%Y%m%dT%H%M%S").ok()?,
+        zone: if utc { Some(chrono_tz::UTC) } else { named },
     })
 }
 
@@ -95,7 +114,14 @@ fn title(text: &str) -> String {
     out
 }
 
-fn event(lines: &[&str]) -> Option<Event> {
+fn event(
+    lines: &[&str],
+    duplicates: &HashSet<&str>,
+    now: i64,
+    budget: &mut usize,
+) -> Option<Vec<Event>> {
+    let (mut uid, mut rule) = (None, None);
+    let mut excluded = HashSet::new();
     let (mut start, mut end) = (None, None);
     let mut summary = String::new();
     let mut attendees = Vec::new();
@@ -108,7 +134,22 @@ fn event(lines: &[&str]) -> Option<Event> {
             "BEGIN" => depth += 1,
             "END" => depth = depth.checked_sub(1)?,
             _ if depth != 0 => continue,
-            "RRULE" | "RDATE" | "RECURRENCE-ID" | "EXDATE" | "DURATION" => return None,
+            "RDATE" | "RECURRENCE-ID" | "DURATION" | "EXRULE" => return None,
+            "UID" => {
+                if value.is_empty() || uid.replace(value).is_some() || duplicates.contains(value) {
+                    return None;
+                }
+            }
+            "RRULE" => {
+                if fields.next().is_some() || rule.replace(value).is_some() {
+                    return None;
+                }
+            }
+            "EXDATE" => {
+                for date in value.split(',') {
+                    excluded.insert(time(date, fields.clone())?);
+                }
+            }
             "STATUS" if value.eq_ignore_ascii_case("CANCELLED") => return None,
             "DTSTART" | "DTEND" => {
                 let slot = if key == "DTSTART" {
@@ -116,7 +157,7 @@ fn event(lines: &[&str]) -> Option<Event> {
                 } else {
                     &mut end
                 };
-                if slot.replace(time(value, fields)?).is_some() {
+                if slot.replace(clock(value, fields)?).is_some() {
                     return None;
                 }
             }
@@ -149,15 +190,31 @@ fn event(lines: &[&str]) -> Option<Event> {
     if depth != 0 {
         return None;
     }
-    Some(Event {
-        start: start?,
-        end: end?,
-        title: summary,
-        calendar: "iCalendar".into(),
-        links: Vec::new(),
-        attendees,
-        attendee_count: 0,
-    })
+    let (start, end) = (start?, end?);
+    let first = start.on(start.wall.date())?;
+    let duration = end.on(end.wall.date())? - first;
+    let starts = if let Some(rule) = rule {
+        uid?;
+        recurrence::starts(rule, start, duration, &excluded, now, budget)?
+    } else if excluded.is_empty() {
+        vec![first]
+    } else {
+        return None;
+    };
+    Some(
+        starts
+            .into_iter()
+            .map(|at| Event {
+                start: at,
+                end: at + duration,
+                title: summary.clone(),
+                calendar: "iCalendar".into(),
+                links: Vec::new(),
+                attendees: attendees.clone(),
+                attendee_count: 0,
+            })
+            .collect(),
+    )
 }
 
 pub(super) fn invitations(raw: &str, now: i64) -> Result<Vec<Choice>, String> {
@@ -179,6 +236,23 @@ pub(super) fn invitations(raw: &str, now: i64) -> Result<Vec<Choice>, String> {
     {
         return Err("calendar".into());
     }
+    // A detached change or cancellation can follow its master in the file.
+    // Skip all versions of that UID rather than offering an obsolete occurrence.
+    let mut seen = HashSet::new();
+    let mut duplicates = HashSet::new();
+    for line in &lines {
+        if let Some((head, value)) = line.split_once(':')
+            && head
+                .split(';')
+                .next()
+                .is_some_and(|key| key.eq_ignore_ascii_case("UID"))
+            && !seen.insert(value)
+        {
+            duplicates.insert(value);
+        }
+    }
+    let mut budget = 100_000;
+    let mut supported = false;
     let mut events = Vec::new();
     let mut from = None;
     for (i, line) in lines.iter().enumerate() {
@@ -188,12 +262,15 @@ pub(super) fn invitations(raw: &str, now: i64) -> Result<Vec<Choice>, String> {
             }
         } else if line.eq_ignore_ascii_case("END:VEVENT") {
             let block = &lines[from.take().ok_or("calendar")?..i];
-            if let Some(item) = event(block) {
-                events.push(item);
+            if let Some(items) = event(block, &duplicates, now, &mut budget) {
+                supported = true;
+                events.extend(items);
+            } else if budget == 0 {
+                return Err("calendar".into());
             }
         }
     }
-    if from.is_some() || events.is_empty() {
+    if from.is_some() || !supported {
         return Err("calendar".into());
     }
     events.sort_by_key(|e| e.start);
@@ -247,7 +324,67 @@ mod tests {
     }
 
     #[test]
-    fn does_not_guess_a_recurrence_or_time_zone() {
+    fn weekly_review_keeps_its_local_hour_and_exclusions_count_toward_the_limit() {
+        let utc = |value| time(value, std::iter::empty()).unwrap();
+        let file = "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:review\n\
+            DTSTART;TZID=America/New_York:20270308T090000\n\
+            DTEND;TZID=America/New_York:20270308T093000\n\
+            RRULE:FREQ=WEEKLY;BYDAY=MO;COUNT=3\n\
+            EXDATE;TZID=America/New_York:20270322T090000\n\
+            SUMMARY:Review\nEND:VEVENT\nEND:VCALENDAR";
+        let first = invitations(file, utc("20270308T133000Z")).unwrap();
+        assert_eq!(first[0].start, utc("20270308T140000Z"));
+        let next = invitations(file, utc("20270315T131000Z")).unwrap();
+        assert_eq!(next[0].start, utc("20270315T130000Z"));
+        assert_eq!(next[0].end, utc("20270315T133000Z"));
+        for now in ["20270315T110000Z", "20270322T130000Z", "20270329T130000Z"] {
+            assert!(invitations(file, utc(now)).unwrap().is_empty());
+        }
+    }
+
+    #[test]
+    fn prepares_weekday_calls_and_skips_detached_changes() {
+        let at = |value| time(value, std::iter::empty()).unwrap();
+        let file = format!("BEGIN:VCALENDAR\n{EVENT}\nEND:VCALENDAR").replace(
+            "DTSTART:",
+            "UID:team\nRRULE:FREQ=DAILY;BYDAY=MO,TU,WE,TH,FR;UNTIL=20270104T010000Z\nDTSTART:",
+        );
+        assert!(
+            invitations(&file, at("20270102T003000Z"))
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            invitations(&file, at("20270104T003000Z")).unwrap()[0].title,
+            "Pilot, delivery"
+        );
+        assert!(
+            invitations(&file, at("20270105T003000Z"))
+                .unwrap()
+                .is_empty()
+        );
+        let every_other = file.replace(
+            "DAILY;BYDAY=MO,TU,WE,TH,FR;UNTIL=20270104T010000Z",
+            "WEEKLY;INTERVAL=2;WKST=SU",
+        );
+        assert!(
+            invitations(&every_other, at("20270108T003000Z"))
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            invitations(&every_other, at("20270115T003000Z"))
+                .unwrap()
+                .len(),
+            1
+        );
+        let changed = file.replace("END:VCALENDAR", "BEGIN:VEVENT\nUID:team\nRECURRENCE-ID:20270104T010000Z\nSTATUS:CANCELLED\nEND:VEVENT\nEND:VCALENDAR");
+        assert!(invitations(&changed, at("20270104T003000Z")).is_err());
+        assert!(invitations(&file.replace("DAILY", "MONTHLY"), at("20270101T003000Z")).is_err());
+    }
+
+    #[test]
+    fn does_not_guess_a_missing_uid_or_time_zone() {
         for clock in ["20270314T023000", "20271107T013000"] {
             assert!(time(clock, ["TZID=America/New_York"].into_iter()).is_none());
         }
