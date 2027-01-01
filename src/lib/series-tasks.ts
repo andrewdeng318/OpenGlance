@@ -129,7 +129,7 @@ export function mountActions(root: HTMLElement, board: ActionBoard, opts: Option
       const fresh=await seriesActions(id,data.revision);
       if (!root.isConnected) return;
       if (fresh.revision!==board.revision) throw new Error('stale');
-      if (report) return reportSheet(pop,sheet,title,data,fresh,tr);
+      if (report) return reportSheet(pop,sheet,id,title,data,fresh,tr);
       rows=actionRows(data,fresh,today);
     } catch {
       if (root.isConnected) sheet(tr('请刷新待办','Refresh actions'),

@@ -148,3 +148,9 @@ Mark a Monday task **Blocked** on Wednesday and Wednesday’s report shows the b
 Mark an action **Done** on Wednesday and it appears in Wednesday’s progress even if its approved source meeting was on Monday. The draft shows both the local date you marked it done and the original meeting citation. Editing a closed action keeps that date. Reopening clears it. Older completions with no recorded date still use their source meetings. Regenerating a historical report reflects the current actions, so keep a copy if you need a fixed record.
 
 Edit the plain text before copying. Regenerating replaces your edits. Closing discards the draft. Reports never update the approved brief, invoke a model, email anyone or publish automatically.
+
+### Save the edited report
+
+With **Project report** open, review the draft and press **⌘S** on macOS or **Ctrl+S** on Windows. Choose a new `.txt` file in a private folder. Only the text in the editor goes into the UTF-8 file, including your edits and any citations you kept. The file does not track future project changes. Manage it separately from the meeting archive.
+
+Cancel to keep editing. The app never replaces an existing file. If you change dates after editing, regenerate the report before saving. A change to the saved project or its sources while the picker is open can block saving. Keep any edits you need before reopening the report.

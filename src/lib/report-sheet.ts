@@ -1,9 +1,10 @@
+import { invoke } from '@tauri-apps/api/core';
 import { localDay, projectReport, weekStart } from './project-report';
 import type { ActionBoard } from './series-actions';
 import type { Evidence } from './series-api';
 
 export function reportSheet(pop: HTMLDialogElement, sheet: (name:string, body:string)=>void,
-  title: string, data: Evidence, board: ActionBoard, tr: (cn:string,en:string)=>string) {
+  seriesId: string, title: string, data: Evidence, board: ActionBoard, tr: (cn:string,en:string)=>string) {
   sheet(tr('项目报告','Project report') + ' · ' + title, `<div class="report-range task-meta">
     <div class="task-meta">${[tr('今天','Today'), tr('本周','This week'), tr('自定义','Custom')].map((label,i) =>
       `<button class="btn compact" data-range="${i}">${label}</button>`).join('')}</div>
@@ -16,7 +17,8 @@ export function reportSheet(pop: HTMLDialogElement, sheet: (name:string, body:st
   const draft = pop.querySelector<HTMLTextAreaElement>('textarea')!;
   const summary = pop.querySelector<HTMLElement>('[role=status]')!;
   const footer = pop.querySelector<HTMLElement>('.modal-foot')!;
-  footer.insertAdjacentHTML('afterbegin', `<span class="report-private">${tr('仅在本机编辑，不会发送','Local draft · Never sent')}</span>`);
+  const shortcut = /Mac/.test(navigator.platform) ? '⌘S' : 'Ctrl+S';
+  footer.insertAdjacentHTML('afterbegin', `<span class="report-private">${tr('仅本机 · '+shortcut+' 另存为 TXT','Local draft · '+shortcut+' Save as TXT')}</span>`);
   const copy = footer.appendChild(document.createElement('button'));
   copy.className = 'btn btn-primary';
   copy.textContent = tr('复制','Copy');
@@ -24,6 +26,39 @@ export function reportSheet(pop: HTMLDialogElement, sheet: (name:string, body:st
     try { await navigator.clipboard.writeText(draft.value); summary.textContent = tr('已复制','Copied'); }
     catch { draft.select(); summary.textContent = tr('请按 ⌘C 复制','Press ⌘C to copy'); }
   };
+  let saving = false;
+  async function save(event: KeyboardEvent) {
+    if (!draft.isConnected || event.isComposing || event.altKey || event.shiftKey
+      || !(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 's') return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.repeat || saving || copy.disabled || !board.approved || !board.revision) return;
+    const text = draft.value;
+    if (!text.trim()) {
+      summary.textContent = tr('请先填写报告','Enter report text first');
+      return;
+    }
+    saving = true;
+    draft.readOnly = true;
+    try {
+      const saved = await invoke<boolean>('save_project_report', {draft:{
+        seriesId, revision:board.revision, evidenceRevision:data.revision, version:board.approved.version, text,
+      }});
+      summary.textContent = saved ? tr('已另存为 TXT','Saved as TXT') : tr('已取消，草稿保留','Canceled. Draft kept.');
+    } catch (error) {
+      const messages: Record<string,string> = {
+        stale:tr('项目或来源已更新，请重新打开报告','Project or sources changed. Reopen the report.'),
+        exists:tr('文件已存在，请使用新文件名','File exists. Choose a new name.'),
+        extension:tr('请选择 .txt 文件','Choose a .txt file.'),
+        invalid:tr('请检查报告内容，最大 1 MB','Check the text and keep it under 1 MB.'),
+      };
+      summary.textContent = messages[String(error)] ?? tr('未能保存，请检查设置和目标文件','Check settings and the destination file.');
+    } finally {
+      draft.readOnly = saving = false;
+    }
+  }
+  pop.addEventListener('keydown',save);
+  pop.addEventListener('close',()=>pop.removeEventListener('keydown',save),{once:true});
   const refresh = pop.querySelector<HTMLButtonElement>('[data-generate]')!;
   const presets = pop.querySelectorAll<HTMLButtonElement>('[data-range]');
   let dirty = false;
