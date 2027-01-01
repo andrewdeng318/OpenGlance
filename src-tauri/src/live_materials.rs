@@ -21,7 +21,6 @@ pub struct Materials {
 pub struct Update {
     revision: Option<(String, String)>,
     destination_key: String,
-    confirm_cloud: bool,
     selected: Vec<meeting::Attachment>,
 }
 
@@ -92,7 +91,7 @@ fn edit(
     }
     if destination.is_cloud
         && !change.selected.is_empty()
-        && (!change.confirm_cloud || !destination.configured || !g.live().cloud_disclosure_accepted)
+        && (!destination.configured || !g.live().cloud_disclosure_accepted)
     {
         return Err("consent".into());
     }
@@ -158,7 +157,6 @@ mod tests {
         Update {
             revision: view.revision.clone(),
             destination_key: view.destination.key.clone(),
-            confirm_cloud: false,
             selected: ids
                 .iter()
                 .map(|id| meeting::Attachment {
@@ -238,7 +236,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn changes_require_fresh_consent_for_the_actual_live_destination() {
+    async fn changes_use_saved_consent_for_the_actual_live_destination() {
         let state = AppState::new(Settings::default());
         let mut g = state.inner.lock().await;
         let record = SessionRecord::new(ModelMode::Cloud);
@@ -248,20 +246,19 @@ mod tests {
         g.overlay_visible = true;
         g.settings.model_mode = ModelMode::Cloud;
         g.settings.cloud_model = "synthetic".into();
-        g.settings.cloud_disclosure_accepted = true;
         let library = || vec![pack("a"), pack("b")];
         let data = edit(&mut g, &id, library(), None).unwrap().unwrap();
         assert!(data.destination.is_cloud);
-        let mut consent = update(&data, &["a"]);
         assert!(edit(&mut g, &id, library(), Some(update(&data, &["a"]))).is_err());
-        consent.confirm_cloud = true;
-        edit(&mut g, &id, library(), Some(consent)).unwrap();
+        g.settings.cloud_disclosure_accepted = true;
+        let approved = edit(&mut g, &id, library(), None).unwrap().unwrap();
+        edit(&mut g, &id, library(), Some(update(&approved, &["a"]))).unwrap();
         let next = edit(&mut g, &id, library(), None).unwrap().unwrap();
-        assert!(edit(&mut g, &id, library(), Some(update(&next, &["a", "b"]))).is_err());
-        let mut stale = update(&next, &["a", "b"]);
-        stale.confirm_cloud = true;
+        edit(&mut g, &id, library(), Some(update(&next, &["a", "b"]))).unwrap();
+        let latest = edit(&mut g, &id, library(), None).unwrap().unwrap();
+        let stale = update(&latest, &["a"]);
         g.settings.cloud_model = "different".into();
         assert!(edit(&mut g, &id, library(), Some(stale)).is_err());
-        assert_eq!(g.mounted_context.as_ref().unwrap().content, "Text for a");
+        assert_eq!(g.mounted_context.as_ref().unwrap().content, "Text for a\n\n---\n\nText for b");
     }
 }

@@ -441,15 +441,19 @@ pub fn current_llm_destination(settings: &Settings) -> LlmDestination {
     }
 }
 
-impl Settings {
-    pub(crate) fn reuse_manual_mount(&self, pack: &ContextPack, destination: &LlmDestination, auto: bool) -> bool {
-        self.remember_manual_mount && self.cloud_disclosure_accepted && !auto
-            && destination.is_cloud && destination.configured
-            && self.manual_approval.as_ref().is_some_and(|grant| {
-                grant.pack_id == pack.id && grant.updated_at == pack.updated_at
-                    && grant.destination_key == destination.key
-            })
+pub(crate) fn validate_mount_destination(
+    settings: &Settings, destination: &LlmDestination, expected_key: &str,
+) -> Result<(), String> {
+    if destination.key != expected_key {
+        return Err("The model or endpoint changed. Review the current destination before mounting.".into());
     }
+    if destination.is_cloud && !settings.cloud_disclosure_accepted {
+        return Err("Accept the cloud data-flow notice before mounting materials.".into());
+    }
+    if !destination.configured {
+        return Err("Configure the answer model before mounting materials.".into());
+    }
+    Ok(())
 }
 
 impl crate::state::RuntimeInner {
@@ -956,27 +960,20 @@ mod tests {
     }
 
     #[test]
-    fn only_reuse_the_same_manual_revision_and_destination() {
-        let mut settings = Settings { model_mode: ModelMode::Cloud, cloud_disclosure_accepted: true,
-            remember_manual_mount: true, cloud_model: "example".into(), ..Settings::default() };
-        let mut pack = build_pack(SaveContextPackInput { id: None, title: "Plan".into(),
-            source_label: None, content: "First draft".into() }).unwrap();
-        let dest = current_llm_destination(&settings);
-        assert!(!settings.reuse_manual_mount(&pack, &dest, false));
-        settings.manual_approval = Some(crate::state::ManualApproval {
-            pack_id: pack.id.clone(), updated_at: pack.updated_at.clone(),
-            destination_key: dest.key.clone(),
-        });
-        let restored: Settings = serde_json::from_str(&serde_json::to_string(&settings).unwrap()).unwrap();
-        assert!(restored.reuse_manual_mount(&pack, &dest, false));
-        assert!(!restored.reuse_manual_mount(&pack, &dest, true));
-        settings.remember_manual_mount = false;
-        assert!(!settings.reuse_manual_mount(&pack, &dest, false));
-        settings.remember_manual_mount = true;
-        settings.cloud_model = "another".into();
-        assert!(!settings.reuse_manual_mount(&pack, &current_llm_destination(&settings), false));
-        pack.updated_at.push('2');
-        assert!(!restored.reuse_manual_mount(&pack, &dest, false));
+    fn cloud_mount_uses_saved_consent_for_the_current_destination() {
+        let mut settings = Settings {
+            model_mode: ModelMode::Cloud,
+            cloud_model: "synthetic".into(),
+            ..Settings::default()
+        };
+        let unapproved = current_llm_destination(&settings);
+        assert!(unapproved.is_cloud);
+        assert!(validate_mount_destination(&settings, &unapproved, &unapproved.key).is_err());
+        settings.cloud_disclosure_accepted = true;
+        let destination = current_llm_destination(&settings);
+        assert!(destination.configured && destination.is_cloud);
+        assert!(validate_mount_destination(&settings, &destination, &destination.key).is_ok());
+        assert!(validate_mount_destination(&settings, &destination, "stale").is_err());
     }
 
     #[test]
