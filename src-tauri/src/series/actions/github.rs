@@ -94,6 +94,17 @@ fn validate(req: &SyncRequest) -> Result<(), String> {
     {
         return Err("repo".into());
     }
+    if req.token.is_empty()
+        && matches!(
+            req.operation,
+            Operation::Link {
+                confirmed: true,
+                ..
+            } | Operation::Refresh { .. }
+        )
+    {
+        return Ok(());
+    }
     if !req.token.starts_with("github_pat_")
         || !(24..=512).contains(&req.token.len())
         || !req
@@ -214,6 +225,10 @@ impl SyncRequest {
                     && *number > 0
                     && link.number.is_none_or(|known| known == *number) =>
             {
+                // An unconfirmed creation still needs the original recovery flow.
+                if link.number.is_none() && self.token.is_empty() {
+                    return Err("permission".into());
+                }
                 Ok((link.clone(), None))
             }
             _ => Err("stale".into()),
@@ -310,8 +325,12 @@ async fn send(
         ) => (client.get(format!("{path}/{number}")), Some(*number), 200),
         _ => return Err("stale".into()),
     };
+    let builder = if req.token.is_empty() {
+        builder
+    } else {
+        builder.bearer_auth(&req.token)
+    };
     let mut response = builder
-        .bearer_auth(&req.token)
         .header("Accept", "application/vnd.github+json")
         .send()
         .await
@@ -324,6 +343,7 @@ async fn send(
         })?;
     match response.status().as_u16() {
         code if code == status => (),
+        401 | 403 | 404 | 429 if req.token.is_empty() => return Err("publicRead".into()),
         400 | 401 | 403 | 404 | 410 | 422 => return Err("rejected".into()),
         _ => return Err("network".into()),
     }
@@ -520,7 +540,7 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let api = format!("http://{}", listener.local_addr().unwrap());
         let server = std::thread::spawn(move || {
-            for i in 0..3 {
+            for i in 0..5 {
                 let (mut socket, _) = listener.accept().unwrap();
                 socket
                     .set_read_timeout(Some(Duration::from_secs(3)))
@@ -530,16 +550,27 @@ mod tests {
                     request.next().unwrap().unwrap(),
                     "GET /repos/demo/north/issues/42 HTTP/1.1"
                 );
+                let mut authorized = false;
                 for header in request {
                     let line = header.unwrap();
                     if line.is_empty() {
                         break;
                     }
+                    authorized |= line.to_lowercase().starts_with("authorization:");
                     assert!(!line.to_lowercase().starts_with("content-length:"));
                     assert!(!line.contains("Private") && !line.contains("Prepare demo"));
                 }
+                assert_eq!(authorized, i == 0 || i == 4);
+                if i == 3 {
+                    write!(
+                        socket,
+                        "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    )
+                    .unwrap();
+                    continue;
+                }
                 let mut issue = json!({"html_url":"https://github.com/demo/north/issues/42",
-                    "id":if i==2 { 100 } else { 99 }, "number":42, "state":"closed", "state_reason":"completed"});
+                    "id":if i==4 { 100 } else { 99 }, "number":42, "state":"closed", "state_reason":"completed"});
                 if i == 0 {
                     issue["pull_request"] = json!({});
                 }
@@ -553,7 +584,12 @@ mod tests {
                 .unwrap();
             }
         });
-        for i in 0..3 {
+        for i in 0..5 {
+            if i == 1 {
+                req.token.clear();
+            } else if i == 4 {
+                req.token = format!("github_pat_{}", Uuid::new_v4().simple());
+            }
             let (link, payload) = req.prepare(&dir).unwrap();
             assert!(payload.is_none());
             let outcome = send(&api, &req, &link, payload).await;
@@ -561,7 +597,14 @@ mod tests {
             let row = &result.board.actions[&action_id];
             assert!(row.fields.status == actions::Status::Blocked);
             assert_eq!(row.fields.reason.as_deref(), Some("Private blocker"));
-            assert_eq!(result.error.as_deref(), (i != 1).then_some("mismatch"));
+            assert_eq!(
+                result.error.as_deref(),
+                match i {
+                    0 | 4 => Some("mismatch"),
+                    3 => Some("publicRead"),
+                    _ => None,
+                }
+            );
             if i == 0 {
                 assert!(row.github.is_none());
             } else {
@@ -603,6 +646,9 @@ mod tests {
         if let Operation::Create { confirmed, .. } = &mut req.operation {
             *confirmed = true;
         }
+        let token = std::mem::take(&mut req.token);
+        assert!(matches!(req.prepare(&dir), Err(e) if e == "permission"));
+        req.token = token;
         for reason in ["disconnected", "rejected"] {
             let (pending, _) = req.prepare(&dir).unwrap();
             let result = req.finish(&dir, pending, Err(reason.into())).unwrap();
@@ -691,7 +737,12 @@ mod tests {
         assert_eq!(result.error.as_deref(), Some("network"));
         assert!(result.board.actions[&action_id].github.is_some());
         assert!(req.prepare(&dir).is_err());
+        let token = std::mem::take(&mut req.token);
+        req.operation = Operation::Find;
+        assert!(matches!(req.prepare(&dir), Err(e) if e == "permission"));
         req.operation = Operation::Refresh { number: 42 };
+        assert!(matches!(req.prepare(&dir), Err(e) if e == "permission"));
+        req.token = token;
         assert!(req.prepare(&dir).is_ok());
         for closed in [false, true] {
             req.operation = if closed {

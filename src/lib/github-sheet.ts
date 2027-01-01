@@ -22,6 +22,7 @@ export function githubSheet(pop: HTMLDialogElement, sheet: (title:string,body:st
   const status = row.status === 'closed' ? tr('已完成','Done') : row.status === 'blocked' ? tr('受阻','Blocked') : tr('待跟进','Open');
   const errors:Record<string,string> = {
     repo:tr('请填写 owner/repo 或完整的 GitHub Issue 链接。','Enter owner/repo or a full GitHub issue URL.'),
+    publicRead:tr('未能读取公开 Issue。请检查链接或稍后重试。私有仓库需要读取令牌。','Could not read this public issue. Check the URL or try later. Private issues need a read token.'),
     rejected:tr('GitHub 拒绝请求，请检查仓库及授权。','GitHub rejected the request. Check the repository and permissions.'),
     permission:tr('请输入精细授权令牌。','Enter a fine-grained personal access token.'),
     sensitive:tr('标题或负责人可能包含密钥，请先修改待办。','Remove possible credentials from the action before sharing.'),
@@ -31,6 +32,7 @@ export function githubSheet(pop: HTMLDialogElement, sheet: (title:string,body:st
     unresolved:tr('暂未找到唯一匹配。稍后刷新，或输入已核实的 Issue 编号。','No unique match yet. Refresh later or enter a verified issue number.'),
     busy:tr('请等待其他导出完成。','Wait for the other export to finish.'),
   };
+  const publicRead = tr('Read · 公开 Issue 可留空','Read · Optional for public issues');
   const createInfo = tr('正文预览 · 仅发送标题、负责人、日期和随机标记，不包含转写或笔记。','Body preview · Only the title, owner, date and random reference are shared. No transcript or notes.');
   sheet('GitHub Issue', `<div class="github-sheet">
     <label>${link ? tr('目标仓库','Destination') : tr('目标仓库或已有 Issue 链接','Destination or existing issue URL')}
@@ -49,7 +51,7 @@ export function githubSheet(pop: HTMLDialogElement, sheet: (title:string,body:st
         ${adoptStatus ? `<button class="btn compact" id="gh-adopt">${tr('采纳远端状态','Adopt GitHub status')}</button>` : ''}</div>`:''}`
       : `<div class="notice-bar">${tr('创建结果待核实。刷新时仅在此仓库查找以下标记，不会重复创建。','Creation unconfirmed. Refresh to find this reference in the selected repository. No second issue will be created.')}<strong>${esc(reference)}</strong></div>
         <label>${tr('手动核对 Issue 编号（选填）','Verify issue number (optional)')}<input class="text-input" id="gh-number" type="number" min="1"></label>`}
-    <label>${tr('一次性精细授权令牌','One-time fine-grained token')} · Issues <span id="gh-scope">${link?'Read':'Read & Write'}</span>
+    <label>${tr('一次性精细授权令牌','One-time fine-grained token')} · Issues <span id="gh-scope">${link?.number ? publicRead : link ? 'Read' : 'Read & Write'}</span>
       <input class="text-input" type="password" id="gh-token" autocomplete="off" spellcheck="false"></label>
     </div>`);
   const repo = pop.querySelector<HTMLInputElement>('#gh-repo')!;
@@ -66,7 +68,7 @@ export function githubSheet(pop: HTMLDialogElement, sheet: (title:string,body:st
     submit.disabled = invalid;
     submit.textContent = existing ? tr('确认关联已有 Issue','Confirm and link existing issue')
       : tr('确认创建 GitHub Issue','Confirm and create GitHub issue');
-    pop.querySelector<HTMLElement>('#gh-scope')!.textContent = existing ? 'Read' : 'Read & Write';
+    pop.querySelector<HTMLElement>('#gh-scope')!.textContent = existing ? publicRead : 'Read & Write';
     pop.querySelector<HTMLElement>('#gh-info')!.textContent = existing
       ? tr('仅核对并关联已有 Issue。不创建或修改 Issue，不发送待办内容。','Verify and link only. No issue is created or edited. No action details are sent.')
       : createInfo;
@@ -123,7 +125,8 @@ export function githubSheet(pop: HTMLDialogElement, sheet: (title:string,body:st
     const request={seriesId,actionId:row.id,revision:board.revision,evidenceRevision:board.evidenceRevision,
       repo:target.repo,token:token.value.trim(),operation};
     token.value='';
-    if (!request.token) {notice.textContent=errors.permission;return;}
+    const canReadPublic = link ? link.number != null : target.number != null;
+    if (!request.token && !canReadPublic) {notice.textContent=errors.permission;return;}
     pop.inert=true;
     notice.textContent=tr('正在联系 GitHub…','Contacting GitHub…');
     try {
