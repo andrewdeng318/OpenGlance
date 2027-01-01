@@ -1279,7 +1279,7 @@ let captionSequence = 0;
 
 function showCaptionOptions(anchor: HTMLElement, snap: AppSnapshot) {
   const session = snap.sessionId;
-  if (!session || snap.sessionPhase !== 'active' || captionPending) return;
+  if (!session || !['active', 'paused'].includes(snap.sessionPhase) || captionPending) return;
   const destination = snap.localDestination;
   const available = destination?.configured && !destination.isCloud;
   const zh = snap.settings.language === 'zh';
@@ -1295,16 +1295,26 @@ function showCaptionOptions(anchor: HTMLElement, snap: AppSnapshot) {
   menu.innerHTML = `<strong>${zh ? '字幕翻译 · 仅本地' : 'Caption translation · Local only'}</strong>
     <small>${zh ? '只影响字幕显示，不改变 AI 回答语言。' : 'Only affects captions. AI answer language is separate.'}</small>
     <small>${available ? esc(destination.model)+' · '+esc(destination.endpoint) :
-      zh ? '请先在设置中配置本地对话模型。' : 'Configure a local chat model in Settings.'}</small>
+      zh ? '结束本场后，打开「音频与 AI 模型」，在「模式与去向」选本地，再到「转写与模型」填写本地服务地址、选择模型并保存。之后可以切回原来的模式。' :
+      'After this meeting, open Audio & AI Models. Select Local under Mode & Privacy, then set the local service URL and model under Speech & Models and save. You can switch back to your previous mode afterward.'}</small>
+    ${!available ? `<button type="button" data-caption-settings>${zh ? '打开设置' : 'Open settings'}</button>` : ''}
     ${choices.map(([mode,label,hint]) => `<button type="button" data-mode="${mode}"
       aria-pressed="${mode === (captionStream?.mode ?? '')}" ${mode && !available ? 'disabled' : ''}>
       ${label}<small>${hint}</small></button>`).join('')}
-    <small>${zh ? '只翻译开启后的新发言。译文不写入纪要或 AI 问答，暂停或结束即清除。' :
-      'New speech only. Translations stay out of notes and answers. Pausing or ending clears them.'}</small>`;
+    <small>${zh ? '只翻译开启后的新发言。暂停时保留译文，恢复后继续翻译。译文不写入纪要或 AI 问答，结束会议后清除。' :
+      'New speech only. Pausing keeps translations, and resuming translates new speech. Translations stay out of notes and answers and clear when the meeting ends.'}</small>`;
   menu.onclose = () => menu.remove();
   menu.onclick = async event => {
     const choice = (event.target as HTMLElement).closest<HTMLButtonElement>('button');
     if (!choice) { if (event.target === menu) menu.close(); return; }
+    if (choice.hasAttribute('data-caption-settings')) {
+      menu.close();
+      try { await api.openPreferences(); } catch {
+        setNotice(zh ? '无法打开设置。' : 'Could not open settings.', 'amber');
+        render();
+      }
+      return;
+    }
     const mode = choice.dataset.mode as CaptionMode | '';
     menu.close();
     if (mode === (captionStream?.mode ?? '') || !anchor.isConnected || captionPending) return;
@@ -1667,7 +1677,7 @@ function render(): void {
           <div class="tx-heading"><span>${esc(d.ovTranscriptLabel)}</span>
           ${(isActive || isPaused) && snap.localSpeech && !tpl?.manual ? `<button type="button" class="btn btn-xs" id="ov-speakers"
             aria-pressed="${snap.speakerMode}">${zh ? '区分发言人' : 'Speakers'} · ${snap.speakerMode ? zh ? '开' : 'On' : zh ? '关' : 'Off'}</button>` : ''}
-          ${isActive && !tpl?.manual ? `<button type="button" class="btn btn-xs" id="ov-captions" aria-haspopup="dialog"
+          ${(isActive || isPaused) && !tpl?.manual ? `<button type="button" class="btn btn-xs" id="ov-captions" aria-haspopup="dialog"
             aria-pressed="${!!captionStream}" ${captionPending ? 'disabled' : ''}>
             ${zh ? '字幕翻译' : 'Caption translation'} · ${captionStream ? {auto:'中 ⇄ EN',chinese:'→ 中',english:'→ EN'}[captionStream.mode] : zh ? '关' : 'Off'} ▾</button>` : ''}</div>
           <div id="ov-transcript-rows" class="tx-rows"></div>
@@ -2161,7 +2171,7 @@ async function boot(): Promise<void> {
   }, 1000);
   const snap = await api.getSnapshot();
   // The overlay may have reloaded while the native session stayed active.
-  if (snap.sessionId && snap.sessionPhase === 'active') {
+  if (snap.sessionId && ['active', 'paused'].includes(snap.sessionPhase)) {
     await api.setLiveCaptions(snap.sessionId, null, '', snap.captionEpoch).catch(() => {});
   }
   syncFromSnapshot(snap);
@@ -2336,7 +2346,7 @@ function syncFromSnapshot(snap: AppSnapshot): void {
       JSON.stringify(state.snapshot?.questionScope)!==JSON.stringify(snap.questionScope)) clearCues();
   const prevScopeJson = JSON.stringify(state.snapshot?.questionScope);
   const prevIncludeTx = state.includeTranscript;
-  if (sessionChanged || snap.sessionPhase !== 'active' || snap.captionEpoch !== state.snapshot?.captionEpoch) {
+  if (sessionChanged || !['active', 'paused'].includes(snap.sessionPhase)) {
     ++captionSequence;
     captionPending = false;
     captionStream = null;

@@ -29,38 +29,52 @@ struct Caption {
     translation: Option<String>,
 }
 
+type Job = (TranscriptSegment, Arc<CancelHandle>);
+
 pub(crate) struct Stream {
     id: Uuid,
     since: DateTime<Utc>,
-    tx: mpsc::Sender<TranscriptSegment>,
-    cancel: Arc<CancelHandle>,
+    tx: mpsc::Sender<Job>,
+    cancel: Option<Arc<CancelHandle>>,
 }
 
 impl Drop for Stream {
     fn drop(&mut self) {
-        self.cancel.cancel();
+        self.pause();
     }
 }
 
 impl Stream {
-    fn new() -> (Self, mpsc::Receiver<TranscriptSegment>) {
+    fn new() -> (Self, mpsc::Receiver<Job>) {
         let (tx, rx) = mpsc::channel(3);
         (
             Self {
                 id: Uuid::new_v4(),
                 since: Utc::now(),
                 tx,
-                cancel: Arc::new(CancelHandle::new()),
+                cancel: Some(Arc::new(CancelHandle::new())),
             },
             rx,
         )
     }
 
+    pub fn pause(&mut self) {
+        if let Some(cancel) = self.cancel.take() {
+            cancel.cancel();
+        }
+    }
+
+    pub fn resume(&mut self) {
+        self.since = Utc::now();
+        self.cancel = Some(Arc::new(CancelHandle::new()));
+    }
+
     pub fn offer(&self, seg: &TranscriptSegment) {
+        let Some(cancel) = &self.cancel else { return };
         // A delayed recognition result can predate the user's opt-in.
         if seg.timestamp >= self.since && seg.text.len() <= 8_192 {
             // Fall back to the original when the model cannot keep up.
-            let _ = self.tx.try_send(seg.clone());
+            let _ = self.tx.try_send((seg.clone(), cancel.clone()));
         }
     }
 }
@@ -81,11 +95,13 @@ fn target(mode: Mode, text: &str) -> Option<&'static str> {
 }
 
 fn local_settings(guard: &RuntimeInner, session_id: &str, key: &str) -> Result<Settings, String> {
-    if guard.session_phase != SessionPhase::Active
-        || !guard
-            .current_session
-            .as_ref()
-            .is_some_and(|s| s.session_id == session_id)
+    if !matches!(
+        guard.session_phase,
+        SessionPhase::Active | SessionPhase::Paused
+    ) || !guard
+        .current_session
+        .as_ref()
+        .is_some_and(|s| s.session_id == session_id)
     {
         return Err("stale".into());
     }
@@ -126,11 +142,13 @@ pub async fn set_live_captions(
     epoch: u32,
 ) -> Result<Option<Uuid>, String> {
     crate::require_overlay_window(&window)?;
+    let _transition = state.archive_lock.lock().await;
     let mut guard = state.inner.lock().await;
-    if guard.caption_epoch != epoch || !guard
-        .current_session
-        .as_ref()
-        .is_some_and(|s| s.session_id == session_id)
+    if guard.caption_epoch != epoch
+        || !guard
+            .current_session
+            .as_ref()
+            .is_some_and(|s| s.session_id == session_id)
     {
         return Err("stale".into());
     }
@@ -139,25 +157,30 @@ pub async fn set_live_captions(
         return Ok(None);
     };
     let settings = local_settings(&guard, &session_id, &destination_key)?;
-    let (stream, mut rx) = Stream::new();
+    let (mut stream, mut rx) = Stream::new();
+    if guard.session_phase == SessionPhase::Paused {
+        stream.pause();
+    }
     let id = stream.id;
-    let cancel = stream.cancel.clone();
     guard.captions = Some(stream);
     let weak = Arc::downgrade(&state);
     tauri::async_runtime::spawn(async move {
-        while let Some(seg) = rx.recv().await {
+        while let Some((seg, cancel)) = rx.recv().await {
             let Some(to) = target(mode, &seg.text) else {
                 continue;
             };
             let Some(state) = weak.upgrade() else { break };
             let translation = tokio::select! {
                 biased;
-                _ = cancel.cancelled() => break,
+                _ = cancel.cancelled() => continue,
                 result = translate(&state, &settings, to, seg.text) => result,
             };
             let guard = state.inner.lock().await;
             if !guard.captions.as_ref().is_some_and(|c| c.id == id) {
                 break;
+            }
+            if cancel.is_cancelled() {
+                continue;
             }
             let _ = window.emit_to(
                 "overlay",
@@ -200,10 +223,39 @@ mod tests {
             stream.offer(&seg);
         }
         assert_eq!(queue.len(), 3);
-        assert_eq!(queue.try_recv().unwrap().text, seg.text);
-        let cancel = stream.cancel.clone();
+        assert_eq!(queue.try_recv().unwrap().0.text, seg.text);
+        let cancel = stream.cancel.as_ref().unwrap().clone();
         drop(stream);
         assert!(cancel.is_cancelled());
+    }
+
+    #[test]
+    fn pause_cancels_queued_work_and_resume_keeps_the_stream() {
+        let (mut stream, mut queue) = Stream::new();
+        let id = stream.id;
+        let mut seg = TranscriptSegment {
+            segment_id: "before".into(),
+            channel: "system_audio".into(),
+            text: "Before pause".into(),
+            timestamp: Utc::now(),
+        };
+        stream.offer(&seg);
+        stream.pause();
+        let (_, cancelled) = queue.try_recv().unwrap();
+        assert!(cancelled.is_cancelled());
+        stream.offer(&seg);
+        assert!(queue.try_recv().is_err());
+        stream.resume();
+        seg.timestamp = stream.since - chrono::Duration::milliseconds(1);
+        stream.offer(&seg);
+        assert!(queue.try_recv().is_err());
+        seg.segment_id = "after".into();
+        seg.timestamp = stream.since;
+        stream.offer(&seg);
+        let (new, resumed) = queue.try_recv().unwrap();
+        assert_eq!(new.segment_id, "after");
+        assert!(!resumed.is_cancelled());
+        assert_eq!(stream.id, id);
     }
 
     #[tokio::test]
@@ -225,7 +277,10 @@ mod tests {
         for (index, (channel, text)) in [
             ("system_audio", "The train leaves at nine."),
             ("microphone", "我们九点见面。"),
-        ].into_iter().enumerate() {
+        ]
+        .into_iter()
+        .enumerate()
+        {
             stream.offer(&TranscriptSegment {
                 segment_id: index.to_string(),
                 channel: channel.into(),
@@ -233,14 +288,21 @@ mod tests {
                 timestamp: stream.since + chrono::Duration::seconds(index as i64 * 7),
             });
         }
-        let first = queue.try_recv().unwrap();
+        let (first, _) = queue.try_recv().unwrap();
         let to = target(Mode::Auto, &first.text).unwrap();
-        assert!(translate(&state, &settings, to, first.text.clone()).await.is_none());
+        assert!(
+            translate(&state, &settings, to, first.text.clone())
+                .await
+                .is_none()
+        );
         reset.join().unwrap();
-        let next = queue.try_recv().unwrap();
+        let (next, _) = queue.try_recv().unwrap();
         assert_eq!(next.channel, "microphone");
         assert_eq!(next.text, "我们九点见面。");
-        assert_eq!(next.timestamp - first.timestamp, chrono::Duration::seconds(7));
+        assert_eq!(
+            next.timestamp - first.timestamp,
+            chrono::Duration::seconds(7)
+        );
         assert_eq!(target(Mode::Auto, &next.text), Some("English"));
     }
 

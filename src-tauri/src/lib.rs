@@ -488,8 +488,8 @@ async fn pause_readers(state: &AppState) {
         state.dictation.discard(None, None);
         audio::pause_capture(&mut guard);
         guard.recording_clock.pause();
-        guard.captions = None;
-        // A rapid resume can coalesce the paused and active snapshots.
+        if let Some(stream) = &mut guard.captions { stream.pause(); }
+        // Invalidate caption commands issued before this pause.
         guard.caption_epoch = guard.caption_epoch.wrapping_add(1);
         guard.device_readers.take()
     };
@@ -512,6 +512,7 @@ async fn resume_session_internal(app: &AppHandle, state: &Arc<AppState>) -> Resu
         };
         guard.session_phase = SessionPhase::Active;
         guard.recording_clock.resume();
+        if let Some(stream) = &mut guard.captions { stream.resume(); }
         sid
     };
     audio::start_session_capture(app.clone(), state.clone(), session_id);
