@@ -1,4 +1,5 @@
 export type Language = 'en' | 'zh';
+export type MeetingAnswerLanguage = 'english' | 'chinese' | 'bilingual';
 export type Appearance = 'system' | 'dark' | 'light';
 export type ModelMode = 'local' | 'cloud' | 'hybrid';
 export type CloudProvider = 'openai' | 'anthropic' | 'gemini' | 'deepseek' | 'qwen' | 'custom';
@@ -203,6 +204,7 @@ export interface ShortcutRegistration {
 }
 
 export interface AppSnapshot {
+  answerLanguage: MeetingAnswerLanguage | null;
   captionEpoch: number;
   localSpeech: boolean;
   speakerMode: boolean;

@@ -143,6 +143,7 @@ async fn build_snapshot(app: &AppHandle, state: &Arc<AppState>) -> AppSnapshot {
     let mut local = guard.settings.clone();
     local.model_mode = state::ModelMode::Local;
     AppSnapshot {
+        answer_language: guard.answer_language.filter(|_| matches!(guard.session_phase, SessionPhase::Active | SessionPhase::Paused)),
         local_speech: guard.live().model_mode != ModelMode::Cloud,
         speaker_mode: guard.current_session.as_ref().is_some_and(|s|s.live_speakers.enabled),
         speaker_helper_available: platform::speakers::available(),
@@ -449,6 +450,7 @@ async fn start_session_internal(app: &AppHandle, state: &Arc<AppState>, request:
         guard.series_link = series_link;
         guard.session_phase = SessionPhase::Active;
         guard.current_session = Some(rec);
+        guard.answer_language = None;
         guard.recording_clock = state::RecordingClock::default();
         guard.recording_clock.resume();
         guard.archive_status = ArchiveStatus::Unsaved;
@@ -1008,6 +1010,20 @@ async fn start_session(app: AppHandle, window: WebviewWindow, state: State<'_, A
     require_main_window(&window)?;
     let _io = state.context_lock.lock().await;
     start_session_internal(&app, state.inner(), request).await
+}
+
+#[tauri::command]
+async fn set_meeting_answer_language(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: State<'_, Arc<AppState>>,
+    session_id: String,
+    language: Option<meeting::AnswerLanguage>,
+) -> Result<(), String> {
+    require_overlay_window(&window)?;
+    state.inner.lock().await.set_meeting_answer_language(&session_id, language)?;
+    broadcast_snapshot(&app, state.inner());
+    Ok(())
 }
 
 #[tauri::command]
@@ -1682,6 +1698,7 @@ pub fn run() {
             open_preferences,
             set_main_window_mode,
             start_session,
+            set_meeting_answer_language,
             choose_meeting,
             calls::answer_call_reminder,
             platform::calendar::calendar_events,

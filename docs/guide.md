@@ -88,6 +88,8 @@ Search by title or transcript. Saved notes remain after the app restarts. Play, 
 
 ## Automatic answers
 
+The meeting answer language is separate from local caption translation. The session preference applies to new manual and automatic answers, with English followed by Simplified Chinese in bilingual mode. It does not change what is sent, local captions, screenshot previews, or meeting recaps. The overlay control is tracked in [#232](https://github.com/andrewdeng318/OpenGlance/issues/232).
+
 With automatic answers enabled, the selected input can trigger a question. If another question arrives during an automatic reply or its 2.5-second cooldown, only the newest distinct follow-up waits. It expires after ten seconds. Repeated questions across inputs are suppressed for ten seconds, including changes in case, spacing and trailing punctuation. A manual request, pause, cancellation, failure, settings change or meeting end clears the waiting question.
 
 Automatic requests include the detected question and only explicitly permitted context packs. They omit previous transcript lines and snapshots.

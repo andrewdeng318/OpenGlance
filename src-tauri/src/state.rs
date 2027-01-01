@@ -596,6 +596,7 @@ pub struct ShortcutRegistration {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSnapshot {
+    pub answer_language: Option<crate::meeting::AnswerLanguage>,
     pub local_speech: bool,
     pub speaker_mode: bool,
     pub speaker_helper_available: bool,
@@ -766,6 +767,7 @@ pub struct RuntimeInner {
     pub series_link: Option<(uuid::Uuid, String)>,
     pub vocabulary: crate::series::vocabulary::Rules,
     pub meeting_settings: Option<Settings>,
+    pub answer_language: Option<crate::meeting::AnswerLanguage>,
     pub settings: Settings,
     pub recording_clock: RecordingClock,
     pub playback: Option<crate::playback::Capture>,
@@ -887,6 +889,7 @@ impl AppState {
                 series_link: None,
                 vocabulary: Default::default(),
                 meeting_settings: None,
+                answer_language: None,
                 settings,
                 recording_clock: RecordingClock::default(),
                 playback: None,

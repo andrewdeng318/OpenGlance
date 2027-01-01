@@ -1004,7 +1004,7 @@ fn try_reserve_request_locked(
         (None, None, None)
     };
 
-    let settings_prompt = if snapshot_png_bytes.is_some() {
+    let mut settings_prompt = if snapshot_png_bytes.is_some() {
         build_vision_system_prompt(&guard.live().system_prompt)
     } else if agenda {
         let language = if guard.live().language == crate::state::Language::Zh { "Simplified Chinese" } else { "English" };
@@ -1014,6 +1014,13 @@ fn try_reserve_request_locked(
     } else {
         guard.live().system_prompt.clone()
     };
+
+    if in_session && snapshot_png_bytes.is_none() && recap_prompt.is_none() {
+        if let Some(language) = guard.answer_language {
+            settings_prompt.push_str("\nAnswer language: ");
+            settings_prompt.push_str(language.instruction());
+        }
+    }
 
     ReserveResult::Reserved(ReservedRequest {
         target,
@@ -2223,6 +2230,41 @@ mod tests {
         guard.ai_status = AiRequestStatus::Completed;
         flag.store(true, Ordering::Release);
         assert!(!queue_auto_answer(&mut guard, &seg, &sid, flag));
+    }
+
+    #[tokio::test]
+    async fn meeting_answer_language_applies_only_to_new_requests_in_the_selected_session() {
+        use crate::meeting::AnswerLanguage;
+
+        let state = AppState::new(Settings {
+            model_mode: ModelMode::Local,
+            local_llm_model: "test".into(),
+            ..Settings::default()
+        });
+        let mut g = state.inner.lock().await;
+        let session = crate::state::SessionRecord::new(ModelMode::Local);
+        let session_id = session.session_id.clone();
+        g.current_session = Some(session);
+        assert!(g.set_meeting_answer_language(&session_id, Some(AnswerLanguage::Bilingual)).is_err());
+        g.session_phase = SessionPhase::Active;
+        assert!(g.set_meeting_answer_language("stale", Some(AnswerLanguage::Bilingual)).is_err());
+
+        for (language, expected) in [
+            (Some(AnswerLanguage::English), "in English"),
+            (Some(AnswerLanguage::Chinese), "in Simplified Chinese"),
+            (Some(AnswerLanguage::Bilingual), "English first, then the equivalent Simplified Chinese"),
+            (None, ""),
+        ] {
+            g.ai_status = AiRequestStatus::Completed;
+            g.set_meeting_answer_language(&session_id, language).unwrap();
+            let ReserveResult::Reserved(request) = try_reserve_request_locked(
+                &mut g, "When is the launch?", false, None, None, Instant::now(),
+            ) else {
+                panic!("test request was not reserved");
+            };
+            assert_eq!(request.settings_prompt.contains("Answer language: "), language.is_some());
+            assert!(request.settings_prompt.contains(expected));
+        }
     }
 
     #[test]

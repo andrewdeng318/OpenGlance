@@ -22,6 +22,7 @@ import type {
   SaveContextPackResult,
   SessionSummary,
   SavedDetail,
+  MeetingAnswerLanguage,
   MeetingReview,
   MeetingStart,
   ReviewAction,
@@ -73,6 +74,8 @@ export const api = {
   onLiveCaption: (cb: (caption: LiveCaption) => void) =>
     listen<LiveCaption>('live-caption', event => cb(event.payload)),
   getSnapshot: () => invoke<AppSnapshot>('get_snapshot'),
+  setMeetingAnswerLanguage: (sessionId: string, language: MeetingAnswerLanguage | null) =>
+    invoke<void>('set_meeting_answer_language', { sessionId, language }),
   calendarEvents: (openId: string | null) =>
     invoke<{ id:string; title:string; calendar:string; start:number; end:number; host:string|null; attendees:string[]; attendeeCount:number }[]>('calendar_events',{openId}),
   saveSettings: (settings: Settings) => invoke<AppSnapshot>('save_settings', { settings }),

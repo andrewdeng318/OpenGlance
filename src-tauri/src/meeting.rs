@@ -11,6 +11,40 @@ pub enum Trigger {
     Client,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum AnswerLanguage {
+    English,
+    Chinese,
+    Bilingual,
+}
+
+impl AnswerLanguage {
+    pub fn instruction(self) -> &'static str {
+        match self {
+            Self::English => "Write the answer in English.",
+            Self::Chinese => "Write the answer in Simplified Chinese.",
+            Self::Bilingual => "Write one answer in two sections: English first, then the equivalent Simplified Chinese. Keep facts and citations consistent across both sections.",
+        }
+    }
+}
+
+impl RuntimeInner {
+    pub fn set_meeting_answer_language(
+        &mut self,
+        session_id: &str,
+        language: Option<AnswerLanguage>,
+    ) -> Result<(), String> {
+        if !matches!(self.session_phase, SessionPhase::Active | SessionPhase::Paused)
+            || self.current_session.as_ref().map(|s| s.session_id.as_str()) != Some(session_id)
+        {
+            return Err("The meeting is no longer active or has changed.".into());
+        }
+        self.answer_language = language;
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Template {
