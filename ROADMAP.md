@@ -81,7 +81,7 @@ Each link opens a public issue with a user scenario, acceptance criteria and dat
 
 - [DeepSeek and Qwen #101](https://github.com/andrewdeng318/OpenGlance/issues/101) · [Choose a hosted text provider](docs/guide.md#deepseek-and-qwen-answers) independently of speech recognition. [Verify the proposed destination #105](https://github.com/andrewdeng318/OpenGlance/issues/105) before confirming.
 
-[Model discovery #53](https://github.com/andrewdeng318/OpenGlance/issues/53) keeps custom IDs separate by provider and explains local excerpt mode. See [Select a model](docs/guide.md#select-a-model).
+[Model discovery #53](https://github.com/andrewdeng318/OpenGlance/issues/53) keeps custom IDs separate by provider and explains local excerpt mode. [Auto-load cloud model dropdown #228](https://github.com/andrewdeng318/OpenGlance/issues/228) refreshes available cloud models after saving an API key and presents them in a searchable dropdown with manual ID entry. See [Select a model](docs/guide.md#select-a-model).
 
 For v1.0, the aim is a stable installation and upgrade path, dependable capture and clear user documentation. Longer-term ideas include cross-device sync, shared team spaces, enterprise controls and role-specific interview practice. These ideas have no assigned release.
 

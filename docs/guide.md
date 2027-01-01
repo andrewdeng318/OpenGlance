@@ -164,7 +164,7 @@ Daily Settings opens at `880 × 590` logical pixels and stays resizable down to 
 
 ## Select a model
 
-Use **Test & load models** to refresh the configured service's catalog. Discovery sends no meeting text. OpenGlance reads up to 50 pages within ten seconds, removes duplicates and keeps your current selection. If a page fails or a cursor repeats, reload the list or enter the ID manually. A listed model may still lack a required capability, such as image input.
+Saving a cloud or BYOK LLM API key automatically refreshes the configured service's model catalog and opens a searchable dropdown when models are returned. Opening the model settings or onboarding step with a saved key also refreshes once for that provider and endpoint. Use **Refresh models** (or **Test & load models** in local mode) to reload manually. Discovery sends no meeting text. OpenGlance reads up to 50 pages within ten seconds, removes duplicates and keeps your current selection. If a page fails, a cursor repeats, or no models are returned, reload the list or enter the ID manually. A listed model may still lack a required capability, such as image input.
 
 The local field uses a loopback service. Cloud and hybrid language model requests use the selected hosted provider. Switching providers restores the ID you typed for that provider while the app is open. For a new provider, select or enter an ID. Choosing a provider never starts inference.
 

@@ -93,7 +93,11 @@ interface MainState {
   cloudSttKey: CredentialStatus | null;
   sttTest: ConnectionTestResult | null;
   llmTest: ConnectionTestResult | null;
-  testingService: string | null;
+  testing: { stt: boolean; llm: boolean };
+  modelPickerOpen: boolean;
+  modelPickerSearch: string;
+  modelPickerActiveIndex: number;
+  modelManualMode: boolean;
   saving: boolean;
   toast: string | null;
   toastTimer: number | null;
@@ -151,7 +155,11 @@ const state: MainState = {
   cloudSttKey: null,
   sttTest: null,
   llmTest: null,
-  testingService: null,
+  testing: { stt: false, llm: false },
+  modelPickerOpen: false,
+  modelPickerSearch: '',
+  modelPickerActiveIndex: 0,
+  modelManualMode: false,
   saving: false,
   toast: null,
   toastTimer: null,
@@ -275,12 +283,20 @@ function renderPreservingScroll(): void {
   if (nextScroller) nextScroller.scrollTop = scrollTop;
 }
 
+function isCloudLlmVisible(): boolean {
+  const s = state.draft;
+  if (!s || s.modelMode === 'local') return false;
+  if (isOnboarding()) return state.step === 2 && state.onboardingSubstep === 2;
+  return state.tab === 'models' && state.modelsTab === 'model';
+}
+
 function selectModelsTab(nextTab: ModelsTab, focusTab = false): void {
   state.modelsTab = nextTab;
   render();
   if (focusTab) {
     document.getElementById(`models-tab-${nextTab}`)?.focus({ preventScroll: true });
   }
+  if (nextTab === 'model') void maybeAutoLoadCloudModels();
 }
 
 let permissionCheck = 0;
@@ -1094,11 +1110,279 @@ function dataFlowRows(s: Settings): Array<{ stage: string; dest: string }> {
 
 const connectionRevision = { llm: 0, stt: 0 };
 const providerDrafts = new Map<CloudProvider, string>();
+let lastAutoLoadedLlmTarget: string | null = null;
 
 function invalidateConnection(service: 'llm' | 'stt'): void {
   connectionRevision[service]++;
-  if (service === 'llm') state.llmTest = null;
-  else state.sttTest = null;
+  state.testing[service] = false;
+  if (service === 'llm') {
+    state.llmTest = null;
+    state.modelPickerOpen = false;
+    state.modelPickerSearch = '';
+    state.modelPickerActiveIndex = 0;
+    lastAutoLoadedLlmTarget = null;
+  } else {
+    state.sttTest = null;
+  }
+}
+
+function filteredCloudModels(): string[] {
+  const models = state.llmTest?.ok ? state.llmTest.models : [];
+  const term = state.modelPickerSearch.trim().toLowerCase();
+  return term ? models.filter((m) => m.toLowerCase().includes(term)) : models;
+}
+
+function modelOptionId(index: number): string {
+  return `model-combo-opt-${index}`;
+}
+
+function renderCloudModelListHtml(s: Settings, d: ReturnType<typeof getDict>): string {
+  const items = filteredCloudModels();
+  if (!items.length) {
+    return `<div class="combo-empty">${esc(d.modelNoMatches)}</div>`;
+  }
+  const activeIdx = Math.min(Math.max(0, state.modelPickerActiveIndex), items.length - 1);
+  return items
+    .map((m, idx) => {
+      const selected = m === s.cloudModel;
+      const cls = ['combo-option', selected ? 'is-selected' : '', idx === activeIdx ? 'is-active' : ''].filter(Boolean).join(' ');
+      return `<button type="button" id="${modelOptionId(idx)}" class="${cls}" role="option" aria-selected="${selected}" data-action="model-combo-select" data-model="${esc(m)}"><span class="combo-option-id">${esc(m)}</span>${selected ? '<span aria-hidden="true">✓</span>' : ''}</button>`;
+    })
+    .join('');
+}
+
+function updateCloudModelListInPlace(): void {
+  const list = document.getElementById('model-combo-list');
+  const s = state.draft;
+  if (!list || !s) return;
+  const items = filteredCloudModels();
+  if (items.length) {
+    state.modelPickerActiveIndex = Math.min(Math.max(0, state.modelPickerActiveIndex), items.length - 1);
+  } else {
+    state.modelPickerActiveIndex = 0;
+  }
+  list.innerHTML = renderCloudModelListHtml(s, getDict(s.language));
+  const search = document.getElementById('model-combo-search');
+  if (search) {
+    if (items.length) search.setAttribute('aria-activedescendant', modelOptionId(state.modelPickerActiveIndex));
+    else search.removeAttribute('aria-activedescendant');
+  }
+  list.querySelector<HTMLElement>('.combo-option.is-active')?.scrollIntoView({ block: 'nearest' });
+}
+
+function setModelPickerOpenInPlace(open: boolean): void {
+  state.modelPickerOpen = open;
+  const trigger = document.getElementById('model-combo-trigger');
+  const popover = document.getElementById('model-combo-popover');
+  if (trigger) {
+    trigger.classList.toggle('is-open', open);
+    trigger.setAttribute('aria-expanded', String(open));
+  }
+  if (popover) popover.hidden = !open;
+}
+
+function closeModelPickerInPlace(): void {
+  if (!state.modelPickerOpen) return;
+  setModelPickerOpenInPlace(false);
+}
+
+function openModelPickerInPlace(): void {
+  const s = state.draft;
+  if (!s || state.testing.llm || !state.cloudLlmKey?.configured) return;
+  state.modelPickerSearch = '';
+  const models = state.llmTest?.ok ? state.llmTest.models : [];
+  const currentIdx = s.cloudModel ? models.indexOf(s.cloudModel) : -1;
+  state.modelPickerActiveIndex = currentIdx >= 0 ? currentIdx : 0;
+  const search = document.getElementById('model-combo-search') as HTMLInputElement | null;
+  if (search) search.value = '';
+  updateCloudModelListInPlace();
+  setModelPickerOpenInPlace(true);
+  search?.focus({ preventScroll: true });
+}
+
+function selectCloudModelInPlace(model: string): void {
+  const s = state.draft;
+  if (!s) return;
+  s.cloudModel = model;
+  state.modelPickerSearch = '';
+  setModelPickerOpenInPlace(false);
+  const trigger = document.getElementById('model-combo-trigger');
+  if (trigger) {
+    const loadedModels = state.llmTest?.ok ? state.llmTest.models : [];
+    const d = getDict(s.language);
+    const valEl = trigger.querySelector<HTMLElement>('.combo-value');
+    if (valEl) {
+      valEl.textContent = model || d.modelPlaceholderPick(loadedModels.length);
+      valEl.classList.toggle('combo-placeholder', !model);
+      valEl.classList.toggle('mono', Boolean(model));
+    }
+    let countEl = trigger.querySelector<HTMLElement>('.combo-count');
+    if (loadedModels.length > 0 && model && !state.testing.llm) {
+      if (!countEl) {
+        countEl = document.createElement('span');
+        countEl.className = 'combo-count';
+        trigger.insertBefore(countEl, trigger.querySelector('.combo-chevron'));
+      }
+      countEl.textContent = String(loadedModels.length);
+    } else if (countEl) {
+      countEl.remove();
+    }
+    trigger.focus({ preventScroll: true });
+  }
+  updateCloudModelListInPlace();
+}
+
+function isKeyInputDirty(): boolean {
+  const sttKey = document.getElementById('key-input-stt') as HTMLInputElement | null;
+  const llmKey = document.getElementById('key-input-llm') as HTMLInputElement | null;
+  return Boolean(sttKey?.value || llmKey?.value);
+}
+
+function isEditingTextInput(): boolean {
+  const active = document.activeElement;
+  if (active && root.contains(active) && active.id !== 'model-combo-search' && /^(INPUT|TEXTAREA)$/.test(active.tagName)) {
+    return true;
+  }
+  return isKeyInputDirty();
+}
+
+function cloudLlmStatusSpec(s: Settings, d: ReturnType<typeof getDict>): { cls: string; text: string; spin: boolean } {
+  const zh = s.language === 'zh';
+  const isLoading = state.testing.llm;
+  const loadedModels = state.llmTest?.ok ? state.llmTest.models : [];
+  const hasModels = loadedModels.length > 0;
+  const loadFailed = Boolean(state.llmTest && !state.llmTest.ok);
+  const emptyList = Boolean(state.llmTest?.ok && !loadedModels.length);
+  if (isLoading) return { cls: 'is-loading', text: d.statusLoadingModels, spin: true };
+  if (loadFailed && state.llmTest) return { cls: 'is-error', text: connectionMessage(state.llmTest, zh), spin: false };
+  if (emptyList) return { cls: 'is-warn', text: d.statusNoModels, spin: false };
+  if (hasModels && state.llmTest) return { cls: 'is-ok', text: d.statusModelsLoaded(loadedModels.length, state.llmTest.latencyMs), spin: false };
+  return { cls: '', text: d.statusWaitingKey, spin: false };
+}
+
+function syncCloudLlmStatusInPlace(): void {
+  const s = state.draft;
+  if (!s) return;
+  const d = getDict(s.language);
+  const keyConfigured = Boolean(state.cloudLlmKey?.configured);
+  const isLoading = state.testing.llm;
+  const refreshBtn = document.getElementById('cloud-llm-refresh') as HTMLButtonElement | null;
+  if (refreshBtn) {
+    refreshBtn.disabled = isLoading || !keyConfigured;
+    refreshBtn.textContent = isLoading ? d.refreshingModels : d.refreshModels;
+  }
+  const statusEl = document.getElementById('cloud-llm-status');
+  if (statusEl) {
+    const spec = cloudLlmStatusSpec(s, d);
+    statusEl.className = spec.cls ? `status-pill ${spec.cls}` : 'status-pill';
+    const dot = document.createElement('span');
+    dot.className = spec.spin ? 'status-spin' : 'status-dot';
+    const label = document.createElement('span');
+    label.textContent = spec.text;
+    statusEl.replaceChildren(dot, label);
+  }
+  const trigger = document.getElementById('model-combo-trigger') as HTMLButtonElement | null;
+  if (trigger) {
+    const loadedModels = state.llmTest?.ok ? state.llmTest.models : [];
+    trigger.disabled = isLoading || !keyConfigured;
+    trigger.classList.toggle('is-loading', isLoading);
+    const valEl = trigger.querySelector<HTMLElement>('.combo-value');
+    if (valEl) {
+      const triggerText = isLoading
+        ? d.modelPlaceholderLoading
+        : !keyConfigured
+          ? s.cloudModel || d.modelPlaceholderNoKey
+          : s.cloudModel || d.modelPlaceholderPick(loadedModels.length);
+      const triggerIsPlaceholder = isLoading || !s.cloudModel;
+      valEl.textContent = triggerText;
+      valEl.classList.toggle('combo-placeholder', triggerIsPlaceholder);
+      valEl.classList.toggle('mono', !triggerIsPlaceholder);
+    }
+  }
+}
+
+async function runConnectionTest(
+  service: 'stt' | 'llm',
+  isCloud: boolean,
+  opts: { openOnSuccess?: boolean; replace?: boolean } = {}
+): Promise<void> {
+  const s = state.draft;
+  if (!s) return;
+  if (!opts.replace && state.testing[service]) return;
+  const url =
+    service === 'stt'
+      ? isCloud ? activeCloudSttUrl(s) : s.sttUrl
+      : isCloud ? activeCloudLlmUrl(s) : s.localLlmUrl;
+  if (!url) return;
+  const provider = service === 'stt' ? (isCloud ? s.cloudSttProvider : null) : isCloud ? s.cloudProvider : null;
+  const mode = s.modelMode;
+  const revision = ++connectionRevision[service];
+  if (service === 'llm' && isCloud) {
+    lastAutoLoadedLlmTarget = `${provider}|${url}`;
+    state.modelPickerOpen = false;
+  }
+  state.testing[service] = true;
+  if (!isEditingTextInput()) {
+    renderPreservingScroll();
+  } else if (service === 'llm' && isCloud) {
+    syncCloudLlmStatusInPlace();
+  }
+  const res = await api.testConnection(service, url, provider, isCloud).catch((e): ConnectionTestResult => ({
+    service,
+    ok: false,
+    latencyMs: 0,
+    statusCode: null,
+    isLanHttp: false,
+    message: String(e),
+    models: [],
+  }));
+  if (revision !== connectionRevision[service]) return;
+  state.testing[service] = false;
+  const now = state.draft;
+  if (!now || now.modelMode !== mode) {
+    if (!isEditingTextInput()) renderPreservingScroll();
+    else if (service === 'llm' && isCloud) syncCloudLlmStatusInPlace();
+    return;
+  }
+  const sameTarget = service === 'stt'
+    ? isCloud ? now.cloudSttProvider === provider && activeCloudSttUrl(now) === url : now.sttUrl === url
+    : isCloud ? now.cloudProvider === provider && activeCloudLlmUrl(now) === url : now.localLlmUrl === url;
+  if (sameTarget && service === 'stt') state.sttTest = res;
+  if (sameTarget && service === 'llm') {
+    state.llmTest = res;
+    if (isCloud && res.ok && res.models.length && opts.openOnSuccess && isCloudLlmVisible() && !isEditingTextInput()) {
+      state.modelManualMode = false;
+      state.modelPickerSearch = '';
+      const idx = now.cloudModel ? res.models.indexOf(now.cloudModel) : -1;
+      state.modelPickerActiveIndex = idx >= 0 ? idx : 0;
+      state.modelPickerOpen = true;
+    }
+  }
+  if (!isEditingTextInput()) {
+    renderPreservingScroll();
+    if (sameTarget && service === 'llm' && isCloud && state.modelPickerOpen) {
+      const search = document.getElementById('model-combo-search');
+      if (search) {
+        const items = filteredCloudModels();
+        if (items.length) search.setAttribute('aria-activedescendant', modelOptionId(state.modelPickerActiveIndex));
+        search.focus({ preventScroll: true });
+      }
+      document.getElementById('model-combo-list')?.querySelector<HTMLElement>('.combo-option.is-active')?.scrollIntoView({ block: 'nearest' });
+    }
+  } else if (service === 'llm' && isCloud) {
+    syncCloudLlmStatusInPlace();
+  }
+}
+
+async function maybeAutoLoadCloudModels(): Promise<void> {
+  const s = state.draft;
+  if (!s || s.modelMode === 'local' || !isCloudLlmVisible()) return;
+  if (!state.cloudLlmKey?.configured) return;
+  const url = activeCloudLlmUrl(s);
+  if (!url) return;
+  const targetKey = `${s.cloudProvider}|${url}`;
+  if (state.testing.llm || lastAutoLoadedLlmTarget === targetKey) return;
+  await runConnectionTest('llm', true, { openOnSuccess: false });
 }
 
 function connectionMessage(res: ConnectionTestResult, zh: boolean): string {
@@ -1313,8 +1597,8 @@ function renderModelsServiceCards(d: ReturnType<typeof getDict>, s: Settings, di
         ? `<div class="card">
             <div class="card-header">
               <div class="card-title">${ICON.mic(13)} ${esc(d.sttTitle)}</div>
-              <button class="btn btn-xs" data-action="test-conn" data-service="stt" data-cloud="0" ${state.testingService === 'stt' ? 'disabled' : ''}>
-                ${esc(state.testingService === 'stt' ? d.testing : d.testConn)}
+              <button class="btn btn-xs" data-action="test-conn" data-service="stt" data-cloud="0" ${state.testing.stt ? 'disabled' : ''}>
+                ${esc(state.testing.stt ? d.testing : d.testConn)}
               </button>
             </div>
             <div class="form-grid-2">
@@ -1340,8 +1624,8 @@ function renderModelsServiceCards(d: ReturnType<typeof getDict>, s: Settings, di
         : `<div class="card">
             <div class="card-header">
               <div class="card-title">${ICON.cloud(13)} ${esc(d.cloudSttTitle)}</div>
-              <button class="btn btn-xs" data-action="test-conn" data-service="stt" data-cloud="1" ${state.testingService === 'stt' ? 'disabled' : ''}>
-                ${esc(state.testingService === 'stt' ? d.testing : d.testConn)}
+              <button class="btn btn-xs" data-action="test-conn" data-service="stt" data-cloud="1" ${state.testing.stt ? 'disabled' : ''}>
+                ${esc(state.testing.stt ? d.testing : d.testConn)}
               </button>
             </div>
             <div class="form-grid-2">
@@ -1389,8 +1673,8 @@ function renderModelsServiceCards(d: ReturnType<typeof getDict>, s: Settings, di
         ? `<div class="card">
             <div class="card-header">
               <div class="card-title">${ICON.cpu(13)} ${esc(d.localLlmTitle)}</div>
-              <button class="btn btn-xs" data-action="test-conn" data-service="llm" data-cloud="0" ${state.testingService === 'llm' ? 'disabled' : ''}>
-                ${esc(state.testingService === 'llm' ? d.testing : d.discoverModels)}
+              <button class="btn btn-xs" data-action="test-conn" data-service="llm" data-cloud="0" ${state.testing.llm ? 'disabled' : ''}>
+                ${esc(state.testing.llm ? d.testing : d.discoverModels)}
               </button>
             </div>
             <div class="form-grid-2">
@@ -1406,16 +1690,44 @@ function renderModelsServiceCards(d: ReturnType<typeof getDict>, s: Settings, di
             ${modelPicker}
             <div id="model-result">${renderTestResult(state.llmTest)}</div>
           </div>`
-        : `<div class="card">
+        : (() => {
+            const isLoading = state.testing.llm;
+            const keyConfigured = Boolean(state.cloudLlmKey?.configured);
+            const loadedModels = state.llmTest?.ok ? state.llmTest.models : [];
+            const hasModels = loadedModels.length > 0;
+            const loadFailed = Boolean(state.llmTest && !state.llmTest.ok);
+            const emptyList = Boolean(state.llmTest?.ok && !loadedModels.length);
+            const showManual = state.modelManualMode || emptyList || loadFailed;
+            const triggerDisabled = isLoading || !keyConfigured;
+            const triggerText = isLoading
+              ? d.modelPlaceholderLoading
+              : !keyConfigured
+                ? s.cloudModel || d.modelPlaceholderNoKey
+                : s.cloudModel || d.modelPlaceholderPick(loadedModels.length);
+            const triggerIsPlaceholder = isLoading || !s.cloudModel;
+            const statusSpec = cloudLlmStatusSpec(s, d);
+            const statusCls = statusSpec.cls ? `status-pill ${statusSpec.cls}` : 'status-pill';
+            const statusHtml = `<span id="cloud-llm-status" class="${statusCls}"><span class="${statusSpec.spin ? 'status-spin' : 'status-dot'}"></span><span>${esc(statusSpec.text)}</span></span>`;
+            const labelAction = showManual && hasModels
+              ? `<button class="field-action" type="button" data-action="model-combo-list">${esc(d.backToModelList)}</button>`
+              : !showManual && !keyConfigured
+                ? `<button class="field-action" type="button" data-action="model-combo-manual">${esc(d.manualModelShort)}</button>`
+                : '';
+            const endpointLabel = s.cloudProvider === 'custom'
+              ? activeCloudLlmUrl(s) || ''
+              : llmCatalog.defaultUrl;
+            return `<div class="card">
             <div class="card-header">
               <div class="card-title">${ICON.cloud(13)} ${esc(d.cloudLlmTitle)}</div>
-              <button class="btn btn-xs" data-action="test-conn" data-service="llm" data-cloud="1" ${state.testingService === 'llm' ? 'disabled' : ''}>
-                ${esc(state.testingService === 'llm' ? d.testing : d.discoverModels)}
+              <button id="cloud-llm-refresh" class="btn btn-xs" type="button" data-action="test-conn" data-service="llm" data-cloud="1" ${isLoading || !keyConfigured ? 'disabled' : ''}>
+                ${esc(isLoading ? d.refreshingModels : d.refreshModels)}
               </button>
             </div>
-            <div class="form-grid-2">
+            <div class="form-grid-2-llm">
               <label class="field">
-                <span class="field-label">${esc(d.provider)}</span>
+                <div class="field-label-row">
+                  <span class="field-label">${esc(d.provider)}</span>
+                </div>
                 <select class="select" data-bind="cloudProvider" ${dis}>
                   ${(Object.keys(PROVIDER_CATALOG) as CloudProvider[])
                     .map(
@@ -1425,37 +1737,84 @@ function renderModelsServiceCards(d: ReturnType<typeof getDict>, s: Settings, di
                     .join('')}
                 </select>
               </label>
-              <label class="field">
-                <span class="field-label">${esc(d.model)}</span>
-                <input class="input mono" type="text" data-bind="cloudModel" value="${esc(s.cloudModel)}" placeholder="${esc(llmCatalog.models[0] || 'model-id')}" />
-              </label>
+              <div class="field">
+                <div class="field-label-row">
+                  <span class="field-label">${esc(showManual ? d.manualModelLabel : d.availableModels)}</span>
+                  ${labelAction}
+                </div>
+                ${
+                  showManual
+                    ? `<input class="input mono" id="cloud-model-manual" type="text" data-bind="cloudModel" value="${esc(s.cloudModel)}" placeholder="${esc(llmCatalog.models[0] || 'model-id')}" />`
+                    : `<div class="combo" id="model-combo-wrap">
+                        <button
+                          type="button"
+                          id="model-combo-trigger"
+                          class="combo-trigger ${state.modelPickerOpen ? 'is-open' : ''} ${isLoading ? 'is-loading' : ''}"
+                          data-action="model-combo-toggle"
+                          aria-haspopup="listbox"
+                          aria-expanded="${state.modelPickerOpen}"
+                          aria-controls="model-combo-popover"
+                          ${triggerDisabled ? 'disabled' : ''}
+                        >
+                          <span class="combo-value ${triggerIsPlaceholder ? 'combo-placeholder' : 'mono'}">${esc(triggerText)}</span>
+                          ${hasModels && s.cloudModel && !isLoading ? `<span class="combo-count">${loadedModels.length}</span>` : ''}
+                          <span class="combo-chevron" aria-hidden="true">▾</span>
+                        </button>
+                        <div class="combo-popover" id="model-combo-popover" ${state.modelPickerOpen ? '' : 'hidden'}>
+                          <div class="combo-search-wrap">
+                            <input
+                              type="search"
+                              id="model-combo-search"
+                              class="combo-search"
+                              value="${esc(state.modelPickerSearch)}"
+                              placeholder="${esc(d.modelSearchPlaceholder)}"
+                              aria-label="${esc(d.modelSearchPlaceholder)}"
+                              autocomplete="off"
+                            />
+                          </div>
+                          <div class="combo-list" id="model-combo-list" role="listbox" aria-label="${esc(d.availableModels)}">
+                            ${renderCloudModelListHtml(s, d)}
+                          </div>
+                          <div class="combo-footer">
+                            <button type="button" class="combo-manual-btn" data-action="model-combo-manual">
+                              <span>✎</span><span>${esc(d.manualModelAction)}</span>
+                            </button>
+                          </div>
+                        </div>
+                      </div>`
+                }
+              </div>
             </div>
-            ${modelPicker}
             ${
               s.cloudProvider === 'custom'
                 ? `<label class="field">
                     <span class="field-label">${esc(d.endpointUrl)}</span>
                     <input class="input mono" type="url" data-bind="cloudCustomUrl" value="${esc(s.cloudCustomUrl)}" placeholder="https://example.com/v1" ${dis} />
                   </label>`
-                : `<div class="muted-small mono">${esc(llmCatalog.defaultUrl)}</div>`
+                : ''
             }
+            <div class="endpoint-line">
+              <span class="mono">${esc(endpointLabel)}</span>
+              ${statusHtml}
+            </div>
+            <div class="card-divider"></div>
             <div class="field">
               <span class="field-label">${ICON.key(12)} ${esc(d.apiKeyLabel)}</span>
               <div class="input-group">
                 <input class="input mono" id="key-input-llm" type="password" autocomplete="off" placeholder="${esc(d.apiKeyPlaceholder)}" />
-                <button class="btn btn-sm" data-action="save-key" data-target="llm">${esc(d.saveKey)}</button>
-                ${state.cloudLlmKey?.configured ? `<button class="btn btn-sm btn-danger" data-action="delete-key" data-target="llm">${esc(d.removeKey)}</button>` : ''}
+                <button class="btn btn-sm btn-primary" type="button" data-action="save-key" data-target="llm">${esc(d.saveKey)}</button>
+                ${keyConfigured ? `<button class="btn btn-sm btn-danger" type="button" data-action="delete-key" data-target="llm">${esc(d.removeKey)}</button>` : ''}
               </div>
               <span class="muted-small">${esc(
                 state.cloudLlmKey?.error
                   ? state.cloudLlmKey.error
-                  : state.cloudLlmKey?.configured
-                    ? d.keyConfigured(state.cloudLlmKey.origin)
+                  : keyConfigured
+                    ? d.keyConfigured(state.cloudLlmKey!.origin)
                     : d.keyMissing
               )}</span>
             </div>
-            <div id="model-result">${renderTestResult(state.llmTest)}</div>
-          </div>`
+          </div>`;
+          })()}
     }
   `;
 }
@@ -2106,6 +2465,14 @@ async function commitSettings(next: Settings, openOverlayAfter: boolean): Promis
   }
 }
 
+document.addEventListener('click', (event) => {
+  if (!state.modelPickerOpen) return;
+  const el = event.target as HTMLElement | null;
+  if (!el?.closest('#model-combo-wrap')) {
+    closeModelPickerInPlace();
+  }
+});
+
 root.addEventListener('click', async (event) => {
   const target = (event.target as HTMLElement).closest<HTMLElement>('[data-action]');
   if (!target || !state.draft) return;
@@ -2136,6 +2503,7 @@ root.addEventListener('click', async (event) => {
         if (isOnboarding() && state.step === 2 && state.onboardingSubstep === nextSub && !hasActiveFormEdit()) {
           renderPreservingScroll();
         }
+        if (nextSub === 2) void maybeAutoLoadCloudModels();
       }
       break;
     }
@@ -2158,6 +2526,7 @@ root.addEventListener('click', async (event) => {
           ) {
             renderPreservingScroll();
           }
+          if (nextStep === 2 && expectedSub === 2) void maybeAutoLoadCloudModels();
         }
       }
       break;
@@ -2169,6 +2538,13 @@ root.addEventListener('click', async (event) => {
         if (state.step === 2) state.onboardingSubstep = 3;
       }
       render();
+      if (state.step === 2 && state.onboardingSubstep === 2) {
+        await refreshCredentialStatuses();
+        if (isOnboarding() && state.step === 2 && state.onboardingSubstep === 2 && !hasActiveFormEdit()) {
+          renderPreservingScroll();
+        }
+        void maybeAutoLoadCloudModels();
+      }
       break;
     case 'next-step':
       if (state.step === 2 && state.onboardingSubstep < 3) {
@@ -2180,6 +2556,7 @@ root.addEventListener('click', async (event) => {
           if (isOnboarding() && state.step === 2 && state.onboardingSubstep === expectedSub && !hasActiveFormEdit()) {
             renderPreservingScroll();
           }
+          if (expectedSub === 2) void maybeAutoLoadCloudModels();
         }
       } else {
         state.step = Math.min(3, state.step + 1);
@@ -2197,6 +2574,7 @@ root.addEventListener('click', async (event) => {
           ) {
             renderPreservingScroll();
           }
+          if (expectedStep === 2 && expectedSub === 2) void maybeAutoLoadCloudModels();
         }
       }
       break;
@@ -2217,6 +2595,7 @@ root.addEventListener('click', async (event) => {
         if (!isOnboarding() && state.tab === 'models' && state.modelsTab === expectedModelsTab && !hasActiveFormEdit()) {
           renderPreservingScroll();
         }
+        if (expectedModelsTab === 'model') void maybeAutoLoadCloudModels();
         return;
       }
       if (state.tab === 'context') {
@@ -2412,6 +2791,7 @@ root.addEventListener('click', async (event) => {
       if (await refreshCredentialStatuses() && !hasActiveFormEdit()) {
         renderPreservingScroll();
       }
+      if (state.draft?.modelMode !== 'local') void maybeAutoLoadCloudModels();
       break;
     case 'req-screen':
       await refreshPermissions(api.requestScreenPermission);
@@ -2433,7 +2813,8 @@ root.addEventListener('click', async (event) => {
       break;
     case 'save-key': {
       const which = target.dataset.target === 'stt' ? 'stt' : 'llm';
-      const input = document.getElementById(which === 'stt' ? 'key-input-stt' : 'key-input-llm') as HTMLInputElement | null;
+      const inputId = which === 'stt' ? 'key-input-stt' : 'key-input-llm';
+      const input = document.getElementById(inputId) as HTMLInputElement | null;
       if (!input) return;
       const secret = input.value;
       const provider = which === 'stt' ? s.cloudSttProvider : s.cloudProvider;
@@ -2448,10 +2829,33 @@ root.addEventListener('click', async (event) => {
         configured: false,
         error: String(e),
       }));
-      input.value = '';
+      const now = state.draft;
+      const stillSameTarget = Boolean(
+        now &&
+          (which === 'stt'
+            ? now.cloudSttProvider === provider && activeCloudSttUrl(now) === url
+            : now.cloudProvider === provider && activeCloudLlmUrl(now) === url)
+      );
+      if (!stillSameTarget) {
+        showToast(res.error ?? (s.language === 'zh' ? '先前供应商的密钥已更新至钥匙串。' : 'API key updated in Keychain for the previous provider.'));
+        break;
+      }
+      if (document.getElementById(inputId) === input) {
+        input.value = '';
+      }
       if (!res.error) invalidateConnection(which);
       if (which === 'stt') state.cloudSttKey = res;
-      else state.cloudLlmKey = res;
+      else {
+        state.cloudLlmKey = res;
+        state.modelManualMode = false;
+      }
+      const d = getDict(s.language);
+      if (!res.error && which === 'llm' && res.configured && now && now.modelMode !== 'local') {
+        showToast(d.keySavedAutoLoading);
+        render();
+        await runConnectionTest('llm', true, { openOnSuccess: true, replace: true });
+        break;
+      }
       showToast(res.error ?? (s.language === 'zh' ? '密钥已更新至钥匙串。' : 'API key updated in Keychain.'));
       render();
       break;
@@ -2460,10 +2864,29 @@ root.addEventListener('click', async (event) => {
       const which = target.dataset.target === 'stt' ? 'stt' : 'llm';
       const provider = which === 'stt' ? s.cloudSttProvider : s.cloudProvider;
       const url = which === 'stt' ? activeCloudSttUrl(s) : activeCloudLlmUrl(s);
-      const res = await api.deleteApiKey(provider, url);
+      const res = await api.deleteApiKey(provider, url).catch((e) => ({
+        provider,
+        origin: url,
+        configured: false,
+        error: String(e),
+      }));
+      const now = state.draft;
+      const stillSameTarget = Boolean(
+        now &&
+          (which === 'stt'
+            ? now.cloudSttProvider === provider && activeCloudSttUrl(now) === url
+            : now.cloudProvider === provider && activeCloudLlmUrl(now) === url)
+      );
+      if (!stillSameTarget) {
+        showToast(res.error ?? (s.language === 'zh' ? '已删除先前供应商的密钥。' : 'API key removed for the previous provider.'));
+        break;
+      }
       if (!res.error) invalidateConnection(which);
       if (which === 'stt') state.cloudSttKey = res;
-      else state.cloudLlmKey = res;
+      else {
+        state.cloudLlmKey = res;
+        state.modelManualMode = false;
+      }
       showToast(res.error ?? (s.language === 'zh' ? '已删除密钥。' : 'API key removed.'));
       render();
       break;
@@ -2471,38 +2894,33 @@ root.addEventListener('click', async (event) => {
     case 'test-conn': {
       const service = target.dataset.service === 'stt' ? 'stt' : 'llm';
       const isCloud = target.dataset.cloud === '1';
-      const url =
-        service === 'stt'
-          ? isCloud
-            ? activeCloudSttUrl(s)
-            : s.sttUrl
-          : isCloud
-            ? activeCloudLlmUrl(s)
-            : s.localLlmUrl;
-      const provider = service === 'stt' ? (isCloud ? s.cloudSttProvider : null) : isCloud ? s.cloudProvider : null;
-      if (state.testingService) return;
-      const mode = s.modelMode;
-      const revision = connectionRevision[service];
-      state.testingService = service;
-      render();
-      const res = await api.testConnection(service, url, provider, isCloud).catch((e): ConnectionTestResult => ({
-        service,
-        ok: false,
-        latencyMs: 0,
-        statusCode: null,
-        isLanHttp: false,
-        message: String(e),
-        models: [],
-      }));
-      state.testingService = null;
-      const now = state.draft;
-      if (!now || now.modelMode !== mode || revision !== connectionRevision[service]) { render(); return; }
-      const sameTarget = service === 'stt'
-        ? isCloud ? now.cloudSttProvider === provider && activeCloudSttUrl(now) === url : now.sttUrl === url
-        : isCloud ? now.cloudProvider === provider && activeCloudLlmUrl(now) === url : now.localLlmUrl === url;
-      if (sameTarget && service === 'stt') state.sttTest = res;
-      if (sameTarget && service === 'llm') state.llmTest = res;
-      render();
+      await runConnectionTest(service, isCloud, { openOnSuccess: false });
+      break;
+    }
+    case 'model-combo-toggle': {
+      if (state.testing.llm || !state.cloudLlmKey?.configured) break;
+      if (state.modelPickerOpen) closeModelPickerInPlace();
+      else openModelPickerInPlace();
+      break;
+    }
+    case 'model-combo-select': {
+      const picked = target.dataset.model;
+      if (picked) {
+        selectCloudModelInPlace(picked);
+      }
+      break;
+    }
+    case 'model-combo-manual': {
+      state.modelManualMode = true;
+      state.modelPickerOpen = false;
+      renderPreservingScroll();
+      document.getElementById('cloud-model-manual')?.focus({ preventScroll: true });
+      break;
+    }
+    case 'model-combo-list': {
+      state.modelManualMode = false;
+      renderPreservingScroll();
+      document.getElementById('model-combo-trigger')?.focus({ preventScroll: true });
       break;
     }
     case 'pick-folder': {
@@ -2803,7 +3221,47 @@ root.addEventListener('click', async (event) => {
 });
 
 root.addEventListener('keydown', (event) => {
-  const tab = (event.target as HTMLElement | null)?.closest<HTMLButtonElement>('.models-seg [role="tab"]');
+  const target = event.target as HTMLElement | null;
+  if (target?.id === 'model-combo-trigger') {
+    if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && !state.modelPickerOpen) {
+      event.preventDefault();
+      openModelPickerInPlace();
+      return;
+    }
+    if (event.key === 'Escape' && state.modelPickerOpen) {
+      event.preventDefault();
+      closeModelPickerInPlace();
+      return;
+    }
+  }
+  if (target?.id === 'model-combo-search' && state.modelPickerOpen && state.draft) {
+    const items = filteredCloudModels();
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      state.modelPickerActiveIndex = Math.min(Math.max(0, items.length - 1), state.modelPickerActiveIndex + 1);
+      updateCloudModelListInPlace();
+      return;
+    }
+    if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      state.modelPickerActiveIndex = Math.max(0, state.modelPickerActiveIndex - 1);
+      updateCloudModelListInPlace();
+      return;
+    }
+    if (event.key === 'Enter' && items.length) {
+      event.preventDefault();
+      const idx = Math.min(Math.max(0, state.modelPickerActiveIndex), items.length - 1);
+      selectCloudModelInPlace(items[idx]);
+      return;
+    }
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      closeModelPickerInPlace();
+      document.getElementById('model-combo-trigger')?.focus({ preventScroll: true });
+      return;
+    }
+  }
+  const tab = target?.closest<HTMLButtonElement>('.models-seg [role="tab"]');
   if (!tab) return;
   const tabs: ModelsTab[] = ['mode', 'audio', 'model'];
   const idx = tabs.indexOf((tab.dataset.modelsTab as ModelsTab) ?? 'mode');
@@ -2827,6 +3285,12 @@ root.addEventListener('input', (event) => {
   if (panel && el.id === 'review-scope') { panel.scope = el.value as ReviewScope; return; }
   const s = state.draft;
   if (!s) return;
+  if (el.id === 'model-combo-search') {
+    state.modelPickerSearch = el.value;
+    state.modelPickerActiveIndex = 0;
+    updateCloudModelListInPlace();
+    return;
+  }
   if (el.id === 'model-search') {
     const options = document.getElementById('model-options') as HTMLSelectElement;
     const term = el.value.trim().toLowerCase();
@@ -3018,9 +3482,11 @@ root.addEventListener('change', async (event) => {
     switchProvider(s, el.value as CloudProvider, providerDrafts);
     invalidateConnection('llm');
     state.cloudLlmKey = null;
+    state.modelManualMode = false;
     render();
-    if (await refreshCredentialStatuses() && !hasActiveFormEdit()) {
-      renderPreservingScroll();
+    if (await refreshCredentialStatuses()) {
+      if (!isEditingTextInput()) renderPreservingScroll();
+      void maybeAutoLoadCloudModels();
     }
   } else if (bind === 'cloudSttProvider') {
     s.cloudSttProvider = el.value as CloudProvider;
@@ -3035,8 +3501,9 @@ root.addEventListener('change', async (event) => {
   } else if (bind === 'cloudCustomUrl' || bind === 'cloudSttUrl') {
     if (bind === 'cloudCustomUrl') state.cloudLlmKey = null;
     else state.cloudSttKey = null;
-    if (await refreshCredentialStatuses() && !hasActiveFormEdit()) {
-      renderPreservingScroll();
+    if (await refreshCredentialStatuses()) {
+      if (!hasActiveFormEdit()) renderPreservingScroll();
+      if (bind === 'cloudCustomUrl') void maybeAutoLoadCloudModels();
     }
   }
 });
@@ -3072,6 +3539,7 @@ async function boot(): Promise<void> {
     refreshContextPacks(),
   ]);
   render();
+  void maybeAutoLoadCloudModels();
 
   await api.onChooseMeeting(() => void newMeeting());
   await api.onSnapshot((nextSnap) => {
