@@ -65,6 +65,30 @@ In **Actions → From notes**, select the mentions of one commitment across meet
 
 Classify the source notes as open work and approve the brief to carry them forward. Open and blocked mentions stay in the next meeting. Marking an action **Done** removes its linked mentions from the brief, agenda and follow-up picker. Reopen the action to restore them. Existing notes and decisions stay intact. If a new meeting repeats the same request, it can appear again once you approve that meeting's notes. Repair missing links before relying on an action to close related work.
 
+When creating an action, try selecting a line such as `Send the revised quote · Owner: Sam Lee · Due: 2027-02-08 [T4]`. The first selected note supplies an editable title. OpenGlance checks the selected lines locally for explicit English or Chinese owner and due date labels. It accepts full dates with a year, including `2027/2/8` and `2027年2月8日`. A relative date such as Friday needs manual entry. Verify the fields against the original notes, especially for proposed work.
+
+Conflicting values leave that suggestion blank. Selecting or removing notes updates suggestions until you edit or clear a field yourself. Confirm the owner again after changing the evidence, or leave it blank. Choose **Save action** to record your choice. Existing actions keep their saved fields when you change links. This step never contacts a task tracker.
+
+## Link an action to GitHub
+
+Save the action and verify its sources. Select **GitHub** in the action footer.
+
+**Link an existing issue.** Paste a full issue URL such as `https://github.com/owner/repo/issues/42` into **Destination or existing issue URL**. Check the URL, leave the token blank for a public issue or enter a scoped read token for a private repository, then choose **Confirm and link existing issue**. OpenGlance reads the issue once and saves the verified link and status locally. No action fields are sent. A pull request, a redirect or an unverified issue leaves the action unlinked. An existing link or pending creation must be handled through its own refresh flow.
+
+**Create a new issue.** Enter only `owner/repo`. Check the destination repository and visibility, title, owner, due date and random recovery reference. Only the saved title and displayed body are submitted. Edit sensitive text in the saved action first. Owner and date are plain text, with no assignment or notification settings changed by OpenGlance. Normal GitHub notifications may still apply.
+
+Use a [fine-grained token](https://docs.github.com/en/rest/issues/issues) for just the intended repository. Creating requires Issues write access. A [public issue](https://docs.github.com/en/rest/issues/issues#get-an-issue) can be linked or refreshed without a token. An empty field sends one read request for the chosen repository and issue number without an authorization header. If that fails, check the link, wait or provide a token with Issues read access. OpenGlance never retries a failed token request anonymously. Private reads and recovery of an unconfirmed creation require a read token. The token is cleared after use and never stored with the project. Confirm once to create an issue on github.com. The link remains with the local action. Deleting a local record does not delete anything on GitHub.
+
+Refresh reads the issue state and [closure reason](https://docs.github.com/en/rest/issues/issues#update-an-issue). Choose **Keep local** to leave the action unchanged. **Adopt GitHub status** can reopen a completed action or mark an action done when GitHub explicitly reports completion. A duplicate, a closure marked *not planned* or a missing reason keeps the blocker and local status intact. Refresh older links to check the reason or review the issue and edit the action manually.
+
+Adopting updates only the local action, and closing a blocked action clears its local blocker. The saved issue link stays in place. Adoption makes no further GitHub request. If the local action changed while the dialog was open, reload it before trying again. When you reopen the dialog, **GitHub last known** identifies the saved state. Refresh successfully in this dialog before adopting a change. Trying another refresh invalidates the earlier result, including when the network or permission check fails. The saved link and local blocker stay intact. No background sync runs.
+
+If GitHub rejects creation or a connection cannot be established, the dialog keeps your destination and refreshes the preview. Check the saved details, correct the problem, enter the token again and confirm. OpenGlance never retries creation automatically.
+
+If the result is unknown, leave the number empty and select **Refresh status**. OpenGlance [searches issue bodies](https://docs.github.com/en/rest/search/search#search-issues-and-pull-requests) in the selected repository using the random reference. This read sends no action title or notes. The app requires one complete result and verifies the repository, issue URL and exact reference before linking. Indexing can take time. If the result is missing or ambiguous, the action stays pending. Refresh later or enter the verified issue number for a direct check. Do not recreate the action to retry.
+
+For Jira or Asana, a future connector would use the same reviewed action fields, provider-specific project and task identifiers, a scoped grant and a durable reference before sending. It must verify the destination and recover uncertain results before permitting another write. Neither provider is enabled.
+
 ## Recurring materials
 
 Open **Meeting series → Materials → Link from library**. Review a context pack and link it to this series. When preparing a meeting, the approved brief and current linked packs are selected together. Uncheck individual packs for this meeting, or choose **Link only** to skip the brief, recurring packs and glossary. Additional packs selected under **Meeting materials** apply only to this meeting.

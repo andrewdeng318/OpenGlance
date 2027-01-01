@@ -1,4 +1,5 @@
 //! A private action belongs to one series. Only explicit user edits are persisted.
+pub(crate) mod github;
 use super::{Library, evidence, load, save};
 use crate::{archive, state::AppState};
 use chrono::NaiveDate;
@@ -30,6 +31,8 @@ struct Fields {
 
 #[derive(Serialize, Deserialize)]
 pub(super) struct Stored {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    github: Option<github::Link>,
     fields: Fields,
     sources: BTreeMap<String, BTreeSet<Uuid>>,
 }
@@ -60,6 +63,7 @@ pub struct Request {
 
 #[derive(Serialize)]
 struct Row {
+    github: Option<github::Link>,
     #[serde(flatten)]
     fields: Fields,
     keys: Vec<String>,
@@ -196,7 +200,8 @@ pub(super) fn board(dir: &Path, req: Request) -> Result<Board, String> {
             } else {
                 None
             };
-            tasks.insert(id.unwrap_or_else(Uuid::new_v4), Stored { fields, sources });
+            let github = original.and_then(|task| task.github.clone());
+            tasks.insert(id.unwrap_or_else(Uuid::new_v4), Stored { fields, sources, github });
         }
         Some(Change::Remove { id }) => {
             tasks.remove(&id).ok_or("invalid")?;
@@ -216,6 +221,7 @@ pub(super) fn board(dir: &Path, req: Request) -> Result<Board, String> {
             Some((
                 *id,
                 Row {
+                    github: task.github.clone(),
                     needs_relink: keys.len() != task.sources.len(),
                     sessions: covered_sources.values().flatten().copied().collect(),
                     covered_sources,

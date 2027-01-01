@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { actionDraft, actionRows } from '../src/lib/series-actions.ts';
+import { actionDraft, actionRows, githubActionStatus, githubDestination } from '../src/lib/series-actions.ts';
 import { approvalItems, carryItems, followUpIds } from '../src/lib/series-api.ts';
 import {
   addAgendaDraftItem,
@@ -13,6 +13,29 @@ import {
   removeAgendaDraftItem,
   updateAgendaDraftItem,
 } from '../src/lib/calendar-brief.ts';
+
+test('existing issue URLs stay separate from destinations that can create issues', () => {
+  assert.deepEqual(githubDestination('demo/north'), {repo:'demo/north', number:null});
+  assert.deepEqual(githubDestination(' https://github.com/demo/north/issues/42/ '), {repo:'demo/north', number:42});
+  for (const url of ['demo/north#42', 'https://github.com/demo/north/pull/42',
+    'https://github.com/demo/north/issues/0', 'https://example.org/demo/north/issues/42']) {
+    assert.equal(githubDestination(url), null);
+  }
+});
+
+test('saved GitHub status alone cannot close a blocker or reopen a completed action', () => {
+  assert.equal(githubActionStatus({closed:true, closeReason:'completed'}, false), null);
+  assert.equal(githubActionStatus({closed:false}, false), null);
+});
+
+test('GitHub closure requires explicit completion before an action can adopt it', () => {
+  assert.equal(githubActionStatus({closed: true, closeReason: 'completed'}, true), 'closed');
+  for (const closeReason of ['duplicate', 'not_planned', undefined, 'unknown']) {
+    assert.equal(githubActionStatus({closed: true, closeReason}, true), null);
+  }
+  assert.equal(githubActionStatus({closed: null}, true), null);
+  assert.equal(githubActionStatus({closed: false}, true), 'open');
+});
 
 test('calendar brief uses dated approved sources and keeps edited agenda separate', () => {
   const en = (_, english) => english;

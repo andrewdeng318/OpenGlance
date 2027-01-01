@@ -1790,6 +1790,7 @@ pub fn run() {
             series::meeting_series,
             series::access::agent_access,
             series::actions::series_actions,
+            series::actions::github::github_issue,
             series::series_evidence,
             series::vocabulary::series_vocabulary,
             series::contacts::series_contacts,

@@ -253,6 +253,13 @@ dialog [role=alert]:not(:empty) { color: var(--warn-text); padding: 8px 16px; }
 .task-meta .warn { background: var(--warn-bg); }
 .task-list .warn, .task-list .task-meta { font-size: 11px; }
 .task-detail { min-width: 0; padding-bottom: 0; border-left: 1px solid var(--border); background: var(--bg-subtle); }
+dialog:has(.github-sheet) { width: min(565px, 92vw); }
+.github-sheet { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; }
+.github-sheet label, .github-sheet > span { font-size: 12px; color: var(--text-secondary); }
+.github-sheet strong, .github-sheet input { display: block; margin-top: 4px; color: var(--text-primary); }
+.github-sheet pre { margin: 0; padding: 10px; white-space: pre-wrap; border-radius: var(--radius-sm); background: var(--bg-subtle); border: 1px dashed var(--border-strong); }
+.github-sheet .notice-bar { display: flex; flex-wrap: wrap; gap: 8px; }
+
 .task-detail form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 9px; }
 .task-detail label { color: var(--text-secondary); }
 .task-detail .text-input { margin-top: 3px; padding: 5px 7px; font: inherit; min-width: 0; }
