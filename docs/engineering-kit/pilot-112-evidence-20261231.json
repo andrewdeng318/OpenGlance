@@ -1,0 +1,60 @@
+{
+  "recorded": "2026-12-31",
+  "mode": "independent rerun and code review; hardware not run",
+  "implementer": "ZCZY318",
+  "artifact_sha256": null,
+  "observations": [
+    {
+      "id": "automated",
+      "surface": "automated",
+      "status": "pass",
+      "candidate_sha": "4a58d9c6ad63efd80132f713466251cbad6dd7a7",
+      "evidence": "https://github.com/andrewdeng318/OpenGlance/pull/116#issuecomment-8239260569",
+      "note": "Fresh offline locked lib tests at this SHA: 174 passed, 0 failed, 5 ignored, 12.84s. git diff --check passed."
+    },
+    {
+      "id": "independent-review",
+      "surface": "review",
+      "status": "pass",
+      "candidate_sha": "4a58d9c6ad63efd80132f713466251cbad6dd7a7",
+      "reviewer": "codex-session-20261231",
+      "evidence": "https://github.com/andrewdeng318/OpenGlance/pull/116#issuecomment-8239260569",
+      "note": "Separate session from the commit. Mic-only continuous suppression before STT; system audio stays the reference and is still transcribed. No new permission or network path. This is not a hardware sign-off."
+    },
+    {
+      "id": "package-launch",
+      "surface": "packaged_app",
+      "status": "pending",
+      "candidate_sha": "4a58d9c6ad63efd80132f713466251cbad6dd7a7",
+      "note": "No isolated package built or launched. Daily app 0.2.0-rc.16 left running and was not replaced."
+    },
+    {
+      "id": "remote-only",
+      "surface": "hardware",
+      "status": "pending",
+      "candidate_sha": "4a58d9c6ad63efd80132f713466251cbad6dd7a7",
+      "note": "Not captured. Offline fixture has 4 remote cues in a 56.000s track; expected one line each, observed live count not measured."
+    },
+    {
+      "id": "double-talk",
+      "surface": "hardware",
+      "status": "pending",
+      "candidate_sha": "4a58d9c6ad63efd80132f713466251cbad6dd7a7",
+      "note": "Not captured. Fixture schedules near and remote on separate turns, not simultaneous speech. Recovery time not measured."
+    },
+    {
+      "id": "mic-only",
+      "surface": "hardware",
+      "status": "pending",
+      "candidate_sha": "4a58d9c6ad63efd80132f713466251cbad6dd7a7",
+      "note": "Not captured. Fixture has 4 near cues; live mic-only retention was not tested. Permissions were not requested for this SHA."
+    },
+    {
+      "id": "pause-resume",
+      "surface": "hardware",
+      "status": "pending",
+      "candidate_sha": "4a58d9c6ad63efd80132f713466251cbad6dd7a7",
+      "note": "Not run. No pause/resume recovery time recorded."
+    }
+  ]
+}

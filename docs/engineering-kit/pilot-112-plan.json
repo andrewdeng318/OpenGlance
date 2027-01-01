@@ -1,0 +1,41 @@
+{
+  "issue": "https://github.com/andrewdeng318/OpenGlance/issues/112",
+  "candidate_sha": "4a58d9c6ad63efd80132f713466251cbad6dd7a7",
+  "requirements": [
+    {
+      "id": "automated",
+      "surface": "automated",
+      "criterion": "Re-run relevant Rust tests at the candidate revision"
+    },
+    {
+      "id": "independent-review",
+      "surface": "review",
+      "criterion": "Independent review of capture, echo suppression and privacy boundaries"
+    },
+    {
+      "id": "package-launch",
+      "surface": "packaged_app",
+      "criterion": "Build and launch an isolated candidate; record artifact SHA-256 and rollback"
+    },
+    {
+      "id": "remote-only",
+      "surface": "hardware",
+      "criterion": "Remote-only playback is represented once, with no spurious microphone duplicate"
+    },
+    {
+      "id": "double-talk",
+      "surface": "hardware",
+      "criterion": "Distinct simultaneous remote and near-side speech both remain"
+    },
+    {
+      "id": "mic-only",
+      "surface": "hardware",
+      "criterion": "Mic-only utterance is retained without a remote reference"
+    },
+    {
+      "id": "pause-resume",
+      "surface": "hardware",
+      "criterion": "Pause/resume preserves speech and avoids echo bursts"
+    }
+  ]
+}

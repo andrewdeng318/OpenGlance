@@ -12,6 +12,10 @@ Push each independently verifiable change while it is fresh. On active developme
 
 Before requesting review, inspect the full diff, test the affected workflow, scan all proposed commits for secrets, and disclose any skipped checks. Use only synthetic meeting examples. Keep identifiers, local paths, customer data, signing credentials and build products out of Git. A secret found in published history needs rotation and a separate remediation plan.
 
+## Engineering Kit
+
+Use the [repository-local Engineering Kit](engineering-kit/README.md) to route each actual implementation and review task. Review findings and test evidence are recorded with the exact revision. For native acceptance, use the existing release checklist and the fail-closed evidence reconciliation in native-release-check. Do not require a new packaged local build for every routine PR; queued physical checks are performed together for the candidate. CI development bundles do not replace physical acceptance.
+
 ## Merge decisions
 
 A maintainer reviews each external contribution. With a single maintainer, the ruleset has no universal approval count. The following checks are maintainer responsibilities.

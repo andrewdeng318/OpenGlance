@@ -1,0 +1,59 @@
+{
+  "recorded": "2026-12-31",
+  "mode": "read-only historical reconciliation",
+  "implementer": "not identified in independently verified evidence",
+  "artifact_sha256": null,
+  "observations": [
+    {
+      "id": "automated",
+      "surface": "automated",
+      "status": "pending",
+      "candidate_sha": "4a58d9c6ad63efd80132f713466251cbad6dd7a7",
+      "note": "PR #116 reports 174 passing Rust tests and 5 ignored; not independently rerun.",
+      "evidence": "https://github.com/andrewdeng318/OpenGlance/pull/116"
+    },
+    {
+      "id": "independent-review",
+      "surface": "review",
+      "status": "pending",
+      "candidate_sha": "4a58d9c6ad63efd80132f713466251cbad6dd7a7",
+      "note": "No independent candidate-specific review recorded."
+    },
+    {
+      "id": "package-launch",
+      "surface": "packaged_app",
+      "status": "pending",
+      "candidate_sha": "4a58d9c6ad63efd80132f713466251cbad6dd7a7",
+      "note": "PR #116 says no package build or installation was performed.",
+      "evidence": "https://github.com/andrewdeng318/OpenGlance/pull/116"
+    },
+    {
+      "id": "remote-only",
+      "surface": "hardware",
+      "status": "pending",
+      "candidate_sha": "4a58d9c6ad63efd80132f713466251cbad6dd7a7",
+      "note": "No live physical observation for the exact candidate."
+    },
+    {
+      "id": "double-talk",
+      "surface": "hardware",
+      "status": "pending",
+      "candidate_sha": "4a58d9c6ad63efd80132f713466251cbad6dd7a7",
+      "note": "No live physical observation for the exact candidate."
+    },
+    {
+      "id": "mic-only",
+      "surface": "hardware",
+      "status": "pending",
+      "candidate_sha": "4a58d9c6ad63efd80132f713466251cbad6dd7a7",
+      "note": "No live physical observation for the exact candidate."
+    },
+    {
+      "id": "pause-resume",
+      "surface": "hardware",
+      "status": "pending",
+      "candidate_sha": "4a58d9c6ad63efd80132f713466251cbad6dd7a7",
+      "note": "No live physical observation for the exact candidate."
+    }
+  ]
+}

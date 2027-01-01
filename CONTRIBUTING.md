@@ -2,6 +2,8 @@
 
 Thanks for helping improve OpenGlance! Issues, design feedback, documentation updates, and pull requests are welcome.
 
+For code changes, follow the [Engineering Kit](docs/engineering-kit/README.md). Include actual specialist use and check results in the PR, and distinguish deferred native checks from passed automated checks.
+
 ## Development workflow
 
 Start with the [roadmap](ROADMAP.md) and [open issues](https://github.com/andrewdeng318/OpenGlance/issues). Every change, including small fixes, design work and documentation, starts with a matching issue. Search existing issues and PRs first. If nothing matches, [open an issue](https://github.com/andrewdeng318/OpenGlance/issues/new/choose) with a fictional example, the desired outcome, acceptance criteria and any data or permission impact. Keep unrelated ideas separate.

@@ -4,6 +4,11 @@ OpenGlance helps people follow a live conversation, check what was decided and s
 
 [Project board](https://github.com/users/andrewdeng318/projects/5/views/1) · [Open issues](https://github.com/andrewdeng318/OpenGlance/issues?q=is%3Aissue%20is%3Aopen) · [Core workflows (P0)](https://github.com/andrewdeng318/OpenGlance/issues?q=is%3Aissue%20is%3Aopen%20label%3AP0) · [Improvements (P1)](https://github.com/andrewdeng318/OpenGlance/issues?q=is%3Aissue%20is%3Aopen%20label%3AP1) · [Milestones](https://github.com/andrewdeng318/OpenGlance/milestones) · [Releases](https://github.com/andrewdeng318/OpenGlance/releases)
 
+
+## Engineering workflow
+
+[#234](https://github.com/andrewdeng318/OpenGlance/issues/234) · Adopt the [repository-local Engineering Kit](docs/engineering-kit/README.md) and scoped Rust, Tauri and TypeScript quality checks. Main remains the only long-lived product-development branch; review and merge Kit updates through short-lived documentation branches. Native acceptance still requires exact-candidate evidence.
+
 ## Where to start
 
 Try a call with synthetic audio on a Mac. Can you record both sides without sharing a screen, switch headsets without losing the conversation, and find the saved notes after the call? The capture work below should make each step predictable. [Report hardware results #42](https://github.com/andrewdeng318/OpenGlance/issues/42) with the macOS version, device type and observed behavior. Leave out recordings and identifying information.
