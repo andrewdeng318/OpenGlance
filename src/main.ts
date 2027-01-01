@@ -2883,7 +2883,6 @@ root.addEventListener('input', (event) => {
     s.cloudSttUrl = el.value;
     invalidateConnection('stt');
     state.cloudSttKey = null;
-    s.cloudDisclosureAccepted = false;
   } else if (bind === 'cloudSttModel') s.cloudSttModel = el.value;
   else if (bind === 'localLlmUrl') {
     s.localLlmUrl = el.value;
@@ -2893,7 +2892,6 @@ root.addEventListener('input', (event) => {
     s.cloudCustomUrl = el.value;
     invalidateConnection('llm');
     state.cloudLlmKey = null;
-    s.cloudDisclosureAccepted = false;
   } else if (bind === 'cloudModel') s.cloudModel = el.value;
   else if (bind === 'systemPrompt') s.systemPrompt = el.value;
 
@@ -3026,7 +3024,6 @@ root.addEventListener('change', async (event) => {
     s.cloudSttProvider = el.value as CloudProvider;
     s.cloudSttUrl = PROVIDER_CATALOG[s.cloudSttProvider].defaultUrl;
     invalidateConnection('stt');
-    s.cloudDisclosureAccepted = false;
     state.cloudSttKey = null;
     render();
     if (await refreshCredentialStatuses() && !hasActiveFormEdit()) {

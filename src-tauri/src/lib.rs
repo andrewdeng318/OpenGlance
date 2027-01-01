@@ -390,15 +390,6 @@ fn routing_changed(old: &Settings, next: &Settings) -> bool {
         || old.loopback_device != next.loopback_device
 }
 
-fn cloud_destination_changed(old: &Settings, next: &Settings) -> bool {
-    old.cloud_provider != next.cloud_provider
-        || old.cloud_custom_url.trim().trim_end_matches('/')
-            != next.cloud_custom_url.trim().trim_end_matches('/')
-        || old.cloud_stt_provider != next.cloud_stt_provider
-        || old.cloud_stt_url.trim().trim_end_matches('/')
-            != next.cloud_stt_url.trim().trim_end_matches('/')
-}
-
 async fn start_session_internal(app: &AppHandle, state: &Arc<AppState>, request: Option<meeting::Start>) -> Result<(), String> {
     let session_id = {
         let _archive = state.archive_lock.lock().await;
@@ -833,12 +824,6 @@ async fn save_settings(
                 "End the current session before changing model mode, endpoints, cloud consent, or audio devices."
                     .into(),
             );
-        }
-        if cloud_destination_changed(&guard.settings, &settings)
-            && guard.settings.cloud_disclosure_accepted
-            && settings.cloud_disclosure_accepted
-        {
-            settings.cloud_disclosure_accepted = false;
         }
         let old_dest = context::current_llm_destination(&guard.settings);
         let new_dest = context::current_llm_destination(&settings);
@@ -1894,22 +1879,6 @@ mod tests {
         assert!(routing_changed(&old, &new));
         new.local_llm_model.clear();
         assert!(routing_changed(&old, &new));
-    }
-
-    #[test]
-    fn detects_cloud_destination_changes() {
-        let base = Settings::default();
-        let mut trailing_slash = base.clone();
-        trailing_slash.cloud_stt_url = "https://api.openai.com/v1/".into();
-        assert!(!cloud_destination_changed(&base, &trailing_slash));
-
-        let mut changed_provider = base.clone();
-        changed_provider.cloud_provider = CloudProvider::Anthropic;
-        assert!(cloud_destination_changed(&base, &changed_provider));
-
-        let mut changed_url = base.clone();
-        changed_url.cloud_custom_url = "https://example.com/v1".into();
-        assert!(cloud_destination_changed(&base, &changed_url));
     }
 
     #[test]

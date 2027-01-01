@@ -348,7 +348,7 @@ fn prepare(
     if req.destination_key != dest.key {
         return Err("stale".into());
     }
-    if dest.is_cloud && !req.cloud_confirmed {
+    if dest.is_cloud && (!settings.cloud_disclosure_accepted || !req.cloud_confirmed) {
         return Err("consent".into());
     }
     let language = if settings.language == Language::Zh {
