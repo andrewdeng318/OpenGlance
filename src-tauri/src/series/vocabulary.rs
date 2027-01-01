@@ -56,6 +56,27 @@ impl Rules {
         Ok(Self(rules))
     }
 
+    // Expand only the search topic. Keep a multiword spelling together and prefer
+    // the longest glossary entry at each word boundary, just as in live correction.
+    pub(super) fn search_terms(&self, mut topic: &str) -> Vec<Vec<String>> {
+        let entries: Vec<_> = self.0.iter().map(|(key, name)| (key.to_lowercase(), name)).collect();
+        let mut terms = Vec::new();
+        while !topic.is_empty() {
+            if let Some((key, name)) = entries.iter().find(|(key, _)| {
+                topic.strip_prefix(key).is_some_and(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
+            }) {
+                terms.push(entries.iter().filter(|(_, group)| group == name)
+                    .map(|(variant, _)| variant.clone()).collect());
+                topic = topic[key.len()..].trim_start();
+            } else {
+                let (word, rest) = topic.split_once(char::is_whitespace).unwrap_or((topic, ""));
+                terms.push(vec![word.to_owned()]);
+                topic = rest.trim_start();
+            }
+        }
+        terms
+    }
+
     pub(crate) fn correct(&self, text: String) -> String {
         if self.0.is_empty() {
             return text;

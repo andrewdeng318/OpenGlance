@@ -1,7 +1,7 @@
 //! On-demand local search. Transcript turns never become model evidence.
 use super::{
     AppHandle, AppState, Arc, BTreeMap, BTreeSet, DateTime, Path, State, Utc, Uuid, WebviewWindow,
-    archive, context, digest, load, visit,
+    archive, context, digest, load, visit, vocabulary::Rules,
 };
 use crate::{review::SavedMeeting, state::Settings};
 use chrono::{Datelike, Days, Local, NaiveDate};
@@ -59,7 +59,7 @@ pub(crate) fn allowed(settings: &Settings) -> Result<(), String> {
 struct Filters<'a> {
     dates: Option<std::ops::RangeInclusive<NaiveDate>>,
     speaker: Option<&'a str>,
-    words: Vec<&'a str>,
+    topic: &'a str,
 }
 
 fn filters(query: &str, today: NaiveDate) -> Result<Filters<'_>, String> {
@@ -103,20 +103,38 @@ fn filters(query: &str, today: NaiveDate) -> Result<Filters<'_>, String> {
     Ok(Filters {
         dates,
         speaker,
-        words: rest.split_whitespace().collect(),
+        topic: rest.trim(),
     })
 }
 
-fn excerpt(text: &str, words: &[&str]) -> Option<String> {
+fn position(text: &str, spellings: &[String]) -> Option<usize> {
+    if let [word] = spellings {
+        return text.find(word);
+    }
+    // A short alias such as "AI" must not match the middle of "mail".
+    let word = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    spellings
+        .iter()
+        .filter_map(|variant| {
+            text.match_indices(variant).find_map(|(i, matched)| {
+                let before = matched.starts_with(word) && text[..i].ends_with(word);
+                let after = matched.ends_with(word) && text[i + matched.len()..].starts_with(word);
+                (!before && !after).then_some(i)
+            })
+        })
+        .min()
+}
+
+fn excerpt(text: &str, terms: &[Vec<String>]) -> Option<String> {
     let safe = context::redact_secrets(text.trim()).0;
     if safe.is_empty() {
         return None;
     }
-    let offset = if let Some((first, rest)) = words.split_first() {
+    let offset = if let Some((first, rest)) = terms.split_first() {
         let lower = safe.to_lowercase();
-        let start = lower.find(first)?;
-        if !rest.iter().all(|word| lower.contains(word)) {
-            return None;
+        let start = position(&lower, first)?;
+        for term in rest {
+            position(&lower, term)?;
         }
         lower[..start].chars().count().saturating_sub(60)
     } else {
@@ -154,6 +172,12 @@ fn search(
     if !lib.series.contains_key(&series_id) || &ids != source_ids {
         return Err("stale".into());
     }
+    let glossary = lib
+        .vocabulary
+        .get(&series_id)
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let terms = Rules::compile(glossary)?.search_terms(filter.topic);
     let mut by_meeting = BTreeMap::new();
     visit(dir, &ids, |id, started, ended, detail| {
         by_meeting.remove(&id);
@@ -188,7 +212,7 @@ fn search(
                 {
                     return None;
                 }
-                let excerpt = excerpt(&turn.text, &filter.words)?;
+                let excerpt = excerpt(&turn.text, &terms)?;
                 Some(Hit {
                     session_id: id,
                     line: n + 1,
@@ -255,6 +279,21 @@ mod tests {
         let mut library = super::super::Library::default();
         library.series.insert(project, "Test".into());
         library.series.insert(other, "Unrelated".into());
+        library.vocabulary.insert(
+            project,
+            serde_json::from_value(serde_json::json!([
+                {"name":"Spare Kit","aliases":["备件", "Replacement devices"]},
+                {"name":"Spare","aliases":["Introduction"]}
+            ]))
+            .unwrap(),
+        );
+        library.vocabulary.insert(
+            other,
+            serde_json::from_value(serde_json::json!([
+                {"name":"OtherKit","aliases":["Replacement devices"]}
+            ]))
+            .unwrap(),
+        );
         let mut ids = BTreeSet::new();
         for (parent, json, finished) in [
             (project, true, true),
@@ -313,6 +352,25 @@ mod tests {
         ] {
             assert!(search(&dir, project, &ids, term).unwrap().is_empty());
         }
+        for topic in [
+            "Spare Kit",
+            "备件 设备",
+            "replacement devices",
+            "spare kit 替换",
+        ] {
+            let query = format!("meeting:{day} @Sam Lee: {topic}");
+            let found = search(&dir, project, &ids, &query).unwrap();
+            assert_eq!(found.len(), 2);
+            assert!(
+                found
+                    .iter()
+                    .all(|hit| hit.excerpt == "Replacement devices 替换设备"
+                        && hits.iter().any(|src| src.digest == hit.digest))
+            );
+        }
+        for query in ["otherkit", "@备件", "备件 introduction"] {
+            assert!(search(&dir, project, &ids, query).unwrap().is_empty());
+        }
         for hit in hits {
             assert_eq!(hit.speaker.as_deref(), Some("Sam Lee"));
             assert!(ids.contains(&hit.session_id));
@@ -360,7 +418,7 @@ mod tests {
         let friday = NaiveDate::from_ymd_opt(2027, 1, 1).unwrap();
         let last = filters("meeting:last-week @sam lee: pilot", friday).unwrap();
         assert_eq!(last.speaker, Some("sam lee"));
-        assert_eq!(last.words, ["pilot"]);
+        assert_eq!(last.topic, "pilot");
         assert_eq!(
             last.dates.unwrap(),
             friday - Days::new(11)..=friday - Days::new(5)
@@ -392,9 +450,12 @@ mod tests {
             })
             .is_err()
         );
+        let terms = vec![vec!["人工智能".into(), "ai".into()]];
+        assert!(excerpt("Send mail", &terms).is_none());
+        assert_eq!(excerpt("AI 项目", &terms).as_deref(), Some("AI 项目"));
         let text = format!("{} delivery {}", "交".repeat(300), "付".repeat(500));
-        let sample = excerpt(&text, &["delivery"]).unwrap();
+        let sample = excerpt(&text, &[vec!["delivery".into()]]).unwrap();
         assert!(sample.contains("delivery") && sample.chars().count() <= 222);
-        assert!(excerpt("{{SECRET_jzxhqtoc}}", &["exampleprivatevalue"]).is_none());
+        assert!(excerpt("{{SECRET_jzxhqtoc}}", &[vec!["exampleprivatevalue".into()]]).is_none());
     }
 }
