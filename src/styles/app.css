@@ -780,15 +780,14 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
   overflow: hidden;
 }
 
-.overlay-split > .answer-pane {
-  flex: initial;
-}
+.ov-answer-group { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+.ov-answer-group > .answer-pane { min-height: 0; flex: 1; }
 
 .overlay-split.is-compact .tx-rows {
   padding: 4px 10px;
 }
 
-.overlay-split.is-compact > .answer-pane {
+.overlay-split.is-compact .answer-pane {
   padding: 4px 12px;
 }
 
@@ -1691,3 +1690,13 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
 .note-results { display: grid; gap: 6px; margin-top: 8px; }
 .note-hit { justify-content: flex-start; text-align: left; width: 100%; }
 .note-dialog [hidden] { display: none !important; }
+
+
+.ov-answer-language-row { display: flex; align-items: center; justify-content: end; gap: 6px; padding: 3px 9px; color: var(--text-2); font-size: 11px; }
+.ov-answer-language-row > span { margin-right: auto; font-weight: 600; }
+.ov-answer-language-row select { width: auto; min-height: 24px; padding: 1px 4px; font-size: inherit; }
+.ov-transcript-option, .ov-transcript-help { display: inline-flex; align-items: center; gap: 4px; }
+.ov-transcript-help { position: relative; }
+#ov-transcript-help { border-radius: 50%; width: 20px; height: 20px; min-height: 20px; padding: 0; color: var(--accent-text); }
+#ov-transcript-tip { display: none; position: absolute; z-index: 5; right: 0; bottom: calc(100% + 6px); width: min(228px, 72vw); padding: 7px 9px; border: 1px solid var(--win-border); border-radius: var(--radius-sm); background: var(--win-bg-solid); color: var(--text-1); box-shadow: var(--shadow-overlay); font-size: 11px; }
+.ov-transcript-help:hover #ov-transcript-tip, .ov-transcript-help:focus-within #ov-transcript-tip, .ov-transcript-help:has([aria-expanded=true]) #ov-transcript-tip { display: block; }

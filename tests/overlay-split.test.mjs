@@ -55,7 +55,7 @@ function extractBetween(source, startMarker, endMarker) {
   return source.slice(start, end);
 }
 
-test('cloud transcript sharing requires a fresh choice for each meeting and destination', () => {
+test('manual transcript sharing requires a fresh choice for each meeting and destination', () => {
   const block = extractBetween(overlaySrc, 'function transcriptChoice(', 'function syncFromSnapshot(');
   const choose = vm.runInNewContext(transpile(block + '\ntranscriptChoice;'));
   const cloud = {sessionId: 'a', template: {cloud: true}, llmDestination: {isCloud: false, key: 'local'}};
@@ -64,7 +64,7 @@ test('cloud transcript sharing requires a fresh choice for each meeting and dest
   assert.equal(choose(cloud, {...cloud, sessionId: 'b'}, true), false);
   const plain = {sessionId: 'a', llmDestination: {isCloud: true, key: 'first'}};
   assert.equal(choose(plain, {...plain, llmDestination: {isCloud: true, key: 'other'}}, true), false);
-  assert.equal(choose(null, {...plain, template: {cloud: false}}, false), true);
+  assert.equal(choose(null, {...plain, template: {cloud: false}}, true), false);
 });
 
 class MockClassList {
@@ -986,7 +986,7 @@ test('i18n dictionaries, dom XSS guards, CSS layout contract, and WCAG contrast 
   const txPaneRule = appCss.match(/\.transcript-pane\s*\{[^}]*\}/);
   assert.ok(txPaneRule && !txPaneRule[0].includes('max-height: 108px'));
   assert.ok(appCss.includes('grid-template-rows: minmax(0, var(--ov-tx-height)) 10px minmax(0, 1fr);'));
-  assert.ok(appCss.includes('.overlay-split > .answer-pane'));
+  assert.ok(appCss.includes('.ov-answer-group > .answer-pane'));
   assert.ok(appCss.includes('.overlay-split.is-compact'));
   assert.ok(appCss.includes('.overlay-splitter[aria-disabled="true"]'));
   assert.ok(appCss.includes('.tx-jump-latest[hidden]'));

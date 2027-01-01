@@ -13,6 +13,7 @@ import type {
   AnswerRecord,
   AppSnapshot,
   ArchiveOutcome,
+  MeetingAnswerLanguage,
   AudioLevels,
   AutoAnswerSource,
   ChannelStatus,
@@ -1269,6 +1270,8 @@ function renderAnswerContent(pane: HTMLElement): void {
   }
 }
 
+let pendingAnswerLanguage: { sessionId: string; language: MeetingAnswerLanguage | null } | null = null;
+
 let captionStream: { id: string; mode: CaptionMode } | null = null;
 let captionPending = false;
 let captionSequence = 0;
@@ -1287,8 +1290,9 @@ function showCaptionOptions(anchor: HTMLElement, snap: AppSnapshot) {
   ] as const;
   const menu = document.createElement('dialog');
   menu.className = 'caption-menu';
-  menu.setAttribute('aria-label', zh ? '本地双语' : 'Local captions');
-  menu.innerHTML = `<strong>${zh ? '仅本地 · 本次会议临时启用' : 'Local only · This meeting'}</strong>
+  menu.setAttribute('aria-label', zh ? '字幕翻译' : 'Caption translation');
+  menu.innerHTML = `<strong>${zh ? '字幕翻译 · 仅本地' : 'Caption translation · Local only'}</strong>
+    <small>${zh ? '只影响字幕显示，不改变 AI 回答语言。' : 'Only affects captions. AI answer language is separate.'}</small>
     <small>${available ? esc(destination.model)+' · '+esc(destination.endpoint) :
       zh ? '请先在设置中配置本地对话模型。' : 'Configure a local chat model in Settings.'}</small>
     ${choices.map(([mode,label,hint]) => `<button type="button" data-mode="${mode}"
@@ -1531,6 +1535,7 @@ function render(): void {
     : state.endPrompt === 'discard' ? d.ovConfirmDiscard
     : state.endPrompt === 'quit' ? d.ovQuitPrompt : d.ovEndPrompt;
   const focused = document.activeElement;
+  const restoreAnswerControl = focused?.id === 'ov-answer-language' || focused?.id === 'ov-transcript-help';
   const voiceFocus = focused instanceof HTMLButtonElement && focused.closest('.voice-slot') ? focused.classList[1] : null;
   const promptFocus = focused instanceof HTMLButtonElement && focused.closest('#meeting-end')
     ? focused.dataset.action : null;
@@ -1625,7 +1630,7 @@ function render(): void {
             aria-pressed="${snap.speakerMode}">${zh ? '区分发言人' : 'Speakers'} · ${snap.speakerMode ? zh ? '开' : 'On' : zh ? '关' : 'Off'}</button>` : ''}
           ${isActive && !tpl?.manual ? `<button type="button" class="btn btn-xs" id="ov-captions" aria-haspopup="dialog"
             aria-pressed="${!!captionStream}" ${captionPending ? 'disabled' : ''}>
-            ${zh ? '本地双语' : 'Local captions'} · ${captionStream ? {auto:'中 ⇄ EN',chinese:'→ 中',english:'→ EN'}[captionStream.mode] : zh ? '关' : 'Off'} ▾</button>` : ''}</div>
+            ${zh ? '字幕翻译' : 'Caption translation'} · ${captionStream ? {auto:'中 ⇄ EN',chinese:'→ 中',english:'→ EN'}[captionStream.mode] : zh ? '关' : 'Off'} ▾</button>` : ''}</div>
           <div id="ov-transcript-rows" class="tx-rows"></div>
           <button type="button" id="ov-jump-latest" class="btn btn-xs btn-ghost tx-jump-latest" data-action="jump-latest"${state.txHiddenBelow && state.segments.length > 0 ? '' : ' hidden'}>${esc(d.ovJumpLatest)}</button>
         </section>
@@ -1641,7 +1646,11 @@ function render(): void {
           aria-valuemax="100"
           aria-valuenow="0"
         ></div>
-        <section id="ov-answer-body" class="answer-pane" aria-label="${esc(d.ovAnswerLabel)}" aria-live="polite"></section>
+        <div class="ov-answer-group">${isActive || isPaused ? `<div class="ov-answer-language-row"><span>${esc(d.ovAnswerLabel)}</span><label for="ov-answer-language">${zh ? '回答语言' : 'Answer language'}</label>
+          <select id="ov-answer-language" class="input" ${pendingAnswerLanguage?.sessionId === snap.sessionId ? 'disabled' : ''}>
+          ${([['',zh ? '自动' : 'Automatic'],['chinese',zh ? '中文' : 'Chinese'],['english',zh ? '英文' : 'English'],['bilingual',zh ? '中英双语' : 'English + Chinese']] as const).map(([value,label]) => `<option value="${value}" ${(pendingAnswerLanguage?.sessionId === snap.sessionId ? pendingAnswerLanguage?.language ?? '' : snap.answerLanguage ?? '') === value ? 'selected' : ''}>${label}</option>`).join('')}
+          </select></div>` : ''}
+        <section id="ov-answer-body" class="answer-pane" aria-label="${esc(d.ovAnswerLabel)}" aria-live="polite"></section></div>
       </div>
 
       ${
@@ -1683,10 +1692,11 @@ function render(): void {
       <form class="ask-bar" id="ov-ask-form">
         ${isActive || isPaused ? `<button type="button" class="btn btn-xs" id="ov-write-note" title="${zh ? '私人笔记' : 'Private notes'} ⌘⌥N">${zh?'笔记':'Note'}${noteDraft?' •':''}</button>` : ''}
         <input id="ov-ask-input" class="input" type="text" ${isSaving ? 'disabled' : ''} autocomplete="off" value="${esc(state.questionDraft)}" aria-label="${esc(d.ovAskPlaceholder)}" placeholder="${esc(d.ovAskPlaceholder)}" />
-        <label class="checkbox-label" title="${esc(d.ovIncludeTx)}">
+        <span class="ov-transcript-option"><label class="checkbox-label">
           <input type="checkbox" id="ov-inc-tx" ${isSaving ? 'disabled' : ''} ${state.includeTranscript ? 'checked' : ''} />
-          ${esc(d.ovIncludeShort)}
-        </label>
+          ${zh ? '附带最近转写' : 'Include recent transcript'}
+        </label><span class="ov-transcript-help"><button type="button" id="ov-transcript-help" class="btn btn-xs" aria-label="${zh ? '了解附带最近转写' : 'About including recent transcript'}" aria-describedby="ov-transcript-tip" aria-expanded="false">?</button>
+          <span id="ov-transcript-tip" role="tooltip">${zh ? '手动提问时，把最近最多 18 段转写和问题一起发给当前模型。默认关闭。' : 'Send up to 18 recent transcript turns with a manual question to the current model. Off by default.'}</span></span></span>
         ${
           isBusy
             ? `<button class="btn btn-sm btn-danger" type="button" data-action="stop-gen">${ICON.stop(11)} ${esc(d.ovStopGen)}</button>`
@@ -1713,6 +1723,33 @@ function render(): void {
     if (snap.sessionId === state.snapshot?.sessionId) render();
   });
   document.getElementById('ov-captions')?.addEventListener('click', e => showCaptionOptions(e.currentTarget as HTMLElement, snap));
+  const answerLanguage = document.querySelector<HTMLSelectElement>('#ov-answer-language');
+  answerLanguage?.addEventListener('change', async () => {
+    if (!snap.sessionId || snap.sessionId !== state.snapshot?.sessionId || pendingAnswerLanguage) return;
+    const request = { sessionId: snap.sessionId, language: (answerLanguage.value || null) as MeetingAnswerLanguage | null };
+    pendingAnswerLanguage = request;
+    answerLanguage.disabled = true;
+    try {
+      await api.setMeetingAnswerLanguage(request.sessionId, request.language);
+      if (state.snapshot?.sessionId === request.sessionId) state.snapshot.answerLanguage = request.language;
+    } catch {
+      if (state.snapshot?.sessionId === request.sessionId) setNotice(zh ? '未能切换回答语言，请重试。' : 'Could not change answer language. Try again.', 'amber');
+    } finally {
+      if (pendingAnswerLanguage === request) pendingAnswerLanguage = null;
+      if (state.snapshot?.sessionId === request.sessionId) {
+        const restore = document.activeElement === document.body || document.activeElement === answerLanguage;
+        render();
+        if (restore) document.getElementById('ov-answer-language')?.focus({preventScroll:true});
+      }
+    }
+  });
+  const help = document.getElementById('ov-transcript-help');
+  help?.addEventListener('click', () => help.setAttribute('aria-expanded', String(help.getAttribute('aria-expanded') !== 'true')));
+  help?.addEventListener('blur', () => help.setAttribute('aria-expanded', 'false'));
+  help?.addEventListener('keydown', event => {
+    if (event.key === 'Escape') document.getElementById('ov-inc-tx')?.focus();
+  });
+  if (restoreAnswerControl && focused?.id) document.getElementById(focused.id)?.focus({preventScroll:true});
   const splitEl = root.querySelector('.overlay-split') as HTMLElement | null;
   const splitterEl = document.getElementById('ov-split');
   const txPane = document.getElementById('ov-transcript');
@@ -2233,11 +2270,10 @@ async function boot(): Promise<void> {
 }
 
 function transcriptChoice(previous: AppSnapshot | null, next: AppSnapshot, checked: boolean): boolean {
-  const cloud = next.template?.cloud ?? next.llmDestination.isCloud;
   if (!previous || previous.sessionId !== next.sessionId ||
       previous.llmDestination.key !== next.llmDestination.key ||
       previous.template?.cloud !== next.template?.cloud) {
-    return !cloud;
+    return false;
   }
   return checked;
 }
@@ -2250,6 +2286,7 @@ function syncFromSnapshot(snap: AppSnapshot): void {
   }
   clockSync = performance.now();
   const sessionChanged = state.snapshot?.sessionId !== snap.sessionId;
+  if (sessionChanged) pendingAnswerLanguage = null;
   if (sessionChanged || snap.sessionPhase !== state.snapshot?.sessionPhase || !snap.overlayVisible) voice.reset();
   if (sessionChanged || !['active','paused'].includes(snap.sessionPhase)) document.querySelector<HTMLDialogElement>('.speaker-menu')?.close();
   if (!['active','paused'].includes(snap.sessionPhase) || sessionChanged || snap.pendingSnapshotId ||
