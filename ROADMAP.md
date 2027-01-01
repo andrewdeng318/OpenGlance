@@ -28,7 +28,7 @@ Try a call with synthetic audio on a Mac. Can you record both sides without shar
 
 ## Meeting preparation and record ownership
 
-[Meeting start and answer language #232](https://github.com/andrewdeng318/OpenGlance/issues/232) · Adds a session-only answer language for new AI responses. The overlay controls, one-action start, and native verification remain pending.
+[Meeting start and answer language #232](https://github.com/andrewdeng318/OpenGlance/issues/232) · Adds a session-only answer language for new AI responses. Template meetings start in one action with one-session system audio and the saved cloud acknowledgment. First-time setup and macOS permissions still apply. The overlay controls and native verification remain pending.
 
 [One-time cloud data-flow notice #230](https://github.com/andrewdeng318/OpenGlance/issues/230) · Keeps `cloudDisclosureAccepted` once confirmed during setup or first Cloud/Hybrid configuration across provider switches, endpoint edits, and manual AI meeting review requests. Overwrite confirmation for regenerating existing notes remains, and automatic cloud summaries stay disabled. Explicit context-pack mounts and live material updates reuse the saved acknowledgement, with pack and destination checks retained. Screenshots stay preview-first.
 

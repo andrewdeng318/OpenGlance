@@ -86,12 +86,10 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
   const linkOnly = tr('仅关联，不带入内容','Link only, no context');
   const seriesLabel = tr('会议系列','Meeting series');
   const tokens = () => series?.brief?.estimatedTokens ?? 0;
-  // Select the saved answer route only. Starting with a remote model still
-  // requires the separate per-meeting confirmation below.
   const savedCloud = (s.modelMode === 'hybrid' || s.modelMode === 'cloud') &&
     s.cloudDisclosureAccepted && snap.llmDestination.isCloud && snap.llmDestination.configured;
   let keepAudio = false;
-  let manual = false, cloud = savedCloud, enableSystem = false, ephemeral = !s.saveAnswers && !s.saveTranscripts;
+  let manual = false, cloud = savedCloud, ephemeral = !s.saveAnswers && !s.saveTranscripts;
   let busy = false;
   const dialog = document.createElement('dialog');
   dialog.className = 'meeting-picker';
@@ -107,14 +105,15 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
   dialog.addEventListener('cancel',e=>{if(busy)e.preventDefault()});
   pop.addEventListener('cancel',e=>{if(busy)e.preventDefault()});
   const audioAllowed = () => !manual && !ephemeral && s.saveTranscripts && s.exportJson;
-  const sourceBlocked = () => !manual && rule.source !== 'microphone' && !enableSystem &&
+  const sourceBlocked = () => !manual && rule.source !== 'microphone' &&
     (s.systemAudioMode==='disabled' || (s.systemAudioMode==='loopback' && !s.loopbackDevice));
   const destination = () => cloud ? snap.llmDestination : snap.localDestination;
+  const canEnableAndStart = () => sourceBlocked() && s.systemAudioMode === 'disabled';
   const modelBlocked = () => !destination()?.configured || (cloud && (!snap.llmDestination.isCloud || !s.cloudDisclosureAccepted));
   const automatic = () => !manual && rule.trigger !== 'manual';
   const name = (r:Rule) => ['interview','interviewer'].includes(r.id) ? tr('面试','Interview') : r.name;
   function choose(r:Rule) {
-    rule = r; manual = enableSystem = keepAudio = false;
+    rule = r; manual = keepAudio = false;
     render();
   }
   function group(label:string, items:[string,string][], selected:string) {
@@ -125,10 +124,8 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
     return `<div class="rule"><div class="rtitle">${icon}${title}</div><strong>${esc(value)}</strong><p>${esc(sub)}</p></div>`;
   }
   function primaryAction() {
-    if (sourceBlocked()) {
-      return s.systemAudioMode === 'disabled'
-        ? button('enable',tr('仅本次开启系统音频','Enable audio for this meeting'),'solid')
-        : button('models',tr('选择音频设备','Choose audio device'),'solid');
+    if (sourceBlocked() && !canEnableAndStart()) {
+      return button('models',tr('选择音频设备','Choose audio device'),'solid');
     }
     if (modelBlocked()) {
       if (!cloud && savedCloud) return button('cloud',tr('切换到云端回答','Use cloud answers'),'solid');
@@ -138,7 +135,9 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
     if (!ephemeral && !s.saveAnswers && !s.saveTranscripts) {
       return button('private',tr('改为仅会中','Use live only'),'solid');
     }
-    return button('start',tr('开始会议','Start meeting')+' →','solid');
+    return canEnableAndStart()
+      ? button('start-with-audio',tr('开始会议（含系统音频）','Start meeting with system audio'),'solid')
+      : button('start',tr('开始会议','Start meeting')+' →','solid');
   }
   function render(){
     if (!audioAllowed()) keepAudio = false;
@@ -147,7 +146,7 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
     const listen = tr('听谁','Audio source'), trigger = tr('何时触发','When to help'), mode = tr('处理方式','Processing'), storage=tr('会后处理','After meeting');
     const legacy = tr('按原设置开始','Use current settings');
     const icons = [ICON.mic,ICON.fileText,ICON.fileText,ICON.sparkles,ICON.cpu];
-    const hint = cloud ? tr('语音本地转写，发送前确认','Local speech recognition. Confirm before sending.') : tr('语音与回答均在本地处理','Local transcription and answers');
+    const hint = cloud ? tr('本地转写 · 使用已授权的云端模型','Local transcription · Uses your authorized cloud model') : tr('语音与回答均在本地处理','Local transcription and answers');
     const archiveNote = !s.saveAnswers ? tr('已关闭保存回答，无法生成纪要','Notes need saved answers')
       : cloud ? tr('本机保存，云端纪要需另行确认','Saved locally. Confirm cloud notes separately.')
       : s.autoLocalSummary ? tr('本机保存并自动整理','Local archive and automatic notes') : tr('自动总结已关闭，可手动生成','Automatic notes off. Generate manually.');
@@ -171,8 +170,8 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
         </div>
         <div class="options">
           ${sourceBlocked()?`<div class="flag">${ICON.alert()}${s.systemAudioMode==='disabled'?tr('应用内已关闭系统音频，目前只能听到麦克风。','System audio is off in OpenGlance. Only the microphone is enabled.'):tr('已选回环模式，请先选择音频设备。','Select a device for loopback audio.')}
-          ${s.systemAudioMode==='disabled'?button('enable',tr('仅本次开启','Enable for this meeting'),'link'):button('models',tr('选择设备','Select device'),'link')}
-          ${button('manual',tr('改手动输入','Switch to typing'),'link')}</div>`:manual||enableSystem?`<div class="flag">${manual?tr('仅手动输入','Text only'):tr('本次开启系统音频，开始时可能需要 macOS 授权。','System audio for this session. macOS may ask for permission.') }${button('reset',tr('恢复原规则','Reset'),'link')}</div>`:''}
+          ${s.systemAudioMode==='disabled'?tr('开始时可仅为本场开启。','Start with system audio for this meeting only.'):button('models',tr('选择设备','Select device'),'link')}
+          ${button('manual',tr('改手动输入','Switch to typing'),'link')}</div>`:manual?`<div class="flag">${tr('仅手动输入','Text only')}${button('reset',tr('恢复原规则','Reset'),'link')}</div>`:''}
           <div class="row"><span>${mode}</span>${group(mode,[['local',tr('本地','Local')],['cloud',tr('云端','Cloud')]],cloud?'cloud':'local')}
           <span class="sub">${modelBlocked()?'':esc(destination().model)+' · '}${hint}</span></div>
           ${modelBlocked()?`<div class="flag">${cloud?tr('需先配置云端模型并确认数据去向。','Configure cloud access first.'):tr('请先选择本地回答模型，或切换到云端。','Select a local model or switch to cloud.') }${button('models',tr('模型与音频','Audio & AI'),'link')}</div>`:''}
@@ -616,15 +615,15 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
       e.stopPropagation(); node.textContent=reply;
     };
   }
-  function request(confirmed=false):MeetingStart {
+  function request(useSystemAudio: boolean):MeetingStart {
     const {instruction,...fields}=rule;
     return {template:{...fields,manual,cloud,ephemeral},instruction:rule.id==='custom'?instruction:'',
       series: series && !ephemeral ? {id:series.id,title:series.title,version:series.brief?.version??null,
         focusId:series.focusId,agendaKeys:series.agenda?.keys,vocabularyVersion:series.vocabularyVersion,
-        formatVersion:series.format?.version,cloudConfirmed:cloud&&confirmed} : undefined,
+        formatVersion:series.format?.version,cloudConfirmed:cloud&&savedCloud} : undefined,
       packs:docs.map(({id,updatedAt})=>({id,updatedAt})),destinationKey:destination().key,
       recurringIds:docs.filter(p=>series?.recurringIds.includes(p.id)).map(p=>p.id),
-      keepAudio:keepAudio && audioAllowed(),enableSystem,expectedSystemMode:enableSystem?'screen_capture_kit':s.systemAudioMode};
+      keepAudio:keepAudio && audioAllowed(),enableSystem:useSystemAudio,expectedSystemMode:useSystemAudio?'screen_capture_kit':s.systemAudioMode};
   }
   async function begin(input:MeetingStart|null){
     busy=true;
@@ -697,7 +696,7 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
         custom.splice(i,1);pop.close();choose(builtins[0]);return;
       }
       case 'local': case 'cloud': cloud=key==='cloud';break;
-      case 'manual':case 'enable':case 'reset': manual=key==='manual';enableSystem=key==='enable';break;
+      case 'manual':case 'reset': manual=key==='manual';break;
       case 'private':case 'notes':ephemeral=key==='private';if(ephemeral && series){series=undefined;docs=[];}break;
       case 'series':await pickSeries();return;
       case 'dismiss-match':
@@ -727,24 +726,13 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
           <p>${esc(snap.llmDestination.label)} · ${s.autoAnswer?triggerNames.question:triggerNames.manual}</p>
           <p>${esc(snap.mountedContext?.title??'')}</p>`,'quick',tr('开始会议','Start meeting'));return;
       case 'quick':await begin(null);return;
-      case 'start':
-        if(sourceBlocked()||modelBlocked()||(!ephemeral&&!s.saveAnswers&&!s.saveTranscripts))return;
+      case 'start-with-audio':
+      case 'start': {
+        const useSystemAudio = key === 'start-with-audio' && canEnableAndStart();
+        if ((sourceBlocked()&&!useSystemAudio)||modelBlocked()||(!ephemeral&&!s.saveAnswers&&!s.saveTranscripts)) return;
         if(materialSize(docs,series?.brief?.text).over)throw new Error('materials');
-        if(cloud) {
-          sheet(tr('确认本次云端回答','Confirm cloud processing'),`<p>${esc(destination().label)}</p><p>${esc(destination().endpoint)}</p>
-            <p>${automatic()?tr('自动发送匹配的发言，以及手动问题和所选上下文。','Send matching utterances automatically, manual questions and chosen context.'):tr('只在提问时发送问题和所选上下文。','Send questions and selected context on demand.')}</p>
-            <p>${tr('本次资料','Materials')} · ${esc(docs.map(d=>d.title).join(' · ')||tr('无','None'))}</p>
-            ${docs.map(d=>`<details><summary>${esc(d.title)} · ${d.estimatedTokens} tokens</summary><pre>${esc(d.content)}</pre></details>`).join('')}
-            ${series?.brief?`<p>${tr('以下系列简报将随问题发送','This brief will accompany questions')} · ${esc(series.name)} · ${tokens()} tokens</p><pre>${esc(series.brief.text)}</pre>`:''}
-            ${series?.format?`<p>${tr('生成纪要时使用的项目标题','Headings for recap generation')} · ${esc(series.format.headings.join(' · '))}</p>`:''}
-            ${series?.vocabularyVersion?`<p>${tr('已启用术语纠错。发送的转写可能包含纠正后的术语。','Glossary enabled. Shared transcripts may include corrected terms.')}</p>`:''}
-            ${rule.id==='custom'?`<p>${esc(rule.instruction)}</p>`:''}
-            <p>${tr('手动提问默认不附带转写。勾选「附带转写」后，普通问题会附上最近 18 条转写。','Manual questions exclude transcripts by default. Enabling Transcript attaches up to 18 recent turns to ordinary questions.')}</p>
-            <p>${tr('语音在本地转写。系统音频可能包含其他应用。会后云端总结另行确认。','Speech is transcribed locally. System audio may include other apps. Confirm cloud recaps separately.')}</p>`,
-            'confirm',tr('同意并开始','Confirm and start'));return;
-        }
-        await begin(request());return;
-      case 'confirm':await begin(request(true));return;
+        await begin(request(useSystemAudio));return;
+      }
       default:
         if(key.startsWith('use-match-')) {
           const choice = suggested[Number(key.slice(10))];
