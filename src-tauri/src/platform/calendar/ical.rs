@@ -1,6 +1,7 @@
 //! One selected invitation. Only timed, non-recurring events are eligible for preparation.
 use super::{Choice, Event, event_choices};
 use chrono::{Local, NaiveDateTime};
+use chrono_tz::Tz;
 
 #[cfg(windows)]
 pub(super) fn pick(window: &tauri::WebviewWindow) -> Result<Vec<Choice>, String> {
@@ -22,16 +23,54 @@ pub(super) fn pick(window: &tauri::WebviewWindow) -> Result<Vec<Choice>, String>
     invitations(&raw, chrono::Utc::now().timestamp())
 }
 
-// RFC 5545 DATE-TIME. Do not silently reinterpret a named time zone as local.
-fn time(value: &str) -> Option<i64> {
+// Common Outlook identifiers use the Unicode CLDR world mappings. Resolve dates
+// with the bundled rules, never with a guessed offset or a URL from the file.
+fn zone(value: &str) -> Option<Tz> {
+    let name = value
+        .strip_prefix('"')
+        .and_then(|v| v.strip_suffix('"'))
+        .unwrap_or(value);
+    let iana = match name {
+        "China Standard Time" => "Asia/Shanghai",
+        "Singapore Standard Time" => "Asia/Singapore",
+        "Taipei Standard Time" => "Asia/Taipei",
+        "Tokyo Standard Time" => "Asia/Tokyo",
+        "Korea Standard Time" => "Asia/Seoul",
+        "AUS Eastern Standard Time" => "Australia/Sydney",
+        "GMT Standard Time" => "Europe/London",
+        "W. Europe Standard Time" => "Europe/Berlin",
+        "Eastern Standard Time" => "America/New_York",
+        "Central Standard Time" => "America/Chicago",
+        "Mountain Standard Time" => "America/Denver",
+        "Pacific Standard Time" => "America/Los_Angeles",
+        _ if name.contains('/') || name == "UTC" => name,
+        _ => return None,
+    };
+    iana.parse().ok()
+}
+
+fn time<'a>(value: &str, fields: impl Iterator<Item = &'a str>) -> Option<i64> {
     let utc = value.ends_with('Z');
     let clock = value.strip_suffix('Z').unwrap_or(value);
     if clock.len() != 15 {
         return None;
     }
+    let mut named = None;
+    for field in fields {
+        if field.eq_ignore_ascii_case("VALUE=DATE-TIME") {
+            continue;
+        }
+        let (key, id) = field.split_once('=')?;
+        if !key.eq_ignore_ascii_case("TZID") || utc || named.is_some() {
+            return None;
+        }
+        named = Some(zone(id)?);
+    }
     let dt = NaiveDateTime::parse_from_str(clock, "%Y%m%dT%H%M%S").ok()?;
     Some(if utc {
         dt.and_utc().timestamp()
+    } else if let Some(tz) = named {
+        dt.and_local_timezone(tz).single()?.timestamp()
     } else {
         dt.and_local_timezone(Local).single()?.timestamp()
     })
@@ -72,15 +111,12 @@ fn event(lines: &[&str]) -> Option<Event> {
             "RRULE" | "RDATE" | "RECURRENCE-ID" | "EXDATE" | "DURATION" => return None,
             "STATUS" if value.eq_ignore_ascii_case("CANCELLED") => return None,
             "DTSTART" | "DTEND" => {
-                if !fields.all(|v| v.eq_ignore_ascii_case("VALUE=DATE-TIME")) {
-                    return None;
-                }
                 let slot = if key == "DTSTART" {
                     &mut start
                 } else {
                     &mut end
                 };
-                if slot.replace(time(value)?).is_some() {
+                if slot.replace(time(value, fields)?).is_some() {
                     return None;
                 }
             }
@@ -170,7 +206,7 @@ mod tests {
     const EVENT: &str = "BEGIN:VEVENT\r\nDTSTART:20270101T010000Z\r\nDTEND:20270101T020000Z\r\nSUMMARY:Pilot\\, deli\r\n very\r\nATTENDEE;CN=\"Sam Lee\":mailto:sam@example.invalid\r\nATTENDEE;CUTYPE=ROOM;CN=Room:mailto:room@example.invalid\r\nURL:https://zoom.us/j/123456789\r\nDESCRIPTION:Private\r\nBEGIN:VALARM\r\nSUMMARY:Private alarm\r\nEND:VALARM\r\nEND:VEVENT";
     #[test]
     fn prepares_overlapping_invitations_without_links_notes_or_addresses() {
-        let now = time("20270101T003000Z").unwrap();
+        let now = time("20270101T003000Z", std::iter::empty()).unwrap();
         let other = EVENT.replace("Pilot", "Team");
         let file = format!("BEGIN:VCALENDAR\n{EVENT}\n{other}\nEND:VCALENDAR");
         let choices = invitations(&file, now).unwrap();
@@ -186,9 +222,38 @@ mod tests {
     }
 
     #[test]
+    fn prepares_the_same_call_across_zones_and_seasons() {
+        let utc = |value| time(value, std::iter::empty()).unwrap();
+        let file = format!("BEGIN:VCALENDAR\n{EVENT}\nEND:VCALENDAR")
+            .replace(
+                "DTSTART:20270101T010000Z",
+                "DTSTART;VALUE=DATE-TIME;TZID=Asia/Shanghai:20270101T090000",
+            )
+            .replace(
+                "DTEND:20270101T020000Z",
+                "DTEND;TZID=\"Pacific Standard Time\":20261231T180000",
+            );
+        let choices = invitations(&file, utc("20270101T003000Z")).unwrap();
+        assert_eq!(choices.len(), 1);
+        assert_eq!(choices[0].start, utc("20270101T010000Z"));
+        assert_eq!(choices[0].end, utc("20270101T020000Z"));
+        assert_eq!(
+            time(
+                "20270701T180000",
+                ["TZID=Pacific Standard Time"].into_iter()
+            ),
+            Some(utc("20270702T010000Z"))
+        );
+    }
+
+    #[test]
     fn does_not_guess_a_recurrence_or_time_zone() {
+        for clock in ["20270314T023000", "20271107T013000"] {
+            assert!(time(clock, ["TZID=America/New_York"].into_iter()).is_none());
+        }
+        assert!(time("20270101T120000", ["TZID=Unknown/City"].into_iter()).is_none());
         let file = format!("BEGIN:VCALENDAR\n{EVENT}\nEND:VCALENDAR");
-        assert!(time("20270101T120000").is_some());
+        assert!(time("20270101T120000", std::iter::empty()).is_some());
         for invalid in [
             "DTSTART;TZID=Europe/London",
             "RRULE:FREQ=WEEKLY\nDTSTART",

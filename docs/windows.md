@@ -15,7 +15,15 @@ When you switch headsets, check both level meters. A switch can leave a brief ga
 
 Save an invitation to a local fixed or removable drive. Open **New meeting → Calendar → Choose .ics file**. Pick one UTF-8 [iCalendar](https://www.rfc-editor.org/rfc/rfc5545) file up to 1 MB. Choose a meeting and select **Prepare meeting**. Check the suggested project and [preview its brief](meeting-series.md#prepare-from-calendar). You can also enter a title manually.
 
-OpenGlance reads up to 100 ongoing and upcoming meetings starting within two hours. Use single events with both `DTSTART` and `DTEND` in UTC or floating local time. All-day events, named time zones, ambiguous local times, recurring events and cancellations are skipped. If the file has no supported meetings, check the invitation in your calendar app. Choose the file again to refresh it.
+OpenGlance reads up to 100 ongoing and upcoming meetings starting within two hours. Use single events with both `DTSTART` and `DTEND` in UTC, floating local time or a supported named time zone. All-day events, unknown zones, ambiguous or nonexistent local times, recurring events and cancellations are skipped. If the file has no supported meetings, check the invitation in your calendar app. Choose the file again to refresh it.
+
+For `TZID`, use an IANA region such as `Asia/Shanghai` or `America/New_York`. OpenGlance converts the start and end separately with the [bundled time zone data](https://docs.rs/chrono-tz/0.10.4/chrono_tz/). It does not load custom `VTIMEZONE` rules or fetch time zone URLs. Do not combine `TZID` with a UTC `Z` suffix.
+
+These Outlook names use [Unicode CLDR world mappings](https://github.com/unicode-org/cldr/blob/main/common/supplemental/windowsZones.xml). Each entry ends with `Standard Time`, including dates during daylight saving time.
+
+- Asia and Australia support China, Singapore, Taipei, Tokyo, Korea and AUS Eastern.
+- Europe supports GMT and W. Europe.
+- North America supports Eastern, Central, Mountain and Pacific.
 
 Only the title, times and available attendee display names are used for preparation. Check the title before saving a meeting. The reader ignores invitation notes, attachments and links. Join from the original invitation. Choosing a file never changes the calendar or starts recording. No Windows calendar permission or account connection is required.
 

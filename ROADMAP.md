@@ -10,7 +10,7 @@ Try a call with synthetic audio on a Mac. Can you record both sides without shar
 
 ## Windows preview
 
-[#215](https://github.com/andrewdeng318/OpenGlance/issues/215) · [Prepare from a local iCalendar invitation](docs/windows.md#prepare-from-an-invitation) in the Windows preview. Review the meeting and project before starting. Join from the original invitation.
+[#215](https://github.com/andrewdeng318/OpenGlance/issues/215) · [Prepare from a local iCalendar invitation](docs/windows.md#prepare-from-an-invitation) in the Windows preview. Review the meeting and project before starting. Join from the original invitation. [#219](https://github.com/andrewdeng318/OpenGlance/issues/219) resolves named IANA regions and selected Outlook time zones locally for these invitations.
 
 [#168](https://github.com/andrewdeng318/OpenGlance/issues/168) · [Read an approved project brief on Windows](docs/windows.md#read-an-approved-project-brief) from the local CLI, JSON lines or MCP. Revocation applies to the next read.
 

@@ -503,7 +503,7 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
       if (String(error) === 'cancelled') return;
       selected=undefined; invitations=[];
       sheet(calendarTitle,`<p role="alert">${snap.wasapi ?
-        tr('请选用本机 UTF-8 .ics 文件，限 1 MB。需包含有起止时间的单次会议，仅支持 UTC 或本地时间。','Choose a local UTF-8 .ics file up to 1 MB with a one-time meeting. Include UTC or local start and end times.') : String(error)==='access'?
+        tr('请选用本机 UTF-8 .ics 文件，限 1 MB。需包含有起止时间的单次会议，支持 UTC、本地时间和常用命名时区。','Choose a local UTF-8 .ics file up to 1 MB with a one-time meeting. Use UTC, local times or a supported time zone.') : String(error)==='access'?
         tr('日历不可用。请在系统设置的“隐私与安全性 → 日历”中检查权限，或手动输入标题。','Check Privacy & Security → Calendars in System Settings or enter a title manually.'):
         tr('日程可能已变更，或链接无法打开。请刷新后重选。','The event changed or the link could not open. Refresh and select again.')}</p>
         ${button('load-events', tr('重试','Try again'),'outline')}
@@ -644,7 +644,7 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
     switch(key) {
       case 'calendar':
         if (snap.wasapi) {
-          sheet(calendarTitle,`<p>${tr('从本机 .ics 文件读取进行中和未来两小时的单次会议，显示标题、时间和受邀人姓名。仅支持 UTC 或本地时间。请从原邀请加入，录音需另行开始。','Choose a local .ics file to see titles, times and attendee names for one-time meetings in progress or starting within two hours. Use UTC or local times. Join from the original invitation and start recording separately.')}</p>`,
+          sheet(calendarTitle,`<p>${tr('从本机 .ics 文件读取进行中和未来两小时的单次会议，显示标题、时间和受邀人姓名。支持 UTC、本地时间和常用命名时区。请从原邀请加入，录音需另行开始。','Choose a local .ics file to see titles, times and attendee names for one-time meetings in progress or starting within two hours. Use UTC, local times or a supported time zone. Join from the original invitation and start recording separately.')}</p>`,
             'load-events',chooseInvitation);
           return;
         }
