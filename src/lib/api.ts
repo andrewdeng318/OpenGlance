@@ -23,6 +23,7 @@ import type {
   SessionSummary,
   SavedDetail,
   MeetingAnswerLanguage,
+  EndProcessing,
   MeetingReview,
   MeetingStart,
   ReviewAction,
@@ -110,7 +111,8 @@ export const api = {
   startSession: (request: MeetingStart | null) => invoke<void>('start_session', { request }),
   pauseSession: () => invoke<void>('pause_session'),
   resumeSession: () => invoke<void>('resume_session'),
-  endSession: (save: boolean, sessionId: string) => invoke<ArchiveOutcome | null>('end_session', { save, sessionId }),
+  endSession: (save: boolean, sessionId: string, processing: EndProcessing | null = null) =>
+    invoke<ArchiveOutcome | null>('end_session', { save, sessionId, processing }),
   askQuestion: (question: string, includeTranscript: boolean, scope: AppSnapshot['questionScope']) =>
     invoke<AnswerRecord>('ask_question', { question, includeTranscript, scope }),
   liveCues: (tasks:boolean, includeTranscript:boolean, scope:AppSnapshot['questionScope']) =>

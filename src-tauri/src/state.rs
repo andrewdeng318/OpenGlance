@@ -682,8 +682,17 @@ pub enum TranscriptionIssue {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum EndProcessing {
+    Archive,
+    Recap { destination_key: String },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ArchiveOutcome {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_processing: Option<EndProcessing>,
     pub series_id: Option<uuid::Uuid>,
     #[serde(default)]
     pub series_link_failed: bool,

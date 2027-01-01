@@ -217,6 +217,7 @@ pub fn persist_session(
         Err(err) => {
             return (
                 ArchiveOutcome {
+                    end_processing: None,
                     series_id: None, series_link_failed: false, audio_failed: false,
                     transcription_issue: None,
                     status: ArchiveStatus::Failed,
@@ -257,6 +258,7 @@ pub fn persist_session_in_dir(
         };
         return (
             ArchiveOutcome {
+                end_processing: None,
                 series_id: None, series_link_failed: false, audio_failed: false,
                 transcription_issue: None,
                 status: ArchiveStatus::Failed,
@@ -394,6 +396,7 @@ pub fn persist_session_in_dir(
                 let msg = format!("Failed to serialize session JSON: {err}");
                 return (
                     ArchiveOutcome {
+                        end_processing: None,
                         series_id: None, series_link_failed: false, audio_failed: false,
                         transcription_issue: None,
                         status: ArchiveStatus::Failed,
@@ -420,6 +423,7 @@ pub fn persist_session_in_dir(
             }
             return (
                 ArchiveOutcome {
+                    end_processing: None,
                     series_id: None, series_link_failed: false, audio_failed: false,
                     transcription_issue: None,
                     status: ArchiveStatus::Failed,
@@ -453,6 +457,7 @@ pub fn persist_session_in_dir(
                 }
                 return (
                     ArchiveOutcome {
+                        end_processing: None,
                         series_id: None, series_link_failed: false, audio_failed: false,
                         transcription_issue: None,
                         status: ArchiveStatus::Failed,
@@ -486,6 +491,7 @@ pub fn persist_session_in_dir(
     {
         let error = "Private notes could not be saved. Retry saving the meeting.".to_string();
         return (ArchiveOutcome {
+            end_processing: None,
             series_id: None, series_link_failed: false, audio_failed: false,
             transcription_issue: filtered.transcription_issue, status: ArchiveStatus::Failed,
             session_id: session.session_id.clone(),
@@ -588,6 +594,7 @@ pub fn persist_session_in_dir(
 
     (
         ArchiveOutcome {
+            end_processing: None,
             series_id: None, series_link_failed: false, audio_failed: false,
             transcription_issue: filtered.transcription_issue,
             status: if partial_failure {

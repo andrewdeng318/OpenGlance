@@ -287,6 +287,23 @@ test('accepted cloud disclosure skips repeat confirmation prompts while preservi
   assert.equal(sent[2].cloudConfirmed, true);
 });
 
+test('the end dialog recap uses only the chosen authorized destination', async () => {
+  const { open, sent, dest, settings } = fixture();
+  const panel = open();
+  panel.generateAfterEnd(dest.key);
+  assert.equal(sent.length, 0);
+  settings.cloudDisclosureAccepted = true;
+  panel.generateAfterEnd('stale');
+  assert.equal(sent.length, 0);
+  panel.generateAfterEnd(dest.key);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].action.kind, 'summarize');
+  assert.equal(sent[0].action.automatic, false);
+  assert.equal(sent[0].cloudConfirmed, true);
+  assert.equal(sent[0].destinationKey, dest.key);
+  await Promise.resolve();
+});
+
 test('only nonempty rows from the matching transcript can become evidence links', () => {
   const { open, detail, settings } = fixture();
   detail.review.summary = '<img src=x> [T1] [T2] [T0] [T999]';

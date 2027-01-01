@@ -1597,7 +1597,7 @@ function meetingTime(value: string): string {
   });
 }
 
-async function openSavedSession(id: string, justEnded = false): Promise<void> {
+async function openSavedSession(id: string, justEnded = false, processing?: ArchiveOutcome['endProcessing']): Promise<void> {
   state.meeting?.panel?.leave();
   const view: MeetingView = { id, detail: null, failed: false };
   state.meeting = view;
@@ -1626,7 +1626,8 @@ async function openSavedSession(id: string, justEnded = false): Promise<void> {
   if (state.meeting !== view || state.tab !== 'archive') return;
   render();
   document.getElementById('meeting-title')?.focus();
-  if (justEnded) view.panel?.auto();
+  if (processing?.kind === 'recap') view.panel?.generateAfterEnd(processing.destinationKey);
+  else if (justEnded && !processing) view.panel?.auto();
 }
 
 function renderMeeting(d: ReturnType<typeof getDict>, view: MeetingView, banner: string): string {
@@ -3020,7 +3021,7 @@ async function boot(): Promise<void> {
       state.tab = 'archive';
       state.highlightedSessionId = endedOutcome!.sessionId;
       state.lastArchiveBanner = endedOutcome;
-      void openSavedSession(endedOutcome!.sessionId, endedOutcome!.status === 'saved');
+      void openSavedSession(endedOutcome!.sessionId, endedOutcome!.status === 'saved', endedOutcome!.endProcessing);
       void refreshSessions().then(() => {
         if (state.tab === 'archive' && !state.meeting) render();
       });

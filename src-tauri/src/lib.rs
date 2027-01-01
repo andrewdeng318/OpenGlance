@@ -524,6 +524,7 @@ async fn end_session_internal(
     state: &Arc<AppState>,
     save: bool,
     expected_id: Option<&str>,
+    end_processing: Option<state::EndProcessing>,
 ) -> Result<Option<ArchiveOutcome>, String> {
     let _archive_guard = state.archive_lock.lock().await;
     let (tasks, readers, ended_at, settings_clone, save) = {
@@ -597,6 +598,9 @@ async fn end_session_internal(
                 res.series_id = linked.ok().map(|_|*id);
             }
             let mut guard = state.inner.lock().await;
+            if res.status != ArchiveStatus::Failed {
+                res.end_processing = end_processing;
+            }
             guard.archive_status = res.status.clone();
             guard.archive_message = Some(res.message.clone());
             guard.archive_outcome = Some(res.clone());
@@ -1048,8 +1052,9 @@ async fn end_session(
     state: State<'_, Arc<AppState>>,
     save: bool,
     session_id: String,
+    processing: Option<state::EndProcessing>,
 ) -> Result<Option<ArchiveOutcome>, String> {
-    end_session_internal(&app, state.inner(), save, Some(&session_id)).await
+    end_session_internal(&app, state.inner(), save, Some(&session_id), processing).await
 }
 
 #[tauri::command]
@@ -1615,7 +1620,7 @@ pub fn run() {
                         }
                         "stop_session" => {
                             tauri::async_runtime::spawn(async move {
-                                let _ = end_session_internal(&ah, &st, true, None).await;
+                                let _ = end_session_internal(&ah, &st, true, None, None).await;
                             });
                         }
                         "quit" => {

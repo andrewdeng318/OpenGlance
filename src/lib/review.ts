@@ -98,6 +98,18 @@ export class ReviewPanel {
     void this.run({kind: 'summarize', automatic: true}, false);
   }
 
+  generateAfterEnd(destinationKey: string): void {
+    const { llmDestination: destination, settings } = this.snapshot();
+    if (!this.detail.review) return;
+    if (destination.key !== destinationKey || !destination.configured ||
+        (destination.isCloud && !settings.cloudDisclosureAccepted)) {
+      this.error = 'stale';
+      this.refresh();
+      return;
+    }
+    void this.run({kind: 'summarize', automatic: false}, false);
+  }
+
   private async run(action: ReviewAction, confirmed: boolean): Promise<void> {
     const review = this.detail.review;
     if (!review || this.job) return;

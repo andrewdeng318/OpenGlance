@@ -283,7 +283,10 @@ export interface ConnectionTestResult {
   models: string[];
 }
 
+export type EndProcessing = { kind: 'archive' } | { kind: 'recap'; destinationKey: string };
+
 export interface ArchiveOutcome {
+  endProcessing?: EndProcessing;
   seriesId?: string | null;
   seriesLinkFailed?: boolean;
   audioFailed?: boolean;

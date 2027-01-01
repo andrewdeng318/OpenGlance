@@ -148,7 +148,7 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
     const icons = [ICON.mic,ICON.fileText,ICON.fileText,ICON.sparkles,ICON.cpu];
     const hint = cloud ? tr('本地转写 · 使用已授权的云端模型','Local transcription · Uses your authorized cloud model') : tr('语音与回答均在本地处理','Local transcription and answers');
     const archiveNote = !s.saveAnswers ? tr('已关闭保存回答，无法生成纪要','Notes need saved answers')
-      : cloud ? tr('本机保存，云端纪要需另行确认','Saved locally. Confirm cloud notes separately.')
+      : cloud ? tr('本机保存，结束时可选择生成纪要','Save locally and choose at the end whether to generate a recap.')
       : s.autoLocalSummary ? tr('本机保存并自动整理','Local archive and automatic notes') : tr('自动总结已关闭，可手动生成','Automatic notes off. Generate manually.');
     app.innerHTML=`<aside>
       <div class="cap">${tr('会议模板','MEETING TEMPLATES')}</div>
