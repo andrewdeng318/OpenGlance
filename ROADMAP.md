@@ -127,7 +127,7 @@ The [read-only MCP resource](docs/guide.md#local-agent-access) (#48) exposes one
 
 ## Product website
 
-[Bilingual product website preview #120](website/README.md) · Static Chinese/English preview in `website/index.html` presenting OpenGlance as a local-first AI meeting assistant with project syncs, client calls, technical reviews, and interview practice/follow-ups as built-in templates. Reuses `docs/brand/` and `docs/screenshots/`, uses synthetic demo text with no microphone or model calls, and separates source status from pending PRs (`#119`) and signed releases (`#98`). Public hosting and DNS remain separate.
+[Bilingual product website #120](website/README.md) · Static Chinese/English site in `website/index.html` deployed on Vercel (`https://openglance.zczy318.com`) presenting OpenGlance as a local-first AI meeting assistant with project syncs, client calls, technical reviews, and interview practice/follow-ups as built-in templates. Reuses `docs/brand/` and `docs/screenshots/`, uses synthetic demo text with no microphone or model calls, and separates source status from pending PRs (`#119`) and signed releases (`#98`).
 
 ## Contribute
 
