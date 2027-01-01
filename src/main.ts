@@ -3,10 +3,13 @@ import './styles/app.css';
 import { api } from './lib/api';
 import { switchProvider } from './lib/model-selection';
 import { chooseMeeting } from './lib/meeting';
+import type { SeriesQuote } from './lib/series-speech';
 import { openSeries } from './lib/series';
 import { openAudioImport } from './lib/audio-workspace';
 import { openVoiceNotes } from './lib/voice-notes';
 import { savedNotes } from './lib/annotations';
+import { savedChapters } from './lib/chapters';
+import { markdownWithAnchors } from './lib/markdown-turns';
 import { playback } from './lib/playback';
 import { formatSpeakerLabel, openGroupRenameDialog, openSpeakerDialog } from './lib/speakers';
 import { ReviewPanel } from './lib/review';
@@ -1633,14 +1636,21 @@ function meetingTime(value: string): string {
   });
 }
 
-async function openSavedSession(id: string, justEnded = false): Promise<void> {
+function jumpSpeech(line: number) {
+  replay?.jump(line);
+  const row = document.getElementById('speech-' + line);
+  row?.focus({ preventScroll: true });
+  row?.scrollIntoView({ block: 'center' });
+}
+
+async function openSavedSession(id: string, justEnded = false, quote?: SeriesQuote): Promise<void> {
   state.meeting?.panel?.leave();
   const view: MeetingView = { id, detail: null, failed: false };
   state.meeting = view;
   state.deleteConfirm = null;
   render();
   try {
-    const detail = await api.readSavedSession(id);
+    const detail = await api.readSavedSession(id, quote);
     if (state.meeting !== view || state.tab !== 'archive') return;
     if (detail.format === 'json' && detail.data.sessionId !== id) throw new Error('Unexpected meeting ID');
     if (detail.review && detail.review.sessionId !== id) throw new Error('Unexpected review ID');
@@ -1651,7 +1661,7 @@ async function openSavedSession(id: string, justEnded = false): Promise<void> {
       const panel = document.getElementById('meeting-review');
       if (!panel) return;
       panel.innerHTML = view.panel!.html(state.draft!.language);
-      const log = panel.querySelector('.review-log');
+      const log = panel.querySelector('.review-log:not([role])');
       if (log) log.scrollTop = log.scrollHeight;
       panel.querySelector('[role="alert"],[role="status"]')?.scrollIntoView({block: 'nearest'});
     });
@@ -1661,7 +1671,8 @@ async function openSavedSession(id: string, justEnded = false): Promise<void> {
   }
   if (state.meeting !== view || state.tab !== 'archive') return;
   render();
-  document.getElementById('meeting-title')?.focus();
+  if (quote && view.detail) jumpSpeech(quote.line);
+  else document.getElementById('meeting-title')?.focus();
   if (justEnded) view.panel?.auto();
 }
 
@@ -1692,7 +1703,7 @@ function renderMeeting(d: ReturnType<typeof getDict>, view: MeetingView, banner:
     : '';
   const body = view.failed ? `<div class="notice notice-rose" role="alert">${esc(d.readError)}</div>`
     : !detail ? `<div role="status">${esc(d.reading)}</div>`
-    : detail.format === 'markdown' ? `<div class="card"><div class="meeting-text">${esc(detail.data)}</div></div>`
+    : detail.format === 'markdown' ? `<div class="card"><div class="meeting-text">${markdownWithAnchors(detail.data, detail.markdownTurns)}</div></div>`
     : `
       ${tx.length ? `<section class="card">
         <div class="card-header">
@@ -1735,7 +1746,7 @@ function renderMeeting(d: ReturnType<typeof getDict>, view: MeetingView, banner:
     <h2 id="meeting-title" tabindex="-1">${esc(record?.template?.name || d.localMeeting)}${started ? ' · ' + esc(meetingTime(started)) : ''}</h2>
   </div>${banner}
     ${record && !isSessionOpen() && !tx.some(t=>t.channel==='imported') ? '<section id="meeting-audio" class="card meeting-replay"></section>' : ''}
-    <div id="meeting-review">${view.panel?.html(state.draft!.language) ?? ''}</div><div id="personal-notes"></div>${body}`;
+    <div id="meeting-review">${view.panel?.html(state.draft!.language) ?? ''}</div><div id="meeting-chapters"></div><div id="personal-notes"></div>${body}`;
 }
 
 function renderArchiveCard(d: ReturnType<typeof getDict>, includeSessions: boolean): string {
@@ -2053,9 +2064,13 @@ function render(): void {
   const player = document.getElementById('meeting-audio');
   const meeting = state.meeting;
   const notes = document.getElementById('personal-notes');
-  if (notes && meeting?.detail) {
-    void savedNotes(notes, meeting.id, meeting.detail.format === 'json' ? meeting.detail.data.segments : [],
-      state.draft.language === 'zh', state.snapshot?.sessionId === meeting.id);
+  const chapters = document.getElementById('meeting-chapters');
+  if (meeting?.detail) {
+    const turns = meeting.detail.format === 'json' ? meeting.detail.data.segments : meeting.detail.markdownTurns ?? [];
+    const zh = state.draft.language === 'zh';
+    const active = state.snapshot?.sessionId === meeting.id;
+    if (notes) void savedNotes(notes, meeting.id, turns, zh, active);
+    if (chapters) void savedChapters(chapters, meeting.id, turns, zh, active, items => meeting.panel?.setChapters(items));
   }
   if (player && meeting?.detail?.format === 'json') {
     replay = playback(player, meeting.id, meeting.detail.data.segments, state.draft.language === 'zh');
@@ -2571,10 +2586,7 @@ root.addEventListener('click', async (event) => {
       return;
     }
     case 'jump-speech': {
-      replay?.jump(Number(target.dataset.line));
-      const row = document.getElementById('speech-' + target.dataset.line);
-      row?.focus({ preventScroll: true });
-      row?.scrollIntoView({ block: 'center' });
+      jumpSpeech(Number(target.dataset.line));
       return;
     }
     case 'back-sessions': {
@@ -2779,7 +2791,7 @@ root.addEventListener('click', async (event) => {
       break;
     case 'open-series':
       try {
-        await openSeries({sessionId:target.dataset.id, open:id=>{state.tab='archive';void openSavedSession(id);},
+        await openSeries({sessionId:target.dataset.id, open:(id,quote)=>{state.tab='archive';void openSavedSession(id,false,quote);},
           continue:(id,focusId)=>void newMeeting(undefined,id,focusId)});
       } catch { showToast(s.language==='zh'?'无法读取会议系列，请检查本地归档。':'Could not load meeting series. Check your archive.'); }
       break;
@@ -2824,7 +2836,7 @@ root.addEventListener('input', (event) => {
   const panel = state.meeting?.panel;
   if (panel && el.id === 'review-question') { panel.question = el.value; return; }
   if (panel && el.id === 'review-editor') { panel.edit = el.value; return; }
-  if (panel && el.id === 'review-scope') { panel.scope = el.value as ReviewScope; return; }
+  if (panel && el.id === 'review-scope') { panel.changeScope(el.value as ReviewScope); return; }
   const s = state.draft;
   if (!s) return;
   if (el.id === 'model-search') {

@@ -1,6 +1,7 @@
 import { multipleDates, rankPassages } from './evidence-ranking';
 import { questionVoice } from './dictation';
 import { api } from './api';
+import { searchSpeech, speechQuery } from './series-speech';
 import { searchReason } from './model-selection';
 import { esc } from './dom';
 import { searchNotes, seriesApi, type Evidence, type Label, type SeriesAnswer, type SeriesTerm } from './series-api';
@@ -31,7 +32,7 @@ export function mountSearch(root: HTMLElement, { id, data, local, tr, names, hea
   root.classList.add('evidence-search');
   root.innerHTML = `<div class="es-filters">
     <div class="es-row"><input class="text-input" type="search" maxlength="120" aria-label="${tr('搜索本系列','Search this series')}"
-      placeholder="${tr('搜索决策、日期、待办…','Search decisions, dates, actions…')}">
+      placeholder="${tr('搜索纪要、资料或输入 原话：关键词','Search notes, files or transcript:words')}">
     <label><input type="checkbox" data-auto checked> ${tr('自动推荐','Auto-suggest')}</label></div>
     <div class="es-row es-scope"><label><input type="checkbox" data-notes checked> ${tr('会议纪要','Meeting notes')} · ${ready}/${data.sources.length}</label>
     <label><input type="checkbox" data-files checked> ${tr('已批准资料','Approved files')} · ${new Set(data.items.flatMap(i=>i.file?[i.file.id]:[])).size}</label>
@@ -75,6 +76,48 @@ export function mountSearch(root: HTMLElement, { id, data, local, tr, names, hea
     }).join(' ');
   };
 
+  let speechRequest = 0;
+  const form = root.querySelector('form')!;
+
+  async function findSpeech(words: string) {
+    const request = ++speechRequest;
+    const current = () => request === speechRequest && root.isConnected;
+    tools.textContent = tr('正在搜索本机转写…','Searching local transcripts…');
+    results.replaceChildren();
+    try {
+      const hits = await searchSpeech(id, data.sources.map(s => s.sessionId), words);
+      if (!current()) return;
+      tools.textContent = tr(`原话 ${hits.length} 条 · 每场最多 3 条，共 30 条以内`,`${hits.length} spoken excerpts · Up to 3 per meeting, 30 total`);
+      results.innerHTML = hits.map(hit => {
+        const n = data.sources.findIndex(s => s.sessionId === hit.sessionId);
+        if (n < 0) return '';
+        const start = data.sources[n].startedAt;
+        const name = heading(hit.sessionId);
+        const when = start ? esc(date(start)) : '';
+        const time = hit.markdown ? hit.timestamp.slice(11,19)+' UTC' : new Date(hit.timestamp).toLocaleTimeString('en-GB');
+        return `<article><span>${esc(hit.excerpt)}</span>
+          <div class="es-source"><button type="button" class="es-link" data-do="speech:${esc(hit.sessionId)}"
+            data-line="${hit.line}" data-digest="${esc(hit.digest)}">M${n+1} · ${name}${when && name !== when ? ' · '+when : ''} · T${hit.line}${hit.speaker ? " · "+esc(hit.speaker) : ""} · ${esc(time)}</button></div></article>`;
+      }).join('') || `<p class="quiet">${tr('没有匹配的原话，请检查姓名、会议日期或关键词。','No matching speech. Check the full name, date or topic.')}</p>`;
+      results.scrollTop = 0;
+    } catch (error) {
+      if (!current()) return;
+      tools.textContent = String(error) === 'disabled'
+        ? tr('原话搜索需要开启保存转写和保存回答。','Speech search requires saving transcripts and answers.')
+        : String(error) === 'invalid'
+          ? tr('请检查日期或姓名，例如 原话：会议：上周 @李明：试点','Check the date or name. Try transcript:meeting:last-week @Sam Lee: pilot')
+          : tr('无法读取本机转写，请重新打开系列。','Could not read transcripts. Reopen this series.');
+    }
+  }
+
+  query.onkeydown = event => {
+    if (event.key !== 'Enter' || event.isComposing || query.disabled) return;
+    const words = speechQuery(query.value);
+    if (words === undefined) return;
+    event.preventDefault();
+    if (words) void findSpeech(words);
+  };
+
   function controls() {
     root.querySelector('.es-count')!.textContent = `${chosen.size} / 8`;
     selection.innerHTML = [...chosen].map(chip).join('');
@@ -89,6 +132,24 @@ export function mountSearch(root: HTMLElement, { id, data, local, tr, names, hea
   }
 
   function list() {
+    speechRequest++;
+    const words = speechQuery(query.value);
+    form.inert = words !== undefined;
+    if (form.inert && !stale) {
+      answer = undefined;
+      chosen.clear();
+      voice.reset();
+      controls();
+      auto.disabled = notes.disabled = files.disabled = question.disabled = true;
+      status.textContent = warning.textContent = '';
+      results.replaceChildren();
+      tools.setAttribute('role', 'status');
+      tools.textContent = words
+        ? tr('回车在本机搜索，不发送给模型。可按日期和姓名筛选，如 原话：会议：上周 @李明：试点','Press Enter to search locally without a model. Try transcript:meeting:last-week @Sam Lee: pilot')
+        : tr('输入关键词、@姓名 或 会议：上周，按回车搜索。','Enter words, @Full Name or meeting:last-week and press Enter.');
+      return;
+    }
+    tools.removeAttribute('role');
     answer = undefined;
     if (stale) return;
     const matches = searchNotes(data, query.value).filter(item => item.file ? files.checked : notes.checked);
@@ -204,9 +265,9 @@ export function mountSearch(root: HTMLElement, { id, data, local, tr, names, hea
       controls();
     }
   }
-  root.querySelector('form')!.onsubmit = async e => {
+  form.onsubmit = async e => {
     e.preventDefault();
-    if (submit.disabled || reason) return;
+    if (form.inert || submit.disabled || reason) return;
     if (pending) return cancel();
     const prompt = question.value.trim();
     const request = pending = crypto.randomUUID();
@@ -241,5 +302,5 @@ export function mountSearch(root: HTMLElement, { id, data, local, tr, names, hea
     }
   };
   list();
-  return () => { voice.reset(); void cancel(); };
+  return () => { speechRequest++; voice.reset(); void cancel(); };
 }

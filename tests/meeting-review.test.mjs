@@ -31,6 +31,123 @@ test('contact references stay in the supplied project and respect literal name b
   assert.equal(mentions([{text:'周工复核'}], {name:'周明',alias:'周工'}).length, 1);
 });
 
+test('only the saved notes revision can be exported as Markdown without a model', async () => {
+  const exports = [];
+  const { ReviewPanel } = load('review', {
+    './dom': dom, './i18n': i18n, './chapters': load('chapters'),
+    './api': { api: {
+      exportMinutes: async (...args) => { exports.push(args); return exports.length === 1 ? null : 1; },
+      updateReview: () => assert.fail('No follow-up expected'),
+    } },
+  });
+  const settings = { language:'en', saveTranscripts:true, saveAnswers:true };
+  const detail = { format:'markdown', markdownTurns:[], fingerprint:'meeting',
+    review:{ summary:'Reviewed', revision:'edited', followups:[] } };
+  const panel = ReviewPanel.open('sample',detail,() => ({settings,llmDestination:{isCloud:true}}),() => {});
+  panel.question = '/minutes';
+  panel.changeScope('transcript');
+  await panel.click('review-ask');
+  assert.match(panel.html('en'), /select Notes only/);
+  panel.changeScope('summary');
+  await panel.click('review-ask');
+  assert.equal(panel.question, '/minutes');
+  panel.question = '／导出纪要';
+  await panel.click('review-ask');
+  assert.equal(panel.question, '');
+  assert.match(panel.html('en'), /Saved the recap as Markdown/);
+  panel.question = '/minutes extra';
+  await panel.click('review-ask');
+  assert.deepEqual(exports, [['sample','meeting','edited'], ['sample','meeting','edited']]);
+  assert.doesNotMatch(panel.html('en'), /review-confirm/);
+});
+
+test('saved subtitles stay local, honor scope and keep the command after cancel', async () => {
+  const exports = [];
+  const { ReviewPanel } = load('review', {
+    './dom': dom, './i18n': i18n, './chapters': load('chapters'),
+    './api': { api: {
+      exportSubtitles: async (...args) => { exports.push(args); return exports.length === 1 ? null : 2; },
+      updateReview: () => assert.fail('No follow-up expected'),
+    } },
+  });
+  const settings = { language:'en', saveTranscripts:true, saveAnswers:true };
+  const detail = { format:'markdown', markdownTurns:[{text:'Private'}], subtitleKey:'speech',
+    fingerprint:'all', review:{ summary:'Summary', followups:[] } };
+  const panel = ReviewPanel.open('sample',detail,() => ({settings,llmDestination:{isCloud:true}}),() => {});
+  panel.question = '/srt';
+  await panel.click('review-ask');
+  assert.match(panel.html('en'), /Select Transcript only/);
+  panel.changeScope('transcript');
+  await panel.click('review-ask');
+  assert.equal(panel.question, '/srt');
+  assert.match(panel.html('en'), /Export canceled/);
+  await panel.click('review-ask');
+  assert.equal(panel.question, '');
+  assert.match(panel.html('en'), /Exported 2 SRT/);
+  panel.question = '／导出字幕 VTT';
+  await panel.click('review-ask');
+  assert.match(panel.html('en'), /Exported 2 VTT/);
+  for (const command of ['/txt', '／导出转写稿']) {
+    panel.question = command;
+    await panel.click('review-ask');
+    assert.match(panel.html('en'), /Exported 2 TXT turns/);
+  }
+  panel.question = '/vtt extra';
+  await panel.click('review-ask');
+  assert.match(panel.html('en'), /Use .* to export local subtitles/);
+  settings.saveTranscripts = false;
+  panel.question = '/srt';
+  await panel.click('review-ask');
+  assert.deepEqual(exports, [['sample','speech','srt'],['sample','speech','srt'],['sample','speech','vtt'],
+    ['sample','speech','txt'],['sample','speech','txt']]);
+  assert.equal(detail.review.followups.length,0);
+  assert.doesNotMatch(panel.html('en'), /review-confirm/);
+});
+
+test('chapter lookups use only saved ranges and never request or store an answer', async () => {
+  let requests = 0;
+  const { ReviewPanel } = load('review', {
+    './dom': dom, './i18n': i18n, './chapters': load('chapters'),
+    './api': { api: { updateReview: async () => { requests++; } } },
+  });
+  const turns = ['Test devices outside', 'Opening', 'Use TEST devices <b>[T1]</b>', 'Test devices again', '安排测试设备']
+    .map((text,i) => ({ text, segmentId: 's' + i, timestamp: '2026-11-30T09:00:0' + i + 'Z' }));
+  const chapters = [
+    { title: 'Budget <hr>', summary: 'Launch costs', startSegmentId: 's1', endSegmentId: 's3' },
+    { title: 'Next', summary: 'Test devices', startSegmentId: 's4', endSegmentId: 's4' },
+    { title: 'Broken', summary: 'Test devices', startSegmentId: 's0', endSegmentId: 'gone' },
+  ];
+  const settings = { saveAnswers: true, saveTranscripts: true };
+  for (const format of ['json', 'markdown']) {
+    const detail = { format, fingerprint: 'original', review: {summary:'Summary', followups:[]},
+      ...(format === 'json' ? {data:{segments:turns}} : {markdownTurns:turns}) };
+    const panel = ReviewPanel.open(format, detail, () => ({settings,llmDestination:{isCloud:true}}), () => {});
+    panel.setChapters(chapters);
+    panel.question = '/chapters devices test';
+    await panel.click('review-ask');
+    assert.match(panel.html('en'), /Select Transcript only/);
+    panel.changeScope('transcript');
+    const result = panel.html('en');
+    assert.deepEqual([...result.matchAll(/data-line="(\d+)"/g)].map(m => m[1]), ['3','5']);
+    assert.match(result, /Budget &lt;hr&gt;/);
+    assert.doesNotMatch(result, /Broken|Test devices outside|<b>|review-confirm/);
+    panel.question = '／查章节 测试设备';
+    await panel.click('review-ask');
+    const clock = format === 'markdown' ? '09:00:04' : new Date(turns[4].timestamp).toLocaleTimeString('en-GB');
+    assert.match(panel.html('zh'), new RegExp('data-line="5".*' + clock + '.*安排测试设备'));
+    settings.saveTranscripts = false;
+    assert.doesNotMatch(panel.html('zh'), /安排测试设备/);
+    settings.saveTranscripts = true;
+    panel.setChapters(chapters.slice(0, 1));
+    assert.match(panel.html('zh'), /没有匹配/);
+    panel.question = '/chapters';
+    await panel.click('review-ask');
+    assert.match(panel.html('en'), /data-line="2"/);
+    assert.equal(detail.review.followups.length, 0);
+  }
+  assert.equal(requests, 0);
+});
+
 test('provider changes keep custom IDs separate and project lookup never selects a hosted fallback', () => {
   const { switchProvider, searchReason } = load('model-selection');
   const s = { cloudProvider: 'custom', cloudModel: 'team/version-9', cloudDisclosureAccepted: true };
@@ -283,6 +400,33 @@ test('only nonempty rows from the matching transcript can become evidence links'
   assert.doesNotMatch(panel.html('en'), /jump-speech/);
 });
 
+test('Markdown citations use the printed clock and only link the current source', () => {
+  const { open, detail, settings } = fixture();
+  detail.format = 'markdown';
+  detail.data = 'Synthetic archive';
+  detail.markdownTurns = [
+    { timestamp: '2026-01-01T23:59:59Z', text: 'Opening' },
+    { timestamp: '2026-01-02T00:00:03Z', text: 'Pilot budget' },
+  ];
+  detail.review.summary = 'Budget [T2]';
+  detail.review.followups.push(
+    { question: '/recall opening', answer: '[T1] · 23:59:59 · microphone', scope: 'transcript', sourceFingerprint: 'current' },
+    { question: 'Old review', answer: '[T2]', scope: 'transcript' },
+  );
+  const panel = open();
+  for (const lang of ['en', 'zh']) {
+    const html = panel.html(lang);
+    assert.equal(html.match(/data-action="jump-speech"/g)?.length, 2);
+    assert.match(html, /data-line="2"[^>]*>\[T2\] 00:00:03<\/button>/);
+    assert.match(html, /data-line="1"[^>]*>\[T1\]<\/button> · 23:59:59/);
+  }
+  settings.saveTranscripts = false;
+  assert.doesNotMatch(panel.html('en'), /jump-speech/);
+  settings.saveTranscripts = true;
+  detail.fingerprint = 'changed';
+  assert.doesNotMatch(panel.html('zh'), /jump-speech/);
+});
+
 test('automatic summaries require an opted-in local model and a completed meeting', () => {
   const { open, detail, sent, settings, dest } = fixture();
   open().auto();
@@ -382,4 +526,41 @@ test('calendar brief UI keeps attendees local and requires explicit choice on am
   assert.match(calendarRs, /sanitize_attendees/);
   assert.match(calendarM, /EKParticipantTypeRoom/);
   assert.doesNotMatch(calendarM, /participant\.URL/);
+});
+
+test('citations resolve only confirmed names for the current transcript and leave review text intact', () => {
+  for (const format of ['json','markdown']) {
+    const { open, detail, settings, sent } = fixture();
+    const turns = ['a','b','c'].map(segmentId => ({
+      segmentId, text:'Pilot', timestamp:'2026-01-01T08:00:00Z', channel:'microphone',
+    }));
+    const names = {a:'Jess & Kai', b:'<Rae>'};
+    detail.format = format;
+    if (format === 'markdown') {
+      detail.data = 'Synthetic archive';
+      detail.markdownTurns = turns;
+      detail.markdownSpeakers = names;
+    } else {
+      detail.data.segments = turns;
+      detail.data.speakerNames = names;
+    }
+    detail.review.summary = 'Budget [T1] [T2] [T3]';
+    const prefix = format === 'markdown' ? ' · 08:00:00' : '';
+    detail.review.followups.push({
+      question:'/recall pilot', answer:'[T1]' + prefix + ' · Jess & Kai', scope:'transcript', sourceFingerprint:'current',
+    });
+    const panel = open();
+    const html = panel.html('en');
+    assert.match(html, /aria-label="View transcript 1 · [^"]+ · Jess &amp; Kai"/);
+    assert.match(html, /\[T2\] [\d:]+ · &lt;Rae&gt;<\/button>/);
+    assert.match(html, /\[T3\] [\d:]+<\/button>/);
+    assert.equal(html.match(/Jess &amp; Kai<\/button>/g)?.length, 1);
+    assert.equal(detail.review.summary, 'Budget [T1] [T2] [T3]');
+    assert.equal(sent.length, 0);
+    settings.saveTranscripts = false;
+    assert.doesNotMatch(panel.html('en'), /Rae|jump-speech/);
+    settings.saveTranscripts = true;
+    detail.fingerprint = 'revised';
+    assert.doesNotMatch(panel.html('zh'), /Rae|jump-speech/);
+  }
 });

@@ -1,5 +1,7 @@
 //! Meeting review is transactional and never reads the live session, mounted packs, or images.
+pub(crate) mod export;
 pub(crate) mod notion;
+pub(crate) mod subtitles;
 use crate::archive::{self, SavedDetail};
 use crate::context::{atomic_write_private, current_llm_destination, redact_secrets};
 use crate::state::{
@@ -47,8 +49,32 @@ struct Followup {
 pub struct SavedMeeting {
     #[serde(flatten)]
     detail: SavedDetail,
+    #[serde(flatten)]
+    markdown: crate::chapters::MarkdownTranscript,
     fingerprint: String,
+    subtitle_key: String,
     review: Option<Review>,
+}
+
+impl SavedMeeting {
+    pub(crate) fn spoken_turn(&self, index: usize) -> Option<(
+        chrono::DateTime<chrono::Utc>, &crate::state::TranscriptSegment, Option<&str>,
+    )> {
+        let (started, turn, speaker) = match &self.detail {
+            SavedDetail::Json(record) => {
+                record.ended_at?;
+                let turn = record.segments.get(index)?;
+                (record.started_at, turn, record.speaker_names.get(&turn.segment_id))
+            }
+            SavedDetail::Markdown(raw) => {
+                let summary = archive::parse_markdown_summary(raw)?;
+                summary.ended_at?;
+                let turn = self.markdown.turns.get(index)?;
+                (summary.started_at, turn, self.markdown.speakers.get(&turn.segment_id))
+            }
+        };
+        Some((started, turn, speaker.map(String::as_str)))
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq)]
@@ -134,7 +160,12 @@ pub(crate) fn series_notes(dir: &Path, id: &str, detail: &SavedDetail) -> Result
 pub fn open(dir: &Path, id: &str) -> Result<SavedMeeting, String> {
     let detail = archive::read_session_in_dir(dir, id).map_err(|_| "stale")?;
     Ok(SavedMeeting {
+        markdown: match &detail {
+            SavedDetail::Markdown(raw) => crate::chapters::markdown_transcript(raw),
+            SavedDetail::Json(_) => Default::default(),
+        },
         fingerprint: fingerprint(&detail)?,
+        subtitle_key: subtitles::key(&detail)?,
         detail,
         review: read(dir, id).ok(),
     })

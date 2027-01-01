@@ -246,6 +246,7 @@ pub fn checkpoint_in_dir(
         }
         filtered.segments.clear();
         filtered.speaker_names.clear();
+        filtered.merged_turns.clear();
         filtered.transcription_issue = None;
     } else {
         for segment in &mut filtered.segments {

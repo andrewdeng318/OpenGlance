@@ -5,6 +5,7 @@ mod archive;
 mod audio;
 mod calls;
 mod captions;
+mod chapters;
 mod context;
 mod credentials;
 mod dictation;
@@ -1303,11 +1304,26 @@ async fn read_saved_session(
     window: WebviewWindow,
     state: State<'_, Arc<AppState>>,
     session_id: String,
+    quote: Option<series::speech::Quote>,
 ) -> Result<review::SavedMeeting, String> {
     require_main_window(&window)?;
     let _archive_guard = state.archive_lock.lock().await;
-    tauri::async_runtime::spawn_blocking(move || review::open(&archive::sessions_dir(&app)?, &session_id))
-        .await.map_err(|err| err.to_string())?
+    let from_search = quote.is_some();
+    if from_search {
+        series::speech::allowed(&state.inner.lock().await.settings)?;
+    }
+    let saved = tauri::async_runtime::spawn_blocking(move || {
+        let dir = archive::sessions_dir(&app)?;
+        let saved = review::open(&dir, &session_id)?;
+        if let Some(quote) = quote {
+            quote.verify(&dir, &session_id, &saved)?;
+        }
+        Ok::<_, String>(saved)
+    }).await.map_err(|err| err.to_string())??;
+    if from_search {
+        series::speech::allowed(&state.inner.lock().await.settings)?;
+    }
+    Ok(saved)
 }
 
 #[tauri::command]
@@ -1793,6 +1809,7 @@ pub fn run() {
             series::series_evidence,
             series::vocabulary::series_vocabulary,
             series::contacts::series_contacts,
+            series::speech::search_series_speech,
             series::series_materials,
             context::linked::preview_note,
             context::linked::notion::preview_page,
@@ -1804,6 +1821,9 @@ pub fn run() {
             delete_saved_session,
             annotations::annotate_meeting,
             annotations::meeting_annotations,
+            review::export::export_minutes,
+            review::subtitles::export_subtitles,
+            chapters::meeting_chapters,
             playback::meeting_audio_info,
             playback::meeting_audio_clip,
             playback::delete_meeting_audio,

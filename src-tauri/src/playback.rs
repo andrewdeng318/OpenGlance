@@ -226,6 +226,12 @@ fn open(dir: &Path, id: Uuid) -> io::Result<(Index, File)> {
     Ok((index, file))
 }
 
+// Subtitle export reads timing metadata only. The recording never leaves the archive.
+pub(crate) fn markers(dir: &Path, id: Uuid) -> Option<(u64, HashMap<String, u64>)> {
+    let (index, _) = open(dir, id).ok()?;
+    Some((index.duration_ms, index.anchors))
+}
+
 // Read a bounded clip on demand. Never expose a path or a whole meeting to the webview.
 fn clip(dir: &Path, id: Uuid, offset: u64) -> io::Result<Vec<u8>> {
     let (info, mut file) = open(dir, id)?;

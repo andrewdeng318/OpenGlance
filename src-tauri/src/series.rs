@@ -4,6 +4,7 @@ pub(crate) mod actions;
 pub(crate) mod brief;
 pub(crate) mod contacts;
 pub(crate) mod edition;
+pub(crate) mod speech;
 pub(crate) mod vocabulary;
 use crate::{archive, context, review, state::AppState};
 use chrono::{DateTime, Utc};

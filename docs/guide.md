@@ -132,13 +132,13 @@ Enter `/agenda` or `/agenda rollout blockers` in **Ask about this meeting** to d
 
 Choose **Draft context from notes** to inspect and edit the draft. Save it, then use **Mount to Session** when you want to use it in another meeting.
 
-In new JSON reviews, a transcript reference such as [T3] links to the corresponding saved utterance when the model includes it. Check the quote before relying on a claim. The link is a navigation aid, not a verification of the model's reasoning. Links are disabled if the archive has changed. Legacy notes, Markdown and notes-only follow-ups do not acquire new links.
+In a new review, select a transcript reference such as [T3] to check the original statement. JSON links show local time. For Markdown reviews with numbered evidence, the link uses the UTC clock printed in the file and highlights the matching line. When a turn has a confirmed speaker, the reference also shows the saved name. Markdown requires a label next to the printed time. OpenGlance adds the name locally for display. The saved summary, model request and exported recap stay unchanged. Verify the wording before relying on a claim. Changing the archive or turning off transcript saving disables these links. Legacy notes and notes-only follow-ups keep their original text without new links.
 
 ## Private meeting notes
 
 During an active or paused meeting, select **Note** or press **⌘⌥N** in the focused overlay. Type a note and choose **Add** or press Return. Choose **☆** or press **⌘⌥B** to mark the current time without sending a question. The marker links to the latest visible transcript turn. **‹ AI** returns to your question draft. Record a note before ending the meeting. Drafts are temporary.
 
-Save the meeting to keep its notes locally. In the saved meeting, select a time link to revisit the turn if a structured transcript was saved. A missing turn or Markdown-only archive shows the time without a link. After the meeting, edit a row and choose **Save**, or confirm deletion. Check **Include in preview** and save to display a personal addition alongside the recap. These unverified additions survive recap regeneration and never enter model input, shared summaries, project briefs, archive mirrors or agent tools.
+Save the meeting to keep its notes locally. Select the time beside a note or star to revisit the original turn in a saved JSON or Markdown transcript. New Markdown-only saves link to the exact line, even when two turns have the same timestamp. Older Markdown notes, missing turns and lines that have moved or changed show the time without a link. After the meeting, edit a row and choose **Save**, or confirm deletion. Check **Include in preview** and save to display a personal addition alongside the recap. These unverified additions survive recap regeneration and never enter model input, shared summaries, project briefs, archive mirrors or agent tools.
 
 Live-only meetings leave no saved notes. Discarding a meeting clears unsaved notes. As with transcripts, an earlier manual save remains until you delete that saved meeting.
 
@@ -227,3 +227,41 @@ cargo test --locked --manifest-path src-tauri/Cargo.toml --lib
 ```
 
 Use `pnpm tauri dev` to run a development build. The [desktop workflow](../.github/workflows/desktop.yml) also tests native boundaries and packages a development app without distribution credentials.
+
+## Export reviewed minutes
+
+Open a saved meeting and check the recap. Save any edits, select **Notes only** under **Ask about this meeting**, enter `/minutes` or `/导出纪要` and choose **Send**. Pick a new `.md` file. Canceling leaves the command in place. Both JSON and OpenGlance Markdown archives support this local export.
+
+The UTF-8 file contains the recap body with its headings and lists. OpenGlance applies the same secret and local path filtering as the Notion export. It adds no transcript, Q&A log, private notes, attachments or meeting identifiers. Read the file before sharing it. The recap itself may contain names, quotations or other sensitive details.
+
+Keep transcript and answer saving enabled. If the meeting or recap changed, reopen it and check the current version. A recap based on an older transcript must be regenerated and reviewed first. No model or network request is made by the export.
+
+## Export a timed transcript
+
+In an ended meeting, select **Transcript only** under **Ask about this meeting**, enter `/txt` or `/导出转写稿` and choose **Send**. Save a new UTF-8 `.txt` file. The [same local export controls](#export-subtitles) apply to both saved JSON and OpenGlance Markdown. This includes the transcript and saved speaker names. Review the file before sharing it.
+
+Open the file in a text editor. Each row holds elapsed time (`HH:MM:SS.mmm`), speaker and speech, separated by tabs. An empty speaker column means no saved name. Simultaneous turns stay separate. Tabs and line breaks within a field become spaces. The clock uses meeting time even when audio capture paused. Markdown has whole-second precision.
+
+With [timed TXT import](https://github.com/andrewdeng318/OpenGlance/pull/210), select the edited file, set the original meeting start and review names before saving a separate record. Import accepts up to 4 MB, 5,000 turns and starts below two hours. Split longer transcripts and adjust their offsets before importing. The file omits audio and meeting metadata, including the exact end time.
+
+## Export subtitles
+
+Open an ended meeting with a saved JSON or OpenGlance Markdown transcript. In **Ask about this meeting**, select **Transcript only**, enter `/srt` for SubRip or `/vtt` for WebVTT and choose **Send**. Chinese commands include `/导出字幕 srt` and `/导出字幕 vtt`. Choose a new filename in the save dialog. Canceling keeps the command in the field. Existing files stay intact. Reopen the meeting if its transcript changed.
+
+Both **Save transcripts** and **Save answers** must be enabled. The command runs locally and leaves no follow-up. The UTF-8 file contains speech and saved speaker names. It omits notes, questions and answers, screenshots and audio. Anyone with access to the file can read the speech. Deleting a meeting does not delete exported copies.
+
+Timing is approximate. Each cue uses a retained playback position when available, otherwise elapsed transcript time. Markdown times have one-second precision. Turns starting together share a cue. Cues end at the next start, the known end when later than the start, or six seconds, whichever comes first. Review synchronization in your editor before sharing.
+
+## Topic chapters
+
+Open an ended meeting with a saved transcript in JSON or OpenGlance Markdown. Choose **Generate chapters** to split the transcript locally at long pauses, English or Chinese agenda cues and changes in repeated topic words. Continuous speech with no clear changes falls back to length. Titles use words from the discussion. The short excerpt pairs the opening with a closing turn so you can check what changed. The rules can miss a topic or split one too early. Use **Edit** to rename a chapter or change its first and last turns. Click the time to find the transcript and seek retained audio when available. A recording is optional.
+
+In **Ask about this meeting**, choose **Transcript only** and send `/chapters` to list the saved chapters. Try `/chapters test devices` or `/查章节 测试设备`. Each result links to the first turn in that chapter containing all the words, or to its opening if only the title and summary match. The search runs locally, skips broken boundaries and does not save a follow-up. Changing the chapters updates the results. The question field requires **Save answers**.
+
+Star a turn during the call to start a chapter there the next time you choose **Generate chapters**. The opening and up to 59 distinct later starred turns take priority over automatic boundaries. Repeated stars on one turn count once. Only exact links qualify, even when two turns share a timestamp. Ordinary notes and unlinked stars have no effect. Chapter text comes from the transcript. Deleting a star does not change chapters already saved.
+
+When you choose **Merge previous** during a call, notes and stars follow the combined turn, including when you later save only Markdown. In an existing JSON meeting, the same action keeps chapter boundaries, notes and stars linked across consecutive merges. It stores the removed and remaining turn IDs in the transcript without identifying private notes or stars. Chapter titles and summaries stay as written. Earlier merges without these IDs cannot be reconstructed from timestamps.
+
+For a Markdown-only archive, chapter times match the UTC clock printed in the file. Select a time to jump to the original line. The line stays highlighted while it has focus. Only timestamped turns in the initial **Transcript** section are eligible. Quoted transcripts in answers and screenshots are excluded. Changing a line outside OpenGlance can invalidate its chapter link. Edit the boundaries or regenerate the chapters to relink them.
+
+Generating, adding or editing chapters requires **Save transcripts** and **Save answers**. Existing chapters remain readable and removable when either setting is off. Regenerating replaces all chapter edits after a second click. Separate highlights, the transcript and the recording stay intact. Chapters stay local and are removed with the meeting.

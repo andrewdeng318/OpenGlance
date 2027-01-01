@@ -1,3 +1,4 @@
+import { chapterMatches, type Chapter } from './chapters';
 import { api } from './api';
 import { exportRecap } from './notion-export';
 import { esc } from './dom';
@@ -90,6 +91,25 @@ export class ReviewPanel {
     ReviewPanel.drafts.delete(id);
   }
 
+  private exporting = false;
+  private exportStatus = '';
+  private chapters?: readonly Chapter[] | null;
+  private chapterTopic: string | null = null;
+
+  setChapters(items: readonly Chapter[] | null): void {
+    this.chapters = items;
+    if (this.chapterTopic !== null) this.refresh();
+  }
+
+  changeScope(scope: ReviewScope): void {
+    this.scope = scope;
+    if (this.exportStatus) {
+      this.exportStatus = '';
+      this.refresh();
+    }
+    if (this.chapterTopic !== null) this.refresh();
+  }
+
   auto(): void {
     const { llmDestination: dest, settings: s } = this.snapshot();
     const { review, format, data } = this.detail;
@@ -135,7 +155,65 @@ export class ReviewPanel {
     }
   }
 
+  private async exportFile(format: string): Promise<void> {
+    if (this.pending || this.edit !== null) return;
+    const { settings } = this.snapshot();
+    const zh = settings.language === 'zh';
+    const detail = this.detail;
+    const turns = detail.format === 'json' ? detail.data.segments : detail.markdownTurns;
+    if (format !== 'srt' && format !== 'vtt' && format !== 'txt' && format !== 'md') {
+      this.exportStatus = zh ? '输入 /minutes 导出纪要，/txt 导出转写稿，/srt、/vtt 导出字幕。' : 'Use /minutes for notes, /txt for a transcript or /srt or /vtt to export local subtitles.';
+    } else if (!settings.saveTranscripts || !settings.saveAnswers) {
+      this.exportStatus = zh ? '请开启转写和问答保存。' : 'Enable saving transcripts and answers.';
+    } else if (format === 'md' && (!detail.review?.summary || this.scope !== 'summary')) {
+      this.exportStatus = zh ? '请先保存纪要，再选择「仅纪要」导出。' : 'Save the recap and select Notes only to export.';
+    } else if (format !== 'md' && this.scope === 'summary') {
+      this.exportStatus = zh ? '请选择「仅转写」再导出。' : 'Select Transcript only to export.';
+    } else if (format !== 'md' && (!turns?.length || (detail.format === 'json' && !detail.data.endedAt))) {
+      this.exportStatus = zh ? '请打开已结束且有转写的会议。' : 'Open an ended meeting with a transcript.';
+    } else {
+      this.exporting = true;
+      this.exportStatus = format === 'md'
+        ? zh ? '请选择新文件，仅保存纪要正文。' : 'Choose a new file for the recap only.'
+        : zh ? '请选择新文件，将包含原话和发言人。' : 'Choose a new file for speech and speaker names.';
+      this.refresh();
+      try {
+        const count = format === 'md'
+          ? await api.exportMinutes(this.id, detail.fingerprint, detail.review!.revision)
+          : await api.exportSubtitles(this.id, detail.subtitleKey, format);
+        if (count === null) {
+          this.exportStatus = zh ? '已取消导出。' : 'Export canceled.';
+        } else {
+          this.question = '';
+          this.exportStatus = format === 'md'
+            ? zh ? '纪要已保存为 Markdown，分享前请核对正文。' : 'Saved the recap as Markdown. Check the text before sharing.'
+            : format === 'txt'
+            ? zh ? `已导出 ${count} 条发言到 TXT，按会议开始时间计时。` : `Exported ${count} TXT turns with meeting-relative timestamps.`
+            : zh ? `已导出 ${count} 条 ${format.toUpperCase()} 字幕，时间为估算值。`
+            : `Exported ${count} ${format.toUpperCase()} cues with estimated timing.`;
+        }
+      } catch (error) {
+        const messages: Record<string, string> = {
+          stale: zh ? '会议已变更，请重新打开后导出。' : 'Meeting changed. Reopen it before exporting.',
+          large: zh ? '请缩短纪要后再导出。' : 'Shorten the recap before exporting.',
+          disabled: zh ? '请开启转写和问答保存。' : 'Enable saving transcripts and answers.',
+          empty: zh ? '没有可导出的转写。' : 'No transcript to export.',
+          exists: zh ? '文件已存在，请换一个文件名。' : 'File exists. Choose a new name.',
+          extension: zh ? `请使用 .${format} 后缀。` : `Use the .${format} extension.`,
+        };
+        this.exportStatus = messages[String(error)] ?? (zh ? '无法保存文件，请检查保存位置。' : 'Cannot save file. Check the destination.');
+      } finally {
+        this.exporting = false;
+      }
+    }
+    this.refresh();
+    document.getElementById('review-question')?.focus();
+  }
+
   async click(action: string): Promise<void> {
+    if (this.exporting) return;
+    this.exportStatus = '';
+    this.chapterTopic = null;
     if (this.job) {
       if (action === 'review-cancel') await api.cancelReview(this.id, this.job.id).catch(() => {});
       return;
@@ -159,6 +237,24 @@ export class ReviewPanel {
     } else if (action === 'review-make') {
       return this.run({ kind: 'summarize', automatic: false }, false);
     } else if (action === 'review-ask') {
+      const minutes = this.question.trim().match(/^[／/](?:minutes(?![a-z0-9])|导出纪要)(.*)$/isu);
+      if (minutes) return this.exportFile(minutes[1].trim() ? '' : 'md');
+      const subtitle = this.question.trim().match(/^[／/](srt|vtt|txt|导出转写稿?|(?:导出)?字幕)(?![a-z0-9])(.*)$/isu);
+      if (subtitle) {
+        const [, command, remainder] = subtitle;
+        const arg = remainder.trim().toLowerCase();
+        if (command.endsWith('字幕')) return this.exportFile(arg === 'srt' || arg === 'vtt' ? arg : '');
+        const format = command.startsWith('导出转写') ? 'txt' : command.toLowerCase();
+        return this.exportFile(arg ? '' : format);
+      }
+      const local = this.question.trim().match(/^[／/](?:chapters?(?![a-z0-9])|(?:查)?章节)\s*[:：]?\s*(.*)$/isu);
+      if (local) {
+        this.chapterTopic = local[1].trim();
+        this.question = '';
+        this.refresh();
+        document.getElementById('review-question')?.focus();
+        return;
+      }
       if (!this.question.trim()) { document.getElementById('review-question')?.focus(); return; }
       return this.run({ kind: 'ask', scope: this.scope, question: this.question.trim() }, false);
     }
@@ -173,7 +269,7 @@ export class ReviewPanel {
     if (!review) return `<p class="notice notice-rose">${esc(m.errors.storage)}</p>`;
     const { summary, edited, model, followups } = review;
     const { job, pending } = this;
-    const locked = !!job || !!pending;
+    const locked = !!job || !!pending || this.exporting;
     const blocked = locked || this.edit !== null || !settings.saveAnswers;
     const err = this.error || (!settings.saveAnswers ? 'disabled' : '');
     const error = Object.hasOwn(m.errors,err) ? m.errors[err as keyof typeof m.errors] : m.errors.failed;
@@ -190,17 +286,42 @@ export class ReviewPanel {
       : err ? `<div class="notice notice-rose" role="alert">${esc(error)}</div>` : '';
     const asking = pending?.action.kind === 'ask' || job?.kind === 'ask' || (err && this.question && !this.edit);
     const scopes: ReviewScope[] = this.detail.format === 'markdown' ? ['summary','transcript'] : ['summary','transcript','all'];
-    const segments = this.detail.format === 'json' && settings.saveTranscripts ? this.detail.data.segments : [];
+    const segments = !settings.saveTranscripts ? []
+      : this.detail.format === 'json' ? this.detail.data.segments : this.detail.markdownTurns ?? [];
+    const speakers = this.detail.format === 'json' ? this.detail.data.speakerNames : this.detail.markdownSpeakers;
     const cited = (text: string, source?: string | null) => {
       const safe = esc(text);
       if (!source || source !== this.detail.fingerprint) return safe;
-      return safe.replace(/\[T([1-9]\d{0,5})\]/g, (marker, n) => {
+      return safe.replace(/\[T([1-9]\d{0,5})\]/g, (marker, n, offset) => {
         const segment = segments[Number(n) - 1];
         if (!segment?.text.trim()) return marker;
-        const time = new Date(segment.timestamp).toLocaleTimeString('en-GB');
+        // Markdown prints UTC. Local search already includes the clock after its marker.
+        const markdown = this.detail.format === 'markdown';
+        const time = markdown ? segment.timestamp.slice(11, 19) : new Date(segment.timestamp).toLocaleTimeString('en-GB');
+        const after = offset + marker.length;
+        const showTime = !markdown || !safe.startsWith(` · ${time}`, after);
+        const name = speakers?.[segment.segmentId];
+        const speaker = typeof name === 'string' && name.trim() ? ' · ' + esc(name.trim()) : '';
+        const showSpeaker = showTime && speaker && !safe.startsWith(speaker, after);
         const label = lang === 'zh' ? '查看原话' : 'View transcript';
-        return `<button type="button" data-action="jump-speech" data-line="${n}" class="speech-link" aria-label="${label} ${n} · ${esc(time)}">${marker} ${esc(time)}</button>`;
+        return `<button type="button" data-action="jump-speech" data-line="${n}" class="speech-link" aria-label="${label} ${n} · ${esc(time)}${speaker}">${marker}${showTime ? ' ' + esc(time) : ''}${showSpeaker ? speaker : ''}</button>`;
       });
+    };
+    const chapterResults = () => {
+      if (blocked || this.chapterTopic === null) return '';
+      const zh = lang === 'zh';
+      const status = (text: string) => `<div class="muted-small" role="status">${esc(text)}</div>`;
+      if (this.scope === 'summary') return status(zh ? '请选择「仅转写」查找章节。' : 'Select Transcript only to search chapters.');
+      if (!segments.length) return status(zh ? '没有可用的转写。' : 'No transcript available.');
+      if (this.chapters === undefined) return status(zh ? '正在读取章节…' : 'Loading chapters…');
+      if (this.chapters === null) return status(zh ? '无法读取章节，请重新打开会议。' : 'Cannot read chapters. Reopen this meeting.');
+      if (!this.chapters.length) return status(zh ? '请先生成或添加章节。' : 'Generate or add chapters first.');
+      const hits = chapterMatches(this.chapters, segments, this.chapterTopic);
+      if (!hits.length) return status(zh ? '没有匹配的章节。' : 'No matching chapters.');
+      return `<div class="review-log" role="status">
+        <span class="muted-small">${zh ? '本机章节' : 'Local chapters'} · ${hits.length} ${esc(this.chapterTopic)}</span>
+        ${hits.map(hit => `<article class="meeting-entry"><strong>${esc(hit.title)}</strong>
+          <div class="meeting-text">${cited('[T' + hit.line + ']', this.detail.fingerprint)} ${esc(hit.excerpt)}</div></article>`).join('')}</div>`;
     };
     const body = summary.split('\n').map(line => /^#{1,4}\s/.test(line)
       ? `<strong class="review-heading">${esc(line.replace(/^#+\s*/,''))}</strong>` : cited(line.replace(/^[-*] /,'• '), review.sourceFingerprint)).join('\n');
@@ -223,8 +344,10 @@ export class ReviewPanel {
       ${followups.length ? `<div class="review-log">${followups.map(a => `<article class="meeting-entry">
         <strong>${esc(a.question)}</strong><span class="muted-small">${esc(m[a.scope])} · ${esc(a.model)}</span>
         <div class="meeting-text">${cited(a.answer, a.sourceFingerprint)}</div></article>`).join('')}</div>` : ''}
+      ${chapterResults()}
+      ${this.exportStatus ? `<div class="muted-small" role="status">${esc(this.exportStatus)}</div>` : ''}
       <textarea id="review-question" class="textarea" maxlength="1500" rows="2" aria-label="${esc(m.follow)}" placeholder="${esc(m.question)}" ${blocked ? 'disabled' : ''}>${esc(this.question)}</textarea>
-      <div class="card-header"><span class="muted-small">${esc(dest.isCloud ? m.cloud : m.local)} · ${esc(dest.model)}</span>
+      <div class="card-header"><span class="muted-small">${esc(dest.isCloud ? m.cloud : m.local)} · ${esc(dest.model)} · ${lang === 'zh' ? '本地导出' : 'Local export'} /minutes · /txt · /srt · /vtt</span>
         ${button('ask',d.ovSend,true,blocked)}</div>
       ${asking ? notice : ''}
     </section>`;

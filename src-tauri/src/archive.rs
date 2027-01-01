@@ -279,6 +279,7 @@ pub fn persist_session_in_dir(
     if !settings.save_transcripts {
         filtered.segments.clear();
         filtered.speaker_names.clear();
+        filtered.merged_turns.clear();
         filtered.transcription_issue = None;
     } else {
         for segment in &mut filtered.segments {
@@ -443,6 +444,9 @@ pub fn persist_session_in_dir(
 
     if settings.export_markdown {
         let md = render_markdown(&filtered, settings.save_transcripts, settings.save_answers);
+        if !settings.export_json {
+            crate::annotations::bind_markdown(&mut filtered, &md);
+        }
         let bytes = md.into_bytes();
         let name = format!("{stem}.md");
         let path = dir.join(&name);
@@ -482,7 +486,7 @@ pub fn persist_session_in_dir(
 
     // Keep the live session available for retry if its private attachment failed.
     if !session.annotations.is_empty()
-        && crate::annotations::save(dir, &session.session_id, &session.annotations).is_err()
+        && crate::annotations::save(dir, &session.session_id, &filtered.annotations).is_err()
     {
         let error = "Private notes could not be saved. Retry saving the meeting.".to_string();
         return (ArchiveOutcome {
@@ -612,7 +616,7 @@ pub fn persist_session_in_dir(
     )
 }
 
-fn parse_markdown_summary(raw: &str) -> Option<SessionSummary> {
+pub(crate) fn parse_markdown_summary(raw: &str) -> Option<SessionSummary> {
     let mut lines = raw.lines();
     let first = lines.next()?.trim();
     let session_id = first.strip_prefix("# OpenGlance Session ")?.trim().to_string();
@@ -872,11 +876,13 @@ pub(crate) fn delete_session_in_dir(dir: &Path, session_id: &str) -> Result<bool
     }
     crate::playback::remove(dir, session_id)?;
     crate::annotations::remove_with(dir, session_id, || {
-        crate::review::remove(dir, session_id)?;
-        for target in matched_files {
-            fs::remove_file(&target).map_err(|e| e.to_string())?;
-        }
-        Ok(())
+        crate::chapters::remove_with(dir, session_id, || {
+            crate::review::remove(dir, session_id)?;
+            for target in matched_files {
+                fs::remove_file(&target).map_err(|e| e.to_string())?;
+            }
+            Ok(())
+        })
     })?;
     Ok(true)
 }

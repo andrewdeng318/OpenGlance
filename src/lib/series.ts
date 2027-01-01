@@ -5,6 +5,7 @@ import { api } from './api';
 import { carryItems, briefItems, seriesApi, followUpIds, type Comparisons, type Evidence, type Label } from './series-api';
 import { addedCitations, briefUpdates, reviewedUpdate } from './brief-updates';
 import { decisionPairs, reviewDraft } from './series-comparison';
+import type { SeriesQuote } from './series-speech';
 import { mountSearch } from './series-search';
 import { mountMaterials } from './material-qa';
 import { seriesActions, type ActionBoard } from './series-actions';
@@ -18,7 +19,7 @@ import { ICON, logoSvg } from './icons';
 
 interface Options {
   sessionId?: string;
-  open: (id: string) => void;
+  open: (id: string, quote?: SeriesQuote) => void;
   continue: (id: string, scope?: string | Agenda) => void;
 }
 
@@ -648,6 +649,12 @@ ${voiceStyles}</style><div id="board"></div><dialog id="popup" aria-labelledby="
         return;
       }
       case 'follow':close();options.continue(id,key);return;
+      case 'speech':
+        if (control?.dataset.digest) {
+          close();
+          options.open(key, {seriesId:id, line:Number(control.dataset.line), digest:control.dataset.digest});
+        }
+        return;
       case 'open':close();options.open(key);return;
       case 'series':if(id===key)return;await load(key);break;
       case 'search':
