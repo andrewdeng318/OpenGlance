@@ -322,22 +322,6 @@ fn month_num(word: &str) -> Option<u32> {
     }
 }
 
-// Convert explicit yuan amounts to fen so 5.5万元 and 55,000元 compare exactly.
-fn yuan_fen(prefix: &str) -> Option<u64> {
-    let prefix = prefix.trim_end();
-    let (number, places) = match prefix.strip_suffix('万') {
-        Some(value) => (value.trim_end(), 6),
-        None => (prefix, 2),
-    };
-    let value = number.rsplit(|c: char| !c.is_ascii_digit() && c != '.').next()?;
-    let (whole, fraction) = value.split_once('.').unwrap_or((value, ""));
-    if whole.is_empty() || fraction.len() > places {
-        return None;
-    }
-    let digits = format!("{whole}{fraction}").parse::<u64>().ok()?;
-    digits.checked_mul(10_u64.pow((places - fraction.len()) as u32))
-}
-
 // Keep the vocabulary small and reject partial quantities such as the end of a range.
 fn quantity(prefix: &str) -> Option<u32> {
     let prefix = prefix.trim_end();
@@ -417,6 +401,7 @@ fn scope_markers(text: &str, retention: bool, out: &mut BTreeSet<String>) {
     }
 }
 
+mod amounts;
 mod clock;
 
 fn extract_markers(text: &str) -> BTreeSet<String> {
@@ -424,6 +409,7 @@ fn extract_markers(text: &str) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
 
     clock::collect(&lower, &mut out);
+    amounts::collect(&lower, &mut out);
 
     // Canonicalize weekday and relative date phrases across English and Chinese.
     for (code, needles) in [
@@ -471,7 +457,7 @@ fn extract_markers(text: &str) -> BTreeSet<String> {
         }
     }
 
-    // Strip thousands commas inside numbers so values like $50,000 stay intact.
+    // Keep thousands together when looking for team and retention counts.
     let mut normalized = String::with_capacity(lower.len());
     for i in 0..chars.len() {
         if chars[i] == ','
@@ -486,13 +472,8 @@ fn extract_markers(text: &str) -> BTreeSet<String> {
     }
 
     scope_markers(&normalized, is_retention(&normalized), &mut out);
-    for (end, _) in normalized.match_indices('元') {
-        if let Some(fen) = yuan_fen(&normalized[..end]) {
-            out.insert(format!("cny:{fen}"));
-        }
-    }
 
-    // Extract ISO dates, slash dates, English month+day, and numeric budgets/durations.
+    // Extract ISO dates, slash dates and English month+day.
     let tokens: Vec<&str> = normalized
         .split(|ch: char| !(ch.is_ascii_alphanumeric() || matches!(ch, '-' | '/' | '$' | '%')))
         .filter(|t| !t.is_empty())
@@ -538,14 +519,6 @@ fn extract_markers(text: &str) -> BTreeSet<String> {
                 && (1..=31).contains(&d)
             {
                 out.insert(format!("date:{m}-{d}"));
-            }
-        } else if let Some(percent) = tok.strip_suffix('%').and_then(|value| value.parse::<u64>().ok()) {
-            out.insert(format!("pct:{percent}"));
-        } else if tok.starts_with('$') || tok.ends_with('k') {
-            let amount = tok.strip_prefix('$').unwrap_or(tok);
-            let (digits, scale) = amount.strip_suffix('k').map_or((amount, 1), |n| (n, 1000));
-            if let Some(value) = digits.parse::<u64>().ok().and_then(|n| n.checked_mul(scale)) {
-                out.insert(format!("num:${value}"));
             }
         }
     }
@@ -829,10 +802,10 @@ fn marker_conflict(call: &BTreeSet<String>, src: &BTreeSet<String>) -> bool {
         return false;
     }
     // Compare only like units. Different currencies do not imply a conflict.
-    for family in ["date:", "wd:", "rel:", "num:", "cny:", "pct:", "teams:", "retention:", "clock:"] {
+    for family in ["date:", "wd:", "rel:", "usd:", "cny:", "pct:", "teams:", "retention:", "clock:"] {
         let c_fam: BTreeSet<_> = call.iter().filter(|m| m.starts_with(family)).collect();
         let s_fam: BTreeSet<_> = src.iter().filter(|m| m.starts_with(family)).collect();
-        if matches!(family, "teams:" | "retention:" | "clock:") && (c_fam.len() != 1 || s_fam.len() != 1) {
+        if !matches!(family, "date:" | "wd:" | "rel:") && (c_fam.len() != 1 || s_fam.len() != 1) {
             continue;
         }
         if !c_fam.is_empty() && !s_fam.is_empty() && c_fam.is_disjoint(&s_fam) {
@@ -931,7 +904,9 @@ pub(crate) fn suggestions(
                     .filter_map(|p| {
                         // The unit alone cannot establish that the two statements concern the same work.
                         let score = call_terms.intersection(&p.terms)
-                            .filter(|term| !matches!(term.as_str(), "teams" | "days" | "day" | "团队" | "个团"))
+                            .filter(|term| !matches!(term.as_str(), "teams" | "days" | "day" | "团队" | "个团"
+                                | "usd" | "dollar" | "dollars" | "thousand" | "million" | "percent"
+                                | "美元" | "万元" | "百分" | "分之"))
                             .count();
                         if score == 0 || !marker_conflict(&call_markers, &p.markers) {
                             return None;
@@ -1257,7 +1232,7 @@ mod tests {
             pack_updated_at: "v1".into(),
             title: "Brief".into(),
             source_label: "text".into(),
-            content: "## Decisions\n- Launch on Friday [M1]\n- Demo on Friday at 14:00 [M3]\n- 评审定在下午两点 [M4]\n- 数据保留30天 [M2]".into(),
+            content: "## Decisions\n- Launch on Friday [M1]\n- Demo on Friday at 14:00 [M3]\n- 评审定在下午两点 [M4]\n- 数据保留30天 [M2]\n- Pilot budget $50,500 [M5]\n- 折扣为12.5% [M6]".into(),
             estimated_tokens: 20,
             redacted_count: 0,
             allow_auto_answer: false,
@@ -1272,6 +1247,8 @@ mod tests {
             ("Can we move the launch from Friday", "to Monday morning?", "[M1]"),
             ("Move the demo from 2 pm", "to 3 pm", "[M3]"),
             ("评审从下午两点", "改到下午三点半", "[M4]"),
+            ("Raise the pilot budget from $50.5k", "to $51.5k", "[M5]"),
+            ("折扣从12.5%", "调整为15.5%", "[M6]"),
             ("数据保留从30天", "延长到90天", "[M2]"),
         ] {
             let rows = &mut guard.current_session.as_mut().unwrap().segments;
@@ -1343,6 +1320,26 @@ mod tests {
     }
 
     #[test]
+    fn compare_amounts_without_losing_fractional_values_or_guessing_units() {
+        for (old, equivalent, changed) in [
+            ("$50.5k", "$50,500.", "$51.5k"),
+            ("USD 1.25 million", "$1,250,000", "$1.26m"),
+            ("$49.95 monthly", "49.95 dollars", "$49.99"),
+            ("12.5%", "12.50 percent", "15.5%"),
+            ("百分之12.5", "12.5％", "12.6%"),
+            ("5.5万元", "55,000 元", "5.55万元"),
+        ] {
+            let approved = extract_markers(old);
+            assert_eq!(approved.len(), 1, "{old}");
+            assert_eq!(approved, extract_markers(equivalent), "{equivalent}");
+            assert!(marker_conflict(&approved, &extract_markers(changed)), "{changed}");
+        }
+        for alternative in ["50k users", "5.5万元", "CA$60k", "$51k or $52k", "$52.5k to $55k"] {
+            assert!(!marker_conflict(&extract_markers("$50.5k"), &extract_markers(alternative)), "{alternative}");
+        }
+    }
+
+    #[test]
     fn compare_clock_changes_without_guessing_ranges_or_missing_periods() {
         let approved = extract_markers("Demo on Friday at 14:00");
         for time in ["3pm", "15:30", "上午九点", "下午三点半"] {
@@ -1369,7 +1366,7 @@ mod tests {
     fn filters_false_dates_casual_questions_and_non_decision_conflicts() {
         assert!(!extract_markers("Delivery usually takes 3-4 days.").iter().any(|m| m.starts_with("date:")));
         assert!(!extract_markers("Compare phase 1/2 rollout.").iter().any(|m| m.starts_with("date:")));
-        assert!(extract_markers("Budget cap is $50,000.").contains("num:$50000"));
+        assert!(extract_markers("Budget cap is $50,000.").contains("usd:5000000"));
         assert_eq!(extract_markers("$50k"), extract_markers("$50,000"));
         assert_eq!(extract_markers("5.5万元"), extract_markers("55,000 元"));
         assert!(!marker_conflict(&extract_markers("5万元"), &extract_markers("$50k")));
