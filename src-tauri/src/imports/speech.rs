@@ -43,6 +43,28 @@ struct ResultBody {
     segments: Vec<Segment>,
 }
 
+// A file must supply complete timings. Do not fall back to a top-level summary,
+// skip damaged rows or clip the last turn as we may do for an audio chunk.
+pub(super) fn file_segments(raw: &str, max_turns: usize) -> Option<Vec<Turn>> {
+    let body: ResultBody = serde_json::from_str(raw.trim_start_matches('\u{feff}')).ok()?;
+    if body.segments.is_empty() || body.segments.len() > max_turns {
+        return None;
+    }
+    let mut separate = false;
+    for segment in &body.segments {
+        if segment.end > 7200. || segment.text.trim().is_empty() || segment.text.contains('\0') {
+            return None;
+        }
+        if let Some(label) = &segment.speaker {
+            if label.chars().count() > 120 || label.chars().any(char::is_control) {
+                return None;
+            }
+            separate |= !label.trim().is_empty();
+        }
+    }
+    turns(body, 0, 7_200_000, separate).ok()
+}
+
 fn turns(
     response: ResultBody,
     offset: usize,

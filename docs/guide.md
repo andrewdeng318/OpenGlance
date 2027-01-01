@@ -193,6 +193,23 @@ We moved the pilot to Friday.
 
 Three columns separated by tabs (time, speaker, speech) also work. Repeated names form editable groups. A colon in a sentence never assigns a speaker. The import keeps literal text and start offsets. It estimates meeting duration from the last start plus three seconds, capped at two hours. Untimed notes and invalid rows cannot be imported. Keep the original file.
 
+## Import a timed JSON transcript
+
+In **Archive & Privacy → Import audio / transcript**, select a local UTF-8 `.json` file containing a `segments` array. Each row needs numeric `start` and `end` offsets in seconds and nonempty `text`. The optional `speaker` string groups turns within this file. Check each group and enter names in the review before saving.
+
+```json
+{
+  "segments": [
+    { "start": 2.05, "end": 4, "speaker": "S1", "text": "When is the pilot?" },
+    { "start": 4.5, "end": 6, "speaker": "S2", "text": "Next Friday." }
+  ]
+}
+```
+
+Choose the meeting start and optional project, then choose **Save as new**. The review sorts turns by start time. The archive keeps the speech and reviewed names with millisecond start offsets. The latest segment end sets the duration. Keep the source for word timings and other metadata. The import does not read audio, run transcription or restore an OpenGlance archive.
+
+The [subtitle limits and save settings](#import-subtitles) apply. Use up to 128 speaker groups. Invalid segments stop the entire import.
+
 ## Import a recording
 
 In **Archive & Privacy**, choose **Import audio** while no meeting is running. Select a WAV, M4A, MP3, AIFF, CAF or FLAC file up to two hours and 1 GB. The app decodes audio in memory. Check the displayed local service and speech model before choosing **Transcribe**. The service must accept OpenAI-compatible audio requests. Check its own forwarding and retention settings.

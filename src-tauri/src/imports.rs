@@ -15,7 +15,9 @@ use tauri::{AppHandle, Emitter, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 use uuid::Uuid;
 
-const FORMATS: &[&str] = &["wav", "m4a", "mp3", "aiff", "caf", "flac", "srt", "vtt", "txt"];
+const FORMATS: &[&str] = &[
+    "wav", "m4a", "mp3", "aiff", "caf", "flac", "srt", "vtt", "txt", "json",
+];
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -74,7 +76,7 @@ pub async fn choose_audio(
     let Some(file) = app
         .dialog()
         .file()
-        .add_filter("Audio / Subtitles / Timed text", FORMATS)
+        .add_filter("Audio / Timed transcript", FORMATS)
         .blocking_pick_file()
     else {
         return Ok(None);
@@ -94,7 +96,7 @@ pub async fn choose_audio(
         .ok_or("file")?
         .to_string();
     let (pcm, captions) = tauri::async_runtime::spawn_blocking(move || {
-        if matches!(ext.as_str(), "srt" | "vtt" | "txt") {
+        if matches!(ext.as_str(), "srt" | "vtt" | "txt" | "json") {
             return captions::read(&path, &ext).map(|draft| (Vec::new(), Some(draft)));
         }
         platform::decode_audio(&path, &CancelHandle::new()).map(|pcm| (pcm, None))

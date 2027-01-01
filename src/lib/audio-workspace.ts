@@ -90,7 +90,7 @@ export async function openAudioImport(saved: (outcome: ArchiveOutcome) => void, 
         && !url.username && !url.password && !url.search && !url.hash) endpoint=s.sttUrl;
   } catch { /* Invalid settings stay blocked. */ }
   get('endpoint').textContent = endpoint || tr('请在模型与音频中设置本机地址','Set a loopback address in Models & Audio');
-  const initial = tr('录音支持 WAV、M4A、MP3、AIFF、CAF、FLAC，最大 1 GB。支持 UTF-8 字幕或带时间戳的 TXT，最大 4 MB。均限 2 小时。','Up to 2 hours. WAV, M4A, MP3, AIFF, CAF or FLAC up to 1 GB. UTF-8 SRT, VTT or timestamped TXT up to 4 MB.');
+  const initial = tr('录音支持 WAV、M4A、MP3、AIFF、CAF、FLAC，最大 1 GB。支持 UTF-8 字幕、带时间戳的 TXT 或分段 JSON，最大 4 MB。均限 2 小时。','Up to 2 hours. WAV, M4A, MP3, AIFF, CAF or FLAC up to 1 GB. UTF-8 SRT, VTT, timed TXT or segmented JSON up to 4 MB.');
   const disabled = tr('请先启用保存转写和导出 JSON。','Enable transcript saving and JSON export first.');
   function controls() {
     button('save').disabled = busy || !revision || !canSave;
@@ -177,8 +177,9 @@ export async function openAudioImport(saved: (outcome: ArchiveOutcome) => void, 
     catch(e) {
       const errors: Record<string,string> = {
         large:tr('录音超过 2 小时或识别结果过大，请拆分后再试。','Split long recordings or oversized responses into smaller files.'),
+        timedJson:tr('请检查 JSON 的 segments 数组。每段需包含以秒为单位的 start、end 和非空 text。','Check the JSON segments array. Each segment needs start and end in seconds and nonempty text.'),
         timedText:tr('请为每段加上时间戳，例如 [00:05] 试点开始。最多 5000 段，限 2 小时。','Use one timed turn per line, e.g. [00:05] Start the pilot. Limit 5,000 turns and 2 hours.'),
-        captions:tr('请检查时间和格式，使用 UTF-8 的 SRT、VTT 或带时间戳的 TXT，最多 4 MB、2 小时、5000 段。','Check timestamps and format. Use UTF-8 SRT, VTT or timed TXT up to 4 MB, 2 hours and 5,000 turns.'),
+        captions:tr('请检查时间和格式，使用 UTF-8 的 SRT、VTT、带时间戳的 TXT 或分段 JSON，最多 4 MB、2 小时、5000 段。','Check timestamps and format. Use UTF-8 SRT, VTT, timed TXT or segmented JSON up to 4 MB, 2 hours and 5,000 turns.'),
         decode:tr('读取失败，请选择不超过 1 GB 的受支持录音文件。','Choose a supported recording up to 1 GB.'),
         file:tr('请选择支持的本地文件，最大 1 GB。','Choose a supported file up to 1 GB.'),
         destination:tr('本地地址已改变或模型无效，请检查设置后重新打开。','Check the local address and model, then reopen.'),
@@ -218,8 +219,9 @@ export async function openAudioImport(saved: (outcome: ArchiveOutcome) => void, 
     if (source && !dialog.isConnected) { await audioImport.discard(source.id); return; }
     if (source?.captions) {
       const {candidate, names} = source.captions;
-      const timedText = /\.txt$/i.test(source.name);
-      revision = {candidate, names, model:timedText ? tr('本机 TXT · 时长估算','Local TXT · estimated duration') : tr('本地字幕','Local subtitles')};
+      const model = /\.txt$/i.test(source.name) ? tr('本机 TXT · 时长估算','Local TXT · estimated duration')
+        : /\.json$/i.test(source.name) ? tr('本机 JSON','Local JSON') : tr('本地字幕','Local subtitles');
+      revision = {candidate, names, model};
       status.textContent = canSave
         ? tr('仅在本机读取。请核对文字、姓名和会议开始时间后保存。','Read locally. Review the text, names and meeting start before saving.')
         : disabled;

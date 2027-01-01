@@ -38,6 +38,16 @@ pub(super) fn read(path: &Path, ext: &str) -> Result<Draft, String> {
         return Err("captions".into());
     }
     match ext {
+        "json" => {
+            let turns = super::speech::file_segments(&raw, MAX_TURNS).ok_or("timedJson")?;
+            Ok(Draft {
+                candidate: Candidate {
+                    id: Uuid::new_v4(),
+                    turns,
+                },
+                names: HashMap::new(),
+            })
+        }
         "txt" => txt::parse(&raw).ok_or_else(|| "timedText".into()),
         "srt" | "vtt" => parse(&raw, ext == "vtt").ok_or_else(|| "captions".into()),
         _ => Err("file".into()),
@@ -244,7 +254,11 @@ mod tests {
         let srt = "\u{feff}1\r\n00:00:02,050 --> 00:00:04,000\r\nA &amp; B\r\n请确认\r\n\r\n2\r\n00:00:04,000 --> 00:00:05,010\r\n&lt;test&gt;";
         let web = "WEBVTT\nKind: captions\n\nNOTE private\nkeep this out\n\nSTYLE\n::cue { color: red }\n\nfirst\n00:02.050 --> 00:04.000 align:start\n<v Pat><i>A &amp; B</i>\n请确认</v>\n\n00:04.000 --> 00:05.010\n<v Pat>&lt;test&gt;";
         let text = "[00:02.050]\tPat\tA & B 请确认\nPat 0:04.000\n<test>";
-        for (ext, raw) in [("srt", srt), ("vtt", web), ("txt", text)] {
+        let json = r#"{"text":"ignored","segments":[
+          {"start":4,"end":5.01,"text":"<test>","speaker":"S2"},
+          {"start":2.05,"end":4,"text":"A & B 请确认","speaker":"S2","words":[]}
+        ]}"#;
+        for (ext, raw) in [("srt", srt), ("vtt", web), ("txt", text), ("json", json)] {
             let id = Uuid::new_v4();
             let dir = std::env::temp_dir().join(format!("og-captions-{id}"));
             fs::create_dir(&dir).unwrap();
@@ -252,7 +266,10 @@ mod tests {
             fs::write(&path, raw).unwrap();
             let draft = read(&path, ext).unwrap();
             assert_eq!(draft.candidate.turns.len(), 2);
-            if ext != "srt" {
+            if ext == "json" {
+                assert!(draft.names.is_empty());
+                assert!(draft.candidate.turns.iter().all(|t| t.cluster == Some(0)));
+            } else if ext != "srt" {
                 assert_eq!(draft.names[&0], "Pat");
                 assert_eq!(draft.candidate.turns[1].cluster, Some(0));
             } else {
@@ -304,6 +321,29 @@ mod tests {
             assert!(!dir.join("mirror").exists());
             assert_eq!(fs::read_to_string(path).unwrap(), raw);
             fs::remove_dir_all(dir).unwrap();
+        }
+    }
+
+    #[test]
+    fn timed_json_accepts_plain_speech_and_rejects_incomplete_segments() {
+        let first = r#"{"start":0,"end":1.25,"text":"Keep <this>."}"#;
+        let parse = |rows: &str| {
+            super::super::speech::file_segments(
+                &format!("\u{feff}{{\"segments\":[{rows}]}}"),
+                MAX_TURNS,
+            )
+        };
+        let turns = parse(first).unwrap();
+        assert_eq!(turns[0].end_ms, 1250);
+        assert_eq!(turns[0].cluster, None);
+        assert_eq!(turns[0].text, "Keep <this>.");
+        for broken in [
+            r#"{"text":"No start"}"#,
+            r#"{"start":2,"end":1,"text":"Reversed"}"#,
+            r#"{"start":3,"end":4,"text":" "}"#,
+            r#"{"start":4,"end":7201,"text":"Too long"}"#,
+        ] {
+            assert!(parse(&format!("{first},{broken}")).is_none());
         }
     }
 
