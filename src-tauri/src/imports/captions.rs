@@ -1,4 +1,5 @@
 //! Read a bounded local text file into the existing import review, without decoding audio.
+mod session;
 mod txt;
 use super::{Candidate, HashMap, Serialize, Uuid, speech::Turn};
 use std::{fs, io::Read, path::Path};
@@ -7,9 +8,12 @@ const MAX_BYTES: u64 = 4_000_000;
 const MAX_TURNS: usize = 5_000;
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub(super) struct Draft {
     pub candidate: Candidate,
     names: HashMap<usize, String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    started_at: Option<chrono::DateTime<chrono::Utc>>,
 }
 
 impl Draft {
@@ -39,6 +43,11 @@ pub(super) fn read(path: &Path, ext: &str) -> Result<Draft, String> {
     }
     match ext {
         "json" => {
+            if let Ok(session) =
+                serde_json::from_str::<session::Transcript>(raw.trim_start_matches('\u{feff}'))
+            {
+                return session.review().ok_or_else(|| "sessionJson".into());
+            }
             let turns = super::speech::file_segments(&raw, MAX_TURNS).ok_or("timedJson")?;
             Ok(Draft {
                 candidate: Candidate {
@@ -46,6 +55,7 @@ pub(super) fn read(path: &Path, ext: &str) -> Result<Draft, String> {
                     turns,
                 },
                 names: HashMap::new(),
+                started_at: None,
             })
         }
         "txt" => txt::parse(&raw).ok_or_else(|| "timedText".into()),
@@ -236,6 +246,7 @@ fn draft(mut rows: Vec<(Turn, Option<String>)>) -> Option<Draft> {
             turns,
         },
         names,
+        started_at: None,
     })
 }
 

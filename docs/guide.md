@@ -210,6 +210,14 @@ Choose the meeting start and optional project, then choose **Save as new**. The 
 
 The [subtitle limits and save settings](#import-subtitles) apply. Use up to 128 speaker groups. Invalid segments stop the entire import.
 
+## Bring a saved OpenGlance transcript to another computer
+
+In **Archive & Privacy → Import audio / transcript**, select one completed OpenGlance session JSON file. Check the original meeting start in your local time zone and edit the speaker names if needed. Leaving the displayed minute unchanged keeps the exact original start, including seconds. Changing the start shifts all turns together. Choose a project if needed and select **Save as new**.
+
+The new meeting keeps the speech, reviewed names, millisecond offsets and duration. It has new IDs and no connection to the original project. Answers, notes, recordings, attachments, settings and links stay out of the import. The original file may still contain sensitive material. Keep it private. Importing it again makes another copy.
+
+The [subtitle limits and save settings](#import-subtitles) apply. Choose a version 1 session with saved speech. Files with unfinished meetings, transcription warnings, recovery gaps or inconsistent timings cannot be imported as complete meetings.
+
 ## Import a recording
 
 In **Archive & Privacy**, choose **Import audio** while no meeting is running. Select a WAV, M4A, MP3, AIFF, CAF or FLAC file up to two hours and 1 GB. The app decodes audio in memory. Check the displayed local service and speech model before choosing **Transcribe**. The service must accept OpenAI-compatible audio requests. Check its own forwarding and retention settings.

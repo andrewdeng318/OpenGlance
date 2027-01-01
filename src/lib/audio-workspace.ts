@@ -2,7 +2,7 @@
 import common from '../styles/series.css?inline';
 import styles from '../styles/audio-workspace.css?inline';
 import { api } from './api';
-import { type AudioSource, type Candidate, type AudioApproval, audioImport, assignSpeaker } from './audio-import';
+import { type AudioSource, type Candidate, type AudioApproval, audioImport, assignSpeaker, localMinute, meetingStart } from './audio-import';
 import { esc } from './dom';
 import { formatArchiveOutcome } from './i18n';
 import { logoSvg } from './icons';
@@ -177,7 +177,8 @@ export async function openAudioImport(saved: (outcome: ArchiveOutcome) => void, 
     catch(e) {
       const errors: Record<string,string> = {
         large:tr('录音超过 2 小时或识别结果过大，请拆分后再试。','Split long recordings or oversized responses into smaller files.'),
-        timedJson:tr('请检查 JSON 的 segments 数组。每段需包含以秒为单位的 start、end 和非空 text。','Check the JSON segments array. Each segment needs start and end in seconds and nonempty text.'),
+        sessionJson:tr('请检查会议是否已结束，转写是否完整，时间是否在两小时以内。','Check that the meeting ended, has a complete transcript and lasted up to two hours.'),
+        timedJson:tr('请选择已结束的 OpenGlance 会议 JSON，或含 start、end（秒）和 text 的分段 JSON。','Choose a completed OpenGlance JSON meeting or segments with start and end in seconds and nonempty text.'),
         timedText:tr('请为每段加上时间戳，例如 [00:05] 试点开始。最多 5000 段，限 2 小时。','Use one timed turn per line, e.g. [00:05] Start the pilot. Limit 5,000 turns and 2 hours.'),
         captions:tr('请检查时间和格式，使用 UTF-8 的 SRT、VTT、带时间戳的 TXT 或分段 JSON，最多 4 MB、2 小时、5000 段。','Check timestamps and format. Use UTF-8 SRT, VTT, timed TXT or segmented JSON up to 4 MB, 2 hours and 5,000 turns.'),
         decode:tr('读取失败，请选择不超过 1 GB 的受支持录音文件。','Choose a supported recording up to 1 GB.'),
@@ -218,7 +219,8 @@ export async function openAudioImport(saved: (outcome: ArchiveOutcome) => void, 
     source = await audioImport.choose();
     if (source && !dialog.isConnected) { await audioImport.discard(source.id); return; }
     if (source?.captions) {
-      const {candidate, names} = source.captions;
+      const {candidate, names, startedAt} = source.captions;
+      if (startedAt) input('date').value = localMinute(startedAt);
       const model = /\.txt$/i.test(source.name) ? tr('本机 TXT · 时长估算','Local TXT · estimated duration')
         : /\.json$/i.test(source.name) ? tr('本机 JSON','Local JSON') : tr('本地字幕','Local subtitles');
       revision = {candidate, names, model};
@@ -283,7 +285,7 @@ export async function openAudioImport(saved: (outcome: ArchiveOutcome) => void, 
     if (!date.reportValidity()) return;
     const outcome = await audioImport.save({id:source.id,revision:revision.candidate.id,
       seriesId:series.value||null, title:series.value?input('title').value.trim():'',
-      startedAt:new Date(date.value).toISOString(), names:revision.names});
+      startedAt:meetingStart(date.value, source.captions?.startedAt), names:revision.names});
     status.textContent = formatArchiveOutcome(outcome,s.language);
     if (outcome.status==='failed') return;
     if (outcome.seriesLinkFailed) status.textContent+=tr(' 未能归入系列，请从归档手动添加。',' Could not link the series. Add it from the archive.');
