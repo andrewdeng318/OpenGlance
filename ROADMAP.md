@@ -48,6 +48,14 @@ Try a call with synthetic audio on a Mac. Can you record both sides without shar
 
 ## Context sharing
 
+[#190](https://github.com/andrewdeng318/OpenGlance/issues/190) · [Update selected notes together](companion/README.md#update-selected-notes-together) with one download preview. Keep offline edits and conflicts untouched and back up each replaced file.
+
+[#179](https://github.com/andrewdeng318/OpenGlance/issues/179) · [Name a selected copy](companion/README.md#name-a-copy) so other devices can identify it without downloading the text. The owner previews the name and audience before confirming.
+
+[#169](https://github.com/andrewdeng318/OpenGlance/issues/169) · [Combine independent offline edits](companion/README.md#combine-independent-offline-edits) in a selected Markdown checkout. Review and confirm the local draft before a separate upload.
+
+[Selected sync #93](https://github.com/andrewdeng318/OpenGlance/issues/93) and [scoped roles #94](https://github.com/andrewdeng318/OpenGlance/issues/94) · An optional [command-line companion](companion/README.md) transfers chosen summaries, project briefs and [individual private Markdown notes](companion/README.md#start-with-one-private-markdown-note) over HTTPS. Refresh an existing copy from the same approved source while keeping its audience. [Check selected files](companion/README.md#check-selected-notes) for local edits, incoming changes or conflicts without transferring their text. [Upload selected edits together](companion/README.md#upload-selected-edits-together) after reviewing each audience and version ([#220](https://github.com/andrewdeng318/OpenGlance/issues/220)). Edit a Markdown copy offline, review both versions on conflict, link it as a project source and revoke device or project access. No hosted service or automatic desktop sync.
+
 [Manual cloud approval #41](docs/guide.md#manual-cloud-approval) can remember one reviewed pack revision for one endpoint and model. Reuse is optional and never enables automatic answers.
 
 ## Project sources
@@ -83,7 +91,7 @@ Each link opens a public issue with a user scenario, acceptance criteria and dat
 
 [Model discovery #53](https://github.com/andrewdeng318/OpenGlance/issues/53) keeps custom IDs separate by provider and explains local excerpt mode. See [Select a model](docs/guide.md#select-a-model).
 
-For v1.0, the aim is a stable installation and upgrade path, dependable capture and clear user documentation. Longer-term ideas include cross-device sync, shared team spaces, enterprise controls and role-specific interview practice. These ideas have no assigned release.
+For v1.0, the aim is a stable installation and upgrade path, dependable capture and clear user documentation. Longer-term ideas include integrated desktop sync, shared team spaces, enterprise controls and role-specific interview practice. These ideas have no assigned release.
 
 ## Project defaults
 

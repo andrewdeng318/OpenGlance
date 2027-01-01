@@ -109,6 +109,10 @@ Choose **Meeting series → Glossary & recap**. Enter up to six distinct heading
 
 Preparing another meeting in the project selects the headings by default. Uncheck them to keep the meeting template for this call. **Link only** excludes both headings and glossary. Live spelling corrections are opt-in. They can affect questions and live captions, while saved transcripts retain the original recognition text. Only the headings selected at the start follow that meeting into its recap. Changes to the project leave previous meetings and other projects alone.
 
+## Share a reviewed copy
+
+The optional [sync companion](../companion/README.md) accepts the existing read-only approved brief export. You can also select one saved meeting summary for your personal devices. These are separate copies. Changes to a shared copy never update desktop approvals or the source archive. Deleting a desktop record or revoking its local grant does not remove an exported copy. Use the companion to delete that copy or withdraw access.
+
 ## After the meeting
 
 Use **Save & End**, then **Update series brief** in the saved record. Wait for current notes, review the suggested changes and approve the next brief. Until approval, newly linked notes stay out of the earlier brief. If a source is edited, removed or moved, the affected brief may need fresh approval.

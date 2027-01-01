@@ -10,6 +10,8 @@ Review the title and text before approving. Automatic redaction can miss sensiti
 
 **Revoke** removes the saved path and text from this project, prevents further refreshes and detaches this source from an active meeting. The original note, other projects and previous meeting records are unchanged. Revocation cannot recall content already sent to a provider.
 
+For a note shared by the optional [sync companion](../companion/README.md#work-in-markdown), select its checked-out Markdown file. Run the companion explicitly to exchange changes, then review the updated file here. A revoked remote grant cannot remove previously downloaded notes or approved snapshots.
+
 ## Synced cloud files
 
 In **Materials → Add source**, label the source Google Drive, OneDrive or SharePoint and select **Choose synced file**. Use a single locally synced UTF-8 Markdown or plain text file (.md, .markdown, .txt) up to 200 KB. For SharePoint, use a file already synced by your provider. The label describes the source you selected. OpenGlance cannot verify its cloud origin, inspect remote permissions or read a cloud-only document link. The system file picker or sync client may download the selected file.
