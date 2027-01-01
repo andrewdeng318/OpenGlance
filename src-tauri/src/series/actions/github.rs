@@ -12,6 +12,9 @@ pub(super) struct Link {
     repo: String,
     reference: Uuid,
     number: Option<u64>,
+    // An existing issue has no creation marker. Pin its identity after verification.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    issue_id: Option<u64>,
     closed: Option<bool>,
     #[serde(
         default,
@@ -58,6 +61,10 @@ enum Operation {
         title: String,
         body: String,
         reference: Uuid,
+    },
+    Link {
+        confirmed: bool,
+        number: u64,
     },
     Find,
     Refresh {
@@ -171,12 +178,33 @@ impl SyncRequest {
                     repo: self.repo.clone(),
                     reference: *reference,
                     number: None,
+                    issue_id: None,
                     closed: None,
                     close_reason: None,
                 };
                 // A crash after dispatch must not make a second POST possible.
                 self.persist(dir, None, Some(pending.clone()))?;
                 Ok((pending, Some(json!({"title":title,"body":body}))))
+            }
+            (
+                Operation::Link {
+                    confirmed: true,
+                    number,
+                },
+                None,
+            ) if *number > 0 => {
+                // A read needs no pending record. Never replace an unresolved create.
+                Ok((
+                    Link {
+                        repo: self.repo.clone(),
+                        reference: Uuid::new_v4(),
+                        number: Some(*number),
+                        issue_id: None,
+                        closed: None,
+                        close_reason: None,
+                    },
+                    None,
+                ))
             }
             (Operation::Find, Some(link)) if link.repo == self.repo && link.number.is_none() => {
                 Ok((link.clone(), None))
@@ -200,7 +228,20 @@ impl SyncRequest {
     ) -> Result<ResultView, String> {
         let error = match outcome {
             Ok(next) => {
-                self.persist(dir, Some(&link), Some(next))?;
+                if matches!(self.operation, Operation::Link { .. }) {
+                    let board = self.read(dir)?;
+                    if board.revision != Some(self.revision)
+                        || board
+                            .actions
+                            .get(&self.action_id)
+                            .is_none_or(|row| row.needs_relink)
+                    {
+                        return Err("stale".into());
+                    }
+                    self.persist(dir, None, Some(next))?;
+                } else {
+                    self.persist(dir, Some(&link), Some(next))?;
+                }
                 None
             }
             Err(reason) => {
@@ -259,9 +300,14 @@ async fn send(
                 200,
             )
         }
-        (Operation::Refresh { number }, None) => {
-            (client.get(format!("{path}/{number}")), Some(*number), 200)
-        }
+        (
+            Operation::Link {
+                confirmed: true,
+                number,
+            }
+            | Operation::Refresh { number },
+            None,
+        ) => (client.get(format!("{path}/{number}")), Some(*number), 200),
         _ => return Err("stale".into()),
     };
     let mut response = builder
@@ -299,8 +345,11 @@ async fn send(
         .filter(|n| *n > 0)
         .ok_or("network")?;
     let url = format!("https://github.com/{}/issues/{number}", link.repo);
+    let issue_id = issue["id"].as_u64().filter(|id| *id > 0);
     let marker = format!("OpenGlance: {}", link.reference);
     if expected.is_some_and(|id| id != number)
+        || (matches!(req.operation, Operation::Link { .. }) && issue_id.is_none())
+        || (link.issue_id.is_some() && link.issue_id != issue_id)
         || issue.get("pull_request").is_some()
         || !issue["html_url"]
             .as_str()
@@ -319,6 +368,7 @@ async fn send(
     };
     Ok(Link {
         number: Some(number),
+        issue_id,
         closed: Some(closed),
         close_reason: close_reason(closed, issue),
         ..link.clone()
@@ -346,6 +396,11 @@ pub async fn github_issue(
     };
     let outcome = send("https://api.github.com", &request, &link, payload).await;
     let _lock = state.archive_lock.lock().await;
+    if matches!(request.operation, Operation::Link { .. })
+        && !state.inner.lock().await.settings.save_answers
+    {
+        return Err("disabled".into());
+    }
     request.finish(&dir, link, outcome)
 }
 
@@ -390,8 +445,7 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn saved_action_posts_once_then_recovers_and_refreshes_without_overwriting() {
+    fn blocked_action() -> (std::path::PathBuf, Uuid, Uuid, String, Board) {
         let dir = std::env::temp_dir().join(format!("tracker-{}", Uuid::new_v4()));
         fs::create_dir(&dir).unwrap();
         let lib = update(
@@ -439,6 +493,95 @@ mod tests {
             },
         )
         .unwrap();
+        (dir, series_id, session, data.items[0].key.clone(), result)
+    }
+
+    #[tokio::test]
+    async fn existing_issue_uses_only_get_and_keeps_the_local_blocker() {
+        let (dir, series_id, _, _, result) = blocked_action();
+        let action_id = *result.actions.keys().next().unwrap();
+        let mut req = SyncRequest {
+            series_id,
+            action_id,
+            revision: result.revision.unwrap(),
+            evidence_revision: result.evidence_revision,
+            repo: "demo/north".into(),
+            token: format!("github_pat_{}", Uuid::new_v4().simple()),
+            operation: Operation::Link {
+                confirmed: false,
+                number: 42,
+            },
+        };
+        assert!(req.prepare(&dir).is_err());
+        req.operation = Operation::Link {
+            confirmed: true,
+            number: 42,
+        };
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let api = format!("http://{}", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            for i in 0..3 {
+                let (mut socket, _) = listener.accept().unwrap();
+                socket
+                    .set_read_timeout(Some(Duration::from_secs(3)))
+                    .unwrap();
+                let mut request = BufReader::new(&socket).lines();
+                assert_eq!(
+                    request.next().unwrap().unwrap(),
+                    "GET /repos/demo/north/issues/42 HTTP/1.1"
+                );
+                for header in request {
+                    let line = header.unwrap();
+                    if line.is_empty() {
+                        break;
+                    }
+                    assert!(!line.to_lowercase().starts_with("content-length:"));
+                    assert!(!line.contains("Private") && !line.contains("Prepare demo"));
+                }
+                let mut issue = json!({"html_url":"https://github.com/demo/north/issues/42",
+                    "id":if i==2 { 100 } else { 99 }, "number":42, "state":"closed", "state_reason":"completed"});
+                if i == 0 {
+                    issue["pull_request"] = json!({});
+                }
+                let reply = issue.to_string();
+                write!(
+                    socket,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    reply.len(),
+                    reply
+                )
+                .unwrap();
+            }
+        });
+        for i in 0..3 {
+            let (link, payload) = req.prepare(&dir).unwrap();
+            assert!(payload.is_none());
+            let outcome = send(&api, &req, &link, payload).await;
+            let result = req.finish(&dir, link, outcome).unwrap();
+            let row = &result.board.actions[&action_id];
+            assert!(row.fields.status == actions::Status::Blocked);
+            assert_eq!(row.fields.reason.as_deref(), Some("Private blocker"));
+            assert_eq!(result.error.as_deref(), (i != 1).then_some("mismatch"));
+            if i == 0 {
+                assert!(row.github.is_none());
+            } else {
+                let saved = row.github.as_ref().unwrap();
+                assert_eq!(saved.issue_id, Some(99));
+                assert_eq!(saved.closed, Some(true));
+                req.revision = result.board.revision.unwrap();
+                if i == 1 {
+                    assert!(req.prepare(&dir).is_err());
+                }
+                req.operation = Operation::Refresh { number: 42 };
+            }
+        }
+        server.join().unwrap();
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn saved_action_posts_once_then_recovers_and_refreshes_without_overwriting() {
+        let (dir, series_id, session, key, result) = blocked_action();
         let action_id = *result.actions.keys().next().unwrap();
         let reference = Uuid::new_v4();
         let body = format!("Owner: Kai\nDue: —\nOpenGlance: {reference}");
@@ -584,7 +727,7 @@ mod tests {
                         "reason": null,
                         "status": "closed"
                     },
-                    "keys": [data.items[0].key]
+                    "keys": [key]
                 }))
                 .unwrap(),
             ),
@@ -598,7 +741,7 @@ mod tests {
         assert!(row.fields.reason.is_none());
         assert_eq!(row.github.as_ref().unwrap().number, Some(42));
         assert_eq!(row.github.as_ref().unwrap().reference, reference);
-        assert_eq!(saved.closed_sources[&data.items[0].key], [session].into());
+        assert_eq!(saved.closed_sources[&key], [session].into());
         fs::remove_dir_all(dir).unwrap();
     }
 }

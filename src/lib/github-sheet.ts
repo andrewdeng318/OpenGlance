@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { esc } from './dom';
-import { githubActionStatus, seriesActions, type ActionBoard, type ActionFields, type SeriesAction } from './series-actions';
+import { githubActionStatus, githubDestination, seriesActions, type ActionBoard, type ActionFields, type SeriesAction } from './series-actions';
 
 type Translate = (cn:string,en:string)=>string;
 
@@ -21,22 +21,23 @@ export function githubSheet(pop: HTMLDialogElement, sheet: (title:string,body:st
   const url = link?.number ? `https://github.com/${link.repo}/issues/${link.number}` : '';
   const status = row.status === 'closed' ? tr('已完成','Done') : row.status === 'blocked' ? tr('受阻','Blocked') : tr('待跟进','Open');
   const errors:Record<string,string> = {
-    repo:tr('请填写 owner/repo。','Enter owner/repo.'),
+    repo:tr('请填写 owner/repo 或完整的 GitHub Issue 链接。','Enter owner/repo or a full GitHub issue URL.'),
     rejected:tr('GitHub 拒绝请求，请检查仓库及授权。','GitHub rejected the request. Check the repository and permissions.'),
     permission:tr('请输入精细授权令牌。','Enter a fine-grained personal access token.'),
     sensitive:tr('标题或负责人可能包含密钥，请先修改待办。','Remove possible credentials from the action before sharing.'),
-    mismatch:tr('无法核对 Issue 与待办标记。','The issue did not match the saved reference.'),
+    mismatch:tr('无法核对 Issue 链接或待办标记。','Could not verify the issue URL or saved reference.'),
     disconnected:tr('未能连接 GitHub。请检查网络后重试。','Could not connect to GitHub. Check the connection and try again.'),
     network:tr('无法确认结果，请核实 GitHub 记录。','Result unknown. Check the issue on GitHub.'),
     unresolved:tr('暂未找到唯一匹配。稍后刷新，或输入已核实的 Issue 编号。','No unique match yet. Refresh later or enter a verified issue number.'),
     busy:tr('请等待其他导出完成。','Wait for the other export to finish.'),
   };
+  const createInfo = tr('正文预览 · 仅发送标题、负责人、日期和随机标记，不包含转写或笔记。','Body preview · Only the title, owner, date and random reference are shared. No transcript or notes.');
   sheet('GitHub Issue', `<div class="github-sheet">
-    <label>${tr('目标仓库','Destination')} (owner/repo)
+    <label>${link ? tr('目标仓库','Destination') : tr('目标仓库或已有 Issue 链接','Destination or existing issue URL')}
       <input class="text-input" id="gh-repo" placeholder="owner/repo" value="${esc(link?.repo ?? destination)}" ${link?'readonly':''}></label>
     <label>${tr('已保存标题','Saved title')}<strong>${esc(row.title)}</strong></label>
-    ${!link ? `<span>${tr('正文预览 · 仅发送标题、负责人、日期和随机标记，不包含转写或笔记。','Body preview · Only the title, owner, date and random reference are shared. No transcript or notes.')}</span>
-      <pre>${esc(body)}</pre>` : url ? `
+    ${!link ? `<span id="gh-info" aria-live="polite">${createInfo}</span>
+      <pre id="gh-preview">${esc(body)}</pre>` : url ? `
       <label>${tr('已关联 Issue','Linked issue')}<input class="text-input" readonly value="${esc(url)}" id="gh-url"></label>
       <div class="task-pair"><strong>${tr('本地','Local')} · ${status}</strong><strong><span data-gh-source>GitHub</span> · ${remote}</strong></div>
       ${conflict?`<div class="notice-bar">${!verified
@@ -48,7 +49,7 @@ export function githubSheet(pop: HTMLDialogElement, sheet: (title:string,body:st
         ${adoptStatus ? `<button class="btn compact" id="gh-adopt">${tr('采纳远端状态','Adopt GitHub status')}</button>` : ''}</div>`:''}`
       : `<div class="notice-bar">${tr('创建结果待核实。刷新时仅在此仓库查找以下标记，不会重复创建。','Creation unconfirmed. Refresh to find this reference in the selected repository. No second issue will be created.')}<strong>${esc(reference)}</strong></div>
         <label>${tr('手动核对 Issue 编号（选填）','Verify issue number (optional)')}<input class="text-input" id="gh-number" type="number" min="1"></label>`}
-    <label>${tr('一次性精细授权令牌','One-time fine-grained token')} · Issues ${link?'Read':'Read & Write'}
+    <label>${tr('一次性精细授权令牌','One-time fine-grained token')} · Issues <span id="gh-scope">${link?'Read':'Read & Write'}</span>
       <input class="text-input" type="password" id="gh-token" autocomplete="off" spellcheck="false"></label>
     </div>`);
   const repo = pop.querySelector<HTMLInputElement>('#gh-repo')!;
@@ -56,7 +57,26 @@ export function githubSheet(pop: HTMLDialogElement, sheet: (title:string,body:st
   const notice = pop.querySelector<HTMLElement>('[role=alert]')!;
   const submit = pop.querySelector('.modal-foot')!.appendChild(document.createElement('button'));
   submit.className='btn btn-primary';
-  submit.textContent=link ? tr('刷新状态','Refresh status') : tr('确认创建 GitHub Issue','Confirm and create GitHub issue');
+  let target = githubDestination(repo.value);
+  function preview() {
+    target = githubDestination(repo.value);
+    const existing = target?.number != null;
+    const invalid = !target && !!repo.value.trim();
+    notice.textContent = invalid ? errors.repo : '';
+    submit.disabled = invalid;
+    submit.textContent = existing ? tr('确认关联已有 Issue','Confirm and link existing issue')
+      : tr('确认创建 GitHub Issue','Confirm and create GitHub issue');
+    pop.querySelector<HTMLElement>('#gh-scope')!.textContent = existing ? 'Read' : 'Read & Write';
+    pop.querySelector<HTMLElement>('#gh-info')!.textContent = existing
+      ? tr('仅核对并关联已有 Issue。不创建或修改 Issue，不发送待办内容。','Verify and link only. No issue is created or edited. No action details are sent.')
+      : createInfo;
+    pop.querySelector<HTMLElement>('#gh-preview')!.textContent = existing ? repo.value.trim() : body;
+  }
+  if (link) submit.textContent=tr('刷新状态','Refresh status');
+  else {
+    repo.oninput = preview;
+    preview();
+  }
   pop.addEventListener('close',()=>{token.value='';},{once:true});
   const address = pop.querySelector<HTMLInputElement>('#gh-url');
   if (address) address.onclick=()=>address.select();
@@ -90,9 +110,18 @@ export function githubSheet(pop: HTMLDialogElement, sheet: (title:string,body:st
       notice.textContent=errors.mismatch;
       return;
     }
+    const destination = repo.value.trim();
+    const currentTarget = githubDestination(destination);
+    if (!target || currentTarget?.repo !== target.repo || currentTarget.number !== target.number) {
+      if (!link) preview();
+      notice.textContent=errors.repo;
+      return;
+    }
+    const operation = link ? (number === null ? {kind:'find'} : {kind:'refresh',number})
+      : target.number !== null ? {kind:'link',number:target.number,confirmed:true}
+      : {kind:'create',title:row.title,body,reference,confirmed:true};
     const request={seriesId,actionId:row.id,revision:board.revision,evidenceRevision:board.evidenceRevision,
-      repo:repo.value.trim(),token:token.value.trim(),operation:link?(number===null?{kind:'find'}:{kind:'refresh',number}):
-        {kind:'create',title:row.title,body,reference,confirmed:true}};
+      repo:target.repo,token:token.value.trim(),operation};
     token.value='';
     if (!request.token) {notice.textContent=errors.permission;return;}
     pop.inert=true;
@@ -103,7 +132,7 @@ export function githubSheet(pop: HTMLDialogElement, sheet: (title:string,body:st
       if (!submit.isConnected || !pop.open) return;
       const current=result.board.actions[row.id];
       // A rejected create also advances the revision when its pending link is removed.
-      if (current) githubSheet(pop,sheet,tr,seriesId,result.board,{...row,...current},update,request.repo,
+      if (current) githubSheet(pop,sheet,tr,seriesId,result.board,{...row,...current},update,destination,
         result.error === null && !current.needsRelink && !!current.github?.number);
       pop.querySelector<HTMLElement>('[role=alert]')!.textContent=result.error ? errors[result.error] ?? errors.network : '';
     } catch (error) {

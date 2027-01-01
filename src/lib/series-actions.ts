@@ -24,6 +24,17 @@ export interface TrackedAction extends ActionFields {
   } | null;
 }
 
+// A pasted URL can only link an existing issue. Never fall back to creation.
+export function githubDestination(value: string) {
+  const destination = value.trim();
+  const issue = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/issues\/([1-9][0-9]*)\/?$/i.exec(destination);
+  const repo = issue?.[1] ?? destination;
+  const number = issue ? Number(issue[2]) : null;
+  if (!/^[a-z0-9-]{1,39}\/[a-z0-9_.-]{1,100}$/i.test(repo) || /\/\.{1,2}$/.test(repo)
+      || (number !== null && !Number.isSafeInteger(number))) return null;
+  return { repo, number };
+}
+
 export function githubActionStatus(link: TrackedAction['github'], verified: boolean) {
   if (!verified) return null;
   if (link?.closed === false) return 'open';
