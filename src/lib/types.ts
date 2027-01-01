@@ -208,6 +208,7 @@ export interface AppSnapshot {
   captionEpoch: number;
   localSpeech: boolean;
   speakerMode: boolean;
+  wasapi: boolean;
   speakerHelperAvailable: boolean;
   speakerNames: Record<string, string>;
   speakerHints: Record<string, number>;
@@ -253,6 +254,7 @@ export interface AudioDeviceInfo {
   name: string;
   isDefault: boolean;
   looksLikeLoopback: boolean;
+  output: boolean;
 }
 
 export interface AudioLevels {

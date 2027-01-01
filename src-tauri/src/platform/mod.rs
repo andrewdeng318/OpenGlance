@@ -8,7 +8,10 @@ mod macos;
 
 #[cfg(unix)]
 pub(crate) mod agent;
-#[cfg(not(unix))]
+#[cfg(windows)]
+#[path = "windows_agent.rs"]
+pub(crate) mod agent;
+#[cfg(not(any(unix, windows)))]
 pub(crate) mod agent {
     pub(crate) struct Endpoint;
     pub(crate) fn serve(_: impl Fn(bool) -> Option<String> + Send + 'static) -> std::io::Result<(Endpoint, String)> {
@@ -18,17 +21,28 @@ pub(crate) mod agent {
 }
 
 pub(crate) mod calendar;
+pub(crate) mod endpoints;
 mod import;
 pub(crate) use import::decode_audio;
 
-#[cfg(target_os = "macos")]
+#[cfg(windows)]
+mod windows_note;
+
+#[cfg(any(windows, target_os = "macos"))]
 pub(crate) fn read_note(path: &std::path::Path, limit: usize) -> Result<String, String> {
-    use std::{fs::OpenOptions, io::Read, os::unix::fs::OpenOptionsExt};
-    // Darwin fcntl.h. Reject symlinks in every component, including on a later refresh.
-    const O_NOFOLLOW_ANY: i32 = 0x20000000;
-    const O_NONBLOCK: i32 = 0x00000004;
-    let file = OpenOptions::new().read(true).custom_flags(O_NOFOLLOW_ANY | O_NONBLOCK)
-        .open(path).map_err(|_| "note")?;
+    use std::io::Read;
+
+    #[cfg(windows)]
+    let file = windows_note::open(path).map_err(|_| "note")?;
+    #[cfg(target_os = "macos")]
+    let file = {
+        use std::{fs::OpenOptions, os::unix::fs::OpenOptionsExt};
+        // Darwin fcntl.h. Reject symlinks in every component, including on a later refresh.
+        const O_NOFOLLOW_ANY: i32 = 0x20000000;
+        const O_NONBLOCK: i32 = 0x00000004;
+        OpenOptions::new().read(true).custom_flags(O_NOFOLLOW_ANY | O_NONBLOCK)
+            .open(path).map_err(|_| "note")?
+    };
     let meta = file.metadata().map_err(|_| "note")?;
     if !meta.is_file() || meta.len() > limit as u64 { return Err("note".into()); }
     let mut text = String::new();
@@ -37,7 +51,7 @@ pub(crate) fn read_note(path: &std::path::Path, limit: usize) -> Result<String, 
     Ok(text)
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(windows, target_os = "macos")))]
 pub(crate) fn read_note(_: &std::path::Path, _: usize) -> Result<String, String> {
     Err("note".into())
 }
@@ -48,7 +62,7 @@ pub(crate) mod system_audio;
 #[cfg(target_os = "macos")]
 pub use macos::*;
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(windows, target_os = "macos")))]
 pub(crate) fn default_input_changed(_: &cpal::Device) -> bool {
     false
 }
@@ -85,7 +99,19 @@ pub async fn request_microphone() -> bool {
     false
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
+pub fn open_system_settings(pane: &str) -> Result<(), String> {
+    if pane != "microphone" {
+        return Err("Unsupported settings pane".into());
+    }
+    std::process::Command::new("explorer.exe")
+        .arg("ms-settings:privacy-microphone")
+        .spawn()
+        .map(|_| ())
+        .map_err(|_| "Open Microphone privacy settings in Windows Settings.".into())
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn open_system_settings(_pane: &str) -> Result<(), String> {
     Err("System Settings deep links are supported on macOS only.".into())
 }

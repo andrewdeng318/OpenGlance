@@ -164,11 +164,11 @@ pub async fn test_service_connection(
         let key = match load_api_key_internal(provider.as_str(), &base) {
             Ok(Some(key)) => key,
             Ok(None) => {
-                result.message = "No API key stored in Keychain for this provider and endpoint origin.".into();
+                result.message = "No API key stored in the system credential store for this provider and endpoint origin.".into();
                 return result;
             }
             Err(_) => {
-                result.message = "Could not read the API key from Keychain.".into();
+                result.message = "Could not read the API key from the system credential store.".into();
                 return result;
             }
         };
@@ -223,7 +223,7 @@ async fn fetch_catalog(
         *status = Some(code);
         if !response.status().is_success() {
             return Err(match code {
-                401 | 403 => "Authentication failed. Check your Keychain API key.",
+                401 | 403 => "Authentication failed. Check your saved API key.",
                 429 => "Rate limited. Try again shortly.",
                 _ if cursor.is_some() => INCOMPLETE,
                 _ => "The model service returned an error.",
@@ -1251,8 +1251,8 @@ async fn execute_reserved(
         match load_api_key_internal(provider.as_str(), &base_url) {
             Ok(Some(k)) => Some(k),
             Ok(None) => {
-                reset_ai_failed(&app, &state, session_id.as_deref(), &request_id, &answer_id, "No API key stored in Keychain for this endpoint.").await;
-                return Err("No API key stored in Keychain for this provider and endpoint origin.".into());
+                reset_ai_failed(&app, &state, session_id.as_deref(), &request_id, &answer_id, "No API key stored in the system credential store for this endpoint.").await;
+                return Err("No API key stored in the system credential store for this provider and endpoint origin.".into());
             }
             Err(err) => {
                 reset_ai_failed(&app, &state, session_id.as_deref(), &request_id, &answer_id, &err).await;
@@ -2375,7 +2375,7 @@ mod tests {
                     "ephemeral":false,"cloud":false},
                 "destinationKey":crate::context::current_llm_destination(&settings).key,
                 "instruction":"","packs":[{"id":"a","updatedAt":"v1"},{"id":"b","updatedAt":"v1"}],
-                "expectedSystemMode":"screen_capture_kit","enableSystem":true
+                "expectedSystemMode":crate::platform::endpoints::NATIVE_MODE,"enableSystem":true
             })).unwrap();
             let plan = input.prepare(&settings, &sources).unwrap();
             let state = AppState::new(settings.clone());

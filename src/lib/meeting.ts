@@ -108,7 +108,7 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
   pop.addEventListener('cancel',e=>{if(busy)e.preventDefault()});
   const audioAllowed = () => !manual && !ephemeral && s.saveTranscripts && s.exportJson;
   const sourceBlocked = () => !manual && rule.source !== 'microphone' && !enableSystem &&
-    (s.systemAudioMode==='disabled' || (s.systemAudioMode==='loopback' && !s.loopbackDevice));
+    (s.systemAudioMode==='disabled' || (!snap.wasapi && s.systemAudioMode==='loopback' && !s.loopbackDevice));
   const destination = () => cloud ? snap.llmDestination : snap.localDestination;
   const modelBlocked = () => !destination()?.configured || (cloud && (!snap.llmDestination.isCloud || !s.cloudDisclosureAccepted));
   const automatic = () => !manual && rule.trigger !== 'manual';
@@ -172,7 +172,7 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
         <div class="options">
           ${sourceBlocked()?`<div class="flag">${ICON.alert()}${s.systemAudioMode==='disabled'?tr('应用内已关闭系统音频，目前只能听到麦克风。','System audio is off in OpenGlance. Only the microphone is enabled.'):tr('已选回环模式，请先选择音频设备。','Select a device for loopback audio.')}
           ${s.systemAudioMode==='disabled'?button('enable',tr('仅本次开启','Enable for this meeting'),'link'):button('models',tr('选择设备','Select device'),'link')}
-          ${button('manual',tr('改手动输入','Switch to typing'),'link')}</div>`:manual||enableSystem?`<div class="flag">${manual?tr('仅手动输入','Text only'):tr('本次开启系统音频，开始时可能需要 macOS 授权。','System audio for this session. macOS may ask for permission.') }${button('reset',tr('恢复原规则','Reset'),'link')}</div>`:''}
+          ${button('manual',tr('改手动输入','Switch to typing'),'link')}</div>`:manual||enableSystem?`<div class="flag">${manual?tr('仅手动输入','Text only'):snap.wasapi?tr('本次录制默认播放设备的所有声音。','Capture all playback on the default Windows output for this meeting.'):tr('本次开启系统音频，开始时可能需要 macOS 授权。','System audio for this session. macOS may ask for permission.') }${button('reset',tr('恢复原规则','Reset'),'link')}</div>`:''}
           <div class="row"><span>${mode}</span>${group(mode,[['local',tr('本地','Local')],['cloud',tr('云端','Cloud')]],cloud?'cloud':'local')}
           <span class="sub">${modelBlocked()?'':esc(destination().model)+' · '}${hint}</span></div>
           ${modelBlocked()?`<div class="flag">${cloud?tr('需先配置云端模型并确认数据去向。','Configure cloud access first.'):tr('请先选择本地回答模型，或切换到云端。','Select a local model or switch to cloud.') }${button('models',tr('模型与音频','Audio & AI'),'link')}</div>`:''}
@@ -216,6 +216,7 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
   let briefError = '';
   let briefGen = 0;
   const calendarTitle = tr('日历会议','Calendar');
+  const chooseInvitation = tr('选择 .ics 文件','Choose .ics file');
   const formatEventTime = (seconds:number) => new Date(seconds*1000).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'});
   const formatSourceDate = (iso:string) => new Date(iso).toLocaleDateString(tr('zh-CN','en'), {year:'numeric',month:'2-digit',day:'2-digit'});
   function initials(name: string) {
@@ -257,14 +258,14 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
         <div class="row">${tr('来源日历','Calendar source')}<strong>${source(selected)}</strong></div>
         ${attendeeChips(selected)}
         ${ambiguous?`<p class="flag">${tr('同一日历内有无法区分的邀请。请在日历中核对组织者后从原邀请加入。','These invitations look identical. Check the organizer and join from the original invitation in Calendar.')}</p>`:''}
-        <div class="row">${tr('会议链接','Meeting link')}<strong>${selected.host?esc(selected.host):tr('无支持的链接','No supported link')}</strong></div>
+        <div class="row">${tr('会议链接','Meeting link')}<strong>${selected.host?esc(selected.host):snap.wasapi ? tr('请从原邀请加入','Join from the original invitation') : tr('无支持的链接','No supported link')}</strong></div>
         <div class="row">${tr('建议项目','Suggested project')}<strong>${matchSummary}</strong></div>
         <p>${ephemeral?tr('仅会中模式不挂载项目。','Live-only mode cannot attach a project.'):
         tr('准备会议会打开会前简报预览，未选定项目前不会自动关联。录音需另行开始。','Prepare opens a brief preview. No project is attached until you choose one, and recording starts separately.')}</p>
         <div class="actions">${button('join-event',tr('打开会议链接','Open meeting link'),'outline',!selected.host || !!ambiguous)}
           ${button('prepare-event',tr('准备会议','Prepare meeting'),'solid',ephemeral)}</div>`:
         invitations.length?`<p>${tr('请选择一场会议。','Select one meeting.')}</p>`:''}
-      ${button('load-events',tr('刷新日程','Refresh events'),'link')}`);
+      ${button('load-events',snap.wasapi ? chooseInvitation : tr('刷新日程','Refresh events'),'link')}`);
     pop.querySelectorAll<HTMLButtonElement>('[data-do^="event-"]').forEach((el,i)=>{
       el.onclick=e=>{
         e.stopPropagation();
@@ -499,8 +500,10 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
       calendarProjects = book?.series ?? {};
       renderInvitations(calendarProjects);
     } catch (error) {
+      if (String(error) === 'cancelled') return;
       selected=undefined; invitations=[];
-      sheet(calendarTitle,`<p role="alert">${String(error)==='access'?
+      sheet(calendarTitle,`<p role="alert">${snap.wasapi ?
+        tr('请选用本机 UTF-8 .ics 文件，限 1 MB。需包含起止时间，支持单次、每日或每周会议。','Choose a local UTF-8 .ics file up to 1 MB with start and end times for a one-time, daily or weekly meeting.') : String(error)==='access'?
         tr('日历不可用。请在系统设置的“隐私与安全性 → 日历”中检查权限，或手动输入标题。','Check Privacy & Security → Calendars in System Settings or enter a title manually.'):
         tr('日程可能已变更，或链接无法打开。请刷新后重选。','The event changed or the link could not open. Refresh and select again.')}</p>
         ${button('load-events', tr('重试','Try again'),'outline')}
@@ -624,7 +627,7 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
         formatVersion:series.format?.version,cloudConfirmed:cloud&&confirmed} : undefined,
       packs:docs.map(({id,updatedAt})=>({id,updatedAt})),destinationKey:destination().key,
       recurringIds:docs.filter(p=>series?.recurringIds.includes(p.id)).map(p=>p.id),
-      keepAudio:keepAudio && audioAllowed(),enableSystem,expectedSystemMode:enableSystem?'screen_capture_kit':s.systemAudioMode};
+      keepAudio:keepAudio && audioAllowed(),enableSystem,expectedSystemMode:enableSystem?(snap.wasapi?'loopback':'screen_capture_kit'):s.systemAudioMode};
   }
   async function begin(input:MeetingStart|null){
     busy=true;
@@ -640,6 +643,11 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
     if (key.startsWith('pick-')) { choose(all()[Number(key.slice(5))]);return; }
     switch(key) {
       case 'calendar':
+        if (snap.wasapi) {
+          sheet(calendarTitle,`<p>${tr('从本机 .ics 文件读取进行中和未来两小时的会议，显示标题、时间和受邀人姓名。支持单次、每日和每周会议。请从原邀请加入，录音需另行开始。','Choose a local .ics file to see titles, times and attendee names for one-time, daily and weekly meetings in progress or starting within two hours. Join from the original invitation and start recording separately.')}</p>`,
+            'load-events',chooseInvitation);
+          return;
+        }
         sheet(calendarTitle,`<p>${tr('macOS 会请求完全访问日历。仅按需在本机查找进行中及未来两小时的会议和链接，不修改日历，不自动参会或录音。','macOS requests full calendar access. OpenGlance only looks up current and upcoming events and links on this Mac for the next two hours. It never edits, joins or records automatically.')}</p>`,
           'load-events',tr('读取本次日程','Read events now'));return;
       case 'load-events': await calendarAction();return;

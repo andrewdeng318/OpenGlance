@@ -139,7 +139,7 @@ pub(crate) fn run(mode: &str) {
     println!("{data}");
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, any(unix, windows)))]
 mod tests {
     use super::*;
     use std::{io::BufReader, net::TcpListener};

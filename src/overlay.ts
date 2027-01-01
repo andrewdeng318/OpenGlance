@@ -1482,6 +1482,8 @@ function render(): void {
   const isSaving = phase === 'stopping';
   const isBusy = state.aiStatus === 'queued' || state.aiStatus === 'streaming';
 
+  const noteKeys = snap.wasapi ? 'Ctrl+Shift+' : '⌘⌥';
+  const noteModifiers = snap.wasapi ? 'Control+Shift+' : 'Meta+Alt+';
   const tpl = snap.template;
   const zh = snap.settings.language === 'zh';
   const trigger = tpl && (tpl.manual || tpl.trigger === 'manual') ? (zh ? '手动' : 'Manual') : (zh ? '自动' : 'Auto');
@@ -1677,11 +1679,11 @@ function render(): void {
         <input id="ov-note" class="input" maxlength="1000" autocomplete="off" value="${esc(noteDraft)}"
           aria-label="${zh?'私人笔记，不发给 AI':'Private note, never sent to AI'}"
           placeholder="${tpl?.ephemeral ? (zh?'临时笔记 · 结束清除':'Note · live only') : (zh?'私人笔记 · 仅本机':'Private note · local')}">
-        <button type="button" class="btn btn-sm" data-star title="${zh?'标记此刻':'Highlight now'} ⌘⌥B" aria-label="${zh?'星标此刻':'Highlight now'}">☆</button>
+        <button type="button" class="btn btn-sm" data-star title="${zh?'标记此刻':'Highlight now'} ${noteKeys}B" aria-keyshortcuts="${noteModifiers}B" aria-label="${zh?'星标此刻':'Highlight now'}">☆</button>
         <button type="submit" class="btn btn-sm btn-primary">${zh?'记录':'Add'}</button>
       </form>` : `
       <form class="ask-bar" id="ov-ask-form">
-        ${isActive || isPaused ? `<button type="button" class="btn btn-xs" id="ov-write-note" title="${zh ? '私人笔记' : 'Private notes'} ⌘⌥N">${zh?'笔记':'Note'}${noteDraft?' •':''}</button>` : ''}
+        ${isActive || isPaused ? `<button type="button" class="btn btn-xs" id="ov-write-note" title="${zh ? '私人笔记' : 'Private notes'} ${noteKeys}N" aria-keyshortcuts="${noteModifiers}N">${zh?'笔记':'Note'}${noteDraft?' •':''}</button>` : ''}
         <input id="ov-ask-input" class="input" type="text" ${isSaving ? 'disabled' : ''} autocomplete="off" value="${esc(state.questionDraft)}" aria-label="${esc(d.ovAskPlaceholder)}" placeholder="${esc(d.ovAskPlaceholder)}" />
         <label class="checkbox-label" title="${esc(d.ovIncludeTx)}">
           <input type="checkbox" id="ov-inc-tx" ${isSaving ? 'disabled' : ''} ${state.includeTranscript ? 'checked' : ''} />
@@ -1828,7 +1830,10 @@ function showEndPrompt(prompt: 'end' | 'quit' | 'discard', sessionId: string | n
 document.addEventListener('keydown', (event) => {
   if (!event.isComposing && !state.endPrompt && !state.pendingSnapshot && !document.querySelector('dialog[open]') &&
       (document.getElementById('ov-write-note') || document.getElementById('ov-note'))) {
-    if (event.metaKey && event.altKey && !event.repeat && ['KeyN','KeyB'].includes(event.code)) {
+    const modifiers = state.snapshot?.wasapi
+      ? event.ctrlKey && event.shiftKey && !event.altKey && !event.metaKey
+      : event.metaKey && event.altKey;
+    if (modifiers && !event.repeat && ['KeyN','KeyB'].includes(event.code)) {
       event.preventDefault();
       if (event.code === 'KeyN') toggleNotes(true);
       else void recordNote(true);

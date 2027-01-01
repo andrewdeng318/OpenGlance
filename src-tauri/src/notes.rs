@@ -736,9 +736,7 @@ pub async fn voice_note_start(
     expected: String,
 ) -> Result<VoiceStatus, String> {
     require_main(&window)?;
-    if !platform::microphone_authorized() {
-        return Err("permission".into());
-    }
+    platform::endpoints::check_interactive_microphone()?;
     let id = Uuid::new_v4();
     let device = {
         let _transition = state.archive_lock.try_lock().map_err(|_| "busy")?;
@@ -783,7 +781,7 @@ pub async fn voice_note_start(
     if ready_rx.await.is_err() {
         state.notes.discard(id);
         state.notes.release_reader();
-        return Err("unavailable".into());
+        return Err("mic_start".into());
     }
     let _ = window.emit("voice-note", state.notes.status());
     Ok(state.notes.status())

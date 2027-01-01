@@ -8,6 +8,20 @@ OpenGlance helps people follow a live conversation, check what was decided and s
 
 Try a call with synthetic audio on a Mac. Can you record both sides without sharing a screen, switch headsets without losing the conversation, and find the saved notes after the call? The capture work below should make each step predictable. [Report hardware results #42](https://github.com/andrewdeng318/OpenGlance/issues/42) with the macOS version, device type and observed behavior. Leave out recordings and identifying information.
 
+## Windows preview
+
+[#215](https://github.com/andrewdeng318/OpenGlance/issues/215) · [Prepare from a local iCalendar invitation](docs/windows.md#prepare-from-an-invitation) in the Windows preview. Review the meeting and project before starting. Join from the original invitation. [#219](https://github.com/andrewdeng318/OpenGlance/issues/219) resolves named IANA regions and selected Outlook time zones locally for these invitations. [#222](https://github.com/andrewdeng318/OpenGlance/issues/222) includes daily and weekly meetings with selected weekdays, exceptions and repeat limits.
+
+[#168](https://github.com/andrewdeng318/OpenGlance/issues/168) · [Read an approved project brief on Windows](docs/windows.md#read-an-approved-project-brief) from the local CLI, JSON lines or MCP. Revocation applies to the next read.
+
+[#147](https://github.com/andrewdeng318/OpenGlance/issues/147) · [Take private notes and highlight a turn](docs/windows.md#private-notes-and-highlights) from the keyboard in the focused Windows overlay.
+
+[#138](https://github.com/andrewdeng318/OpenGlance/issues/138) · [Link a project note on Windows](docs/windows.md#link-a-project-note) and review local changes before replacing the approved text.
+
+[#137](https://github.com/andrewdeng318/OpenGlance/issues/137) · [Import a recording on Windows](docs/windows.md#import-a-recording) and review local transcription before saving a new revision.
+
+[#97](https://github.com/andrewdeng318/OpenGlance/issues/97) · [Windows meeting audio](docs/windows.md) uses separate microphone and opt-in WASAPI playback routes. [Default endpoints #143](https://github.com/andrewdeng318/OpenGlance/issues/143) follow Windows route changes during a meeting. Named devices stay pinned. Voice notes and in-app dictation use the selected microphone and local speech. Windows CI checks the unsigned installer and installed CLI. A synthetic two-source call still needs interactive acceptance before distribution.
+
 ## Verification in progress
 
 - **[Bilingual recovery #42](docs/audio-validation.md)** The default microphone follows macOS input changes. A named microphone stays pinned. Two generated tracks isolate local and remote speech. A physical headset switch and a post-update check are still needed.

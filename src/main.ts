@@ -1061,14 +1061,14 @@ function dataFlowRows(s: Settings): Array<{ stage: string; dest: string }> {
   const isZh = s.language === 'zh';
   const audioDest =
     s.systemAudioMode === 'screen_capture_kit'
-      ? isZh ? '本机（麦克风 + 系统声音）' : 'This Mac (Mic + System Audio)'
+      ? isZh ? '本机（麦克风 + 系统声音）' : 'This device (Mic + System Audio)'
       : s.systemAudioMode === 'loopback'
       ? isZh
         ? '本机（麦克风 + 回环）'
-        : 'This Mac (Mic + Loopback)'
+        : 'This device (Mic + Loopback)'
       : isZh
         ? '本机（仅麦克风）'
-        : 'This Mac (Mic only)';
+        : 'This device (Mic only)';
   const sttDest =
     s.modelMode === 'cloud'
       ? activeCloudSttUrl(s) || (isZh ? '未配置云端 STT' : 'Cloud STT unset')
@@ -1109,8 +1109,8 @@ function connectionMessage(res: ConnectionTestResult, zh: boolean): string {
     if (res.isLanHttp) return zh ? '连接成功，局域网 HTTP 未加密' : 'Connected over unencrypted LAN HTTP.';
     return zh ? '连接成功' : 'Connected';
   }
-  if (res.statusCode === 401 || res.statusCode === 403 || /Keychain/.test(res.message))
-    return zh ? '请检查此服务在钥匙串中的 API 密钥。' : 'Check the API key for this service in Keychain.';
+  if (res.statusCode === 401 || res.statusCode === 403 || /Keychain|credential store/i.test(res.message))
+    return zh ? '请检查此服务的 API 密钥。' : 'Check the API key for this service.';
   if (res.statusCode === 429)
     return zh ? '服务暂时限制请求，请稍后重试。' : 'Too many requests. Try again later.';
   if (res.message.includes('complete model list'))
@@ -1134,6 +1134,13 @@ function renderTestResult(res: ConnectionTestResult | null): string {
 
 function renderPermissionsSection(d: ReturnType<typeof getDict>): string {
   const p = state.permissions;
+  if (state.snapshot?.wasapi) {
+    const zh = state.draft?.language === 'zh';
+    return `<div class="section-head"><h2>${esc(d.nav.permissions)}</h2></div>
+      <div class="card"><div class="field-title">${ICON.mic(13)} ${esc(d.micTitle)}</div>
+      <div class="field-desc">${zh ? '在 Windows 隐私设置中允许桌面应用访问麦克风。系统播放录制需单独开启。' : 'Allow desktop apps to use the microphone in Windows privacy settings. System playback is a separate opt-in.'}</div>
+      <div class="row-wrap"><button class="btn btn-sm" data-action="open-settings" data-pane="microphone">${esc(d.openSettings)}</button></div></div>`;
+  }
   return `
     <div class="section-head">
       <h2>${esc(d.permTitle)}</h2>
@@ -1207,15 +1214,17 @@ function renderAudioDevicesCard(
   const zh = s.language === 'zh';
   const reminders = s.callReminders;
   const clients = { zoom: 'Zoom', teams: 'Microsoft Teams', facetime: 'FaceTime' } as const;
+  const wasapi = state.snapshot?.wasapi;
   const micOptions = [
     `<option value="" ${!s.micDevice ? 'selected' : ''}>${esc(d.systemDefault)}</option>`,
-    ...state.devices.map(
+    ...state.devices.filter(dev => !dev.output).map(
       (dev) =>
         `<option value="${esc(dev.name)}" ${s.micDevice === dev.name ? 'selected' : ''}>${esc(dev.name)}${dev.isDefault ? ' ★' : ''}</option>`
     ),
   ].join('');
   const loopbackDevices = state.devices.filter((dev) => dev.looksLikeLoopback);
-  const loopbackList = loopbackDevices.length > 0 ? loopbackDevices : state.devices;
+  const loopbackList = wasapi ? state.devices.filter(dev => dev.output)
+    : loopbackDevices.length > 0 ? loopbackDevices : state.devices;
   const loopbackOptions = [
     `<option value="" ${!s.loopbackDevice ? 'selected' : ''}>${esc(d.systemDefault)}</option>`,
     ...loopbackList.map(
@@ -1239,15 +1248,15 @@ function renderAudioDevicesCard(
           <span class="field-label">${esc(d.sysAudioMode)}</span>
           <select class="select" data-bind="systemAudioMode" ${dis}>
             <option value="disabled" ${s.systemAudioMode === 'disabled' ? 'selected' : ''}>${esc(d.sysDisabled)}</option>
-            <option value="loopback" ${s.systemAudioMode === 'loopback' ? 'selected' : ''}>${esc(d.sysLoopback)}</option>
-            <option value="screen_capture_kit" ${s.systemAudioMode === 'screen_capture_kit' ? 'selected' : ''}>${esc(d.sysSck)}</option>
+            <option value="loopback" ${s.systemAudioMode === 'loopback' ? 'selected' : ''}>${wasapi ? (zh ? "WASAPI · 系统播放" : "WASAPI · system playback") : esc(d.sysLoopback)}</option>
+            ${wasapi ? '' : `<option value="screen_capture_kit" ${s.systemAudioMode === 'screen_capture_kit' ? 'selected' : ''}>${esc(d.sysSck)}</option>`}
           </select>
         </label>
       </div>
       ${
         s.systemAudioMode === 'loopback'
           ? `<label class="field">
-              <span class="field-label">${esc(d.loopbackSelect)}</span>
+              <span class="field-label">${wasapi ? (zh ? "播放设备（包含所有应用）" : "Playback device (all apps)") : esc(d.loopbackSelect)}</span>
               <select class="select" data-bind="loopbackDevice" ${dis}>${loopbackOptions}</select>
             </label>`
           : ''
@@ -1258,13 +1267,13 @@ function renderAudioDevicesCard(
           : ''
       }
       ${
-        includeReminders
+        includeReminders || wasapi
           ? ''
           : `<div class="wizard-hint-row muted-small">${esc(d.callReminderWizardHint)}</div>`
       }
     </div>
     ${
-      includeReminders
+      includeReminders && !wasapi
         ? `<div class="card">
             <div class="row-between">
               <div class="field-meta">
@@ -2452,7 +2461,7 @@ root.addEventListener('click', async (event) => {
       if (!res.error) invalidateConnection(which);
       if (which === 'stt') state.cloudSttKey = res;
       else state.cloudLlmKey = res;
-      showToast(res.error ?? (s.language === 'zh' ? '密钥已更新至钥匙串。' : 'API key updated in Keychain.'));
+      showToast(res.error ?? (s.language === 'zh' ? '密钥已更新。' : 'API key updated.'));
       render();
       break;
     }

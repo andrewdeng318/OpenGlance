@@ -22,14 +22,24 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
 ring = "0.17"
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "process", "io-util"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "process", "io-util", "net"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream", "multipart"] }
 futures-util = "0.3"
 cpal = "0.15"
-keyring = { version = "3", features = ["apple-native"] }
+keyring = { version = "3", features = ["apple-native", "windows-native"] }
 url = "2"
 chrono = { version = "0.4", features = ["serde"] }
 uuid = { version = "1", features = ["v4", "serde"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_WindowsProgramming"] }
+chrono-tz = "0.10.4"
+symphonia = { version = "0.5.5", default-features = false, features = ["aac", "aiff", "alac", "caf", "flac", "isomp4", "mp3", "pcm", "wav"] }
+
+# Exercise the Windows invitation and audio readers on the macOS test runner too.
+[target.'cfg(not(windows))'.dev-dependencies]
+chrono-tz = "0.10.4"
+symphonia = { version = "0.5.5", default-features = false, features = ["aac", "aiff", "alac", "caf", "flac", "isomp4", "mp3", "pcm", "wav"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"

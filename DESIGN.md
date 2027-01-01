@@ -36,6 +36,10 @@ In **Ask materials**, keep the series selector and numbered approved sources in 
 
 In **Search & ask**, rank passages as the question changes. Keep pins first, explicit exclusions visible, and the question, checked references and local destination together. Use a text warning for date discrepancies or missing support. Keep a manual mode.
 
+## Windows audio controls
+
+Use the existing audio and permissions cards. Keep playback off by default. Show capture endpoints in the microphone picker and render endpoints under WASAPI. The permissions card opens Windows microphone settings without a macOS grant badge. Hide Mac-only call reminders and ScreenCaptureKit on Windows.
+
 ## Acceptance
 
 Use synthetic sessions with distinct IDs and long labels. Exercise 340, 400 and 520px overlays, light and dark, plus the 760px minimum preferences window. Verify keyboard and pointer resizing, pending requests, archive navigation, empty states and failures. Browser results do not establish macOS capture permissions, microphone behavior or native signing.

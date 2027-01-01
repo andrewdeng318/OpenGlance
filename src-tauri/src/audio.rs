@@ -5,7 +5,7 @@ use crate::state::{
     SessionPhase, SystemAudioMode, TranscriptSegment,
 };
 use chrono::Utc;
-use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use cpal::traits::{DeviceTrait, StreamTrait};
 use cpal::{SampleFormat, StreamConfig};
 use reqwest::multipart::{Form, Part};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -233,30 +233,7 @@ fn record_cross_source_duplicate(
 }
 
 pub fn list_input_devices() -> Vec<AudioDeviceInfo> {
-    let host = cpal::default_host();
-    let default_name = host.default_input_device().and_then(|d| d.name().ok());
-    let Ok(devices) = host.input_devices() else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    for dev in devices {
-        let Ok(name) = dev.name() else {
-            continue;
-        };
-        let lower = name.to_lowercase();
-        let looks_like_loopback = lower.contains("blackhole")
-            || lower.contains("soundflower")
-            || lower.contains("loopback")
-            || lower.contains("virtual")
-            || lower.contains("vb-cable");
-        let is_default = default_name.as_deref() == Some(name.as_str());
-        out.push(AudioDeviceInfo {
-            name,
-            is_default,
-            looks_like_loopback,
-        });
-    }
-    out
+    crate::platform::endpoints::devices()
 }
 
 pub const FINISH_LIMIT: Duration = Duration::from_secs(8);
@@ -448,7 +425,7 @@ fn follow_stream(
                 if since.elapsed() > Duration::from_secs(5) { changes = 0; }
             }
             Err("tap_changed") => {}
-            // HAL can announce a new default before its input is ready to open.
+            // The default can change before the new endpoint is ready to open.
             Err("device_disconnected" | "input_failed") if changes > 0 => {}
             Err(code) => return Err(code),
         }
@@ -458,21 +435,6 @@ fn follow_stream(
         std::thread::sleep(Duration::from_millis(100));
     }
     Ok(())
-}
-
-fn find_device(preferred: &Option<String>) -> Option<cpal::Device> {
-    let host = cpal::default_host();
-    if let Some(target) = preferred {
-        if let Ok(devices) = host.input_devices() {
-            for dev in devices {
-                if dev.name().ok().as_deref() == Some(target.as_str()) {
-                    return Some(dev);
-                }
-            }
-        }
-        return None;
-    }
-    host.default_input_device()
 }
 
 fn emit_channel_state(
@@ -566,8 +528,9 @@ fn run_cpal_worker(
     echo_ref: Option<Arc<std::sync::Mutex<crate::echo::EchoRef>>>,
 ) {
     let result = follow_stream(&stop_flag, "device_disconnected", |reopening| {
-        // Only the default microphone can request a CPAL reopen. Never prompt on retry.
-        if reopening && !crate::platform::microphone_authorized() {
+        // Windows enforces access when the stream opens. On macOS recheck the
+        // existing microphone grant without requesting permission.
+        if reopening && !crate::platform::endpoints::WASAPI && !crate::platform::microphone_authorized() {
             return Err("mic_permission");
         }
         read_cpal_input(
@@ -580,12 +543,20 @@ fn run_cpal_worker(
     }
 }
 
-fn mic_route_changed(
+fn default_route_changed(
     channel: &str, preferred: Option<&str>, elapsed: Duration, failed: bool,
     changed: impl FnOnce() -> bool,
 ) -> bool {
-    channel == "microphone" && preferred.is_none()
-        && (failed || (elapsed >= Duration::from_millis(250) && changed()))
+    use crate::platform::endpoints::WASAPI;
+    if preferred.is_some() || !(channel == "microphone" || (WASAPI && channel == "system_audio")) {
+        return false;
+    }
+    // A WASAPI error on the same endpoint is not a route change. Let the worker
+    // report it instead of repeatedly reopening a failed or denied device.
+    if failed {
+        return !WASAPI || changed();
+    }
+    elapsed >= Duration::from_millis(250) && changed()
 }
 
 pub(crate) fn microphone_stream(
@@ -593,8 +564,16 @@ pub(crate) fn microphone_stream(
     tap: Arc<crate::dictation::Tap>,
     deliver: impl Fn(u64, Vec<f32>, u32) + Send + 'static,
 ) -> Result<(cpal::Stream, cpal::Device, u32, Arc<AtomicBool>), &'static str> {
-    let device = find_device(preferred_device).ok_or("device_disconnected")?;
-    let supported = device.default_input_config().map_err(|_| "input_failed")?;
+    capture_stream(false, preferred_device.as_deref(), tap, deliver)
+}
+
+fn capture_stream(
+    system: bool,
+    preferred: Option<&str>,
+    tap: Arc<crate::dictation::Tap>,
+    deliver: impl Fn(u64, Vec<f32>, u32) + Send + 'static,
+) -> Result<(cpal::Stream, cpal::Device, u32, Arc<AtomicBool>), &'static str> {
+    let (device, supported) = crate::platform::endpoints::open(system, preferred)?;
 
     let sample_format = supported.sample_format();
     let config: StreamConfig = supported.into();
@@ -675,7 +654,7 @@ fn read_cpal_input(
     let drops_cb = drops.clone();
     let tap = state.dictation.clone();
     let stopped = stop_flag.clone();
-    let (stream, device, input_rate, stream_err_flag) = microphone_stream(preferred_device, tap.clone(), move |epoch, mono, rate| {
+    let (stream, device, input_rate, stream_err_flag) = capture_stream(channel == "system_audio", preferred_device.as_deref(), tap.clone(), move |epoch, mono, rate| {
         // Split at the device callback, before queued samples can become meeting turns.
         if channel == "microphone" && tap.route(epoch, None, &mono, rate) { return; }
         if stopped.load(Ordering::Acquire) { return; }
@@ -693,9 +672,9 @@ fn read_cpal_input(
         }
         let failed = stream_err_flag.load(Ordering::Acquire);
         // Check on the worker even when the old device has stopped producing buffers.
-        if mic_route_changed(channel, preferred_device.as_deref(), last_check.elapsed(), failed, || {
+        if default_route_changed(channel, preferred_device.as_deref(), last_check.elapsed(), failed, || {
             last_check = Instant::now();
-            crate::platform::default_input_changed(&device)
+            crate::platform::endpoints::default_changed(&device, channel == "system_audio")
         }) {
             return Err("input_changed");
         }
@@ -1319,26 +1298,32 @@ mod tests {
     }
 
     #[test]
-    fn only_default_mic_follows_switches_and_pause_stops_reopening() {
+    fn default_routes_follow_switches_and_pause_stops_reopening() {
         let poll = Duration::from_millis(250);
-        assert!(!mic_route_changed("microphone", Some("Chosen input"), poll, true, || true));
-        assert!(!mic_route_changed("system_audio", None, poll, false, || true));
-        assert!(!mic_route_changed("microphone", None, poll, false, || false));
-        assert!(!mic_route_changed("microphone", None, Duration::ZERO, false, || panic!("early poll")));
-        assert!(mic_route_changed("microphone", None, Duration::ZERO, true, || false));
-        let stop = AtomicBool::new(false);
-        let mut current = "headset";
-        let mut opened = Vec::new();
-        let result = follow_stream(&stop, "device_disconnected", |_| {
-            let device = current;
-            opened.push(device);
-            current = if device == "headset" { "built-in" } else { "headset" };
-            if opened.len() == 3 { stop.store(true, Ordering::Release); }
-            Ok(mic_route_changed("microphone", None, poll, false, || device != current))
-        });
-        assert_eq!(opened, ["headset", "built-in", "headset"]);
-        assert_eq!(result, Ok(()));
-        follow_stream(&stop, "device_disconnected", |_| panic!("reopened after pause")).unwrap();
+        for channel in ["microphone", "system_audio"] {
+            assert!(!default_route_changed(channel, Some("Pinned"), poll, true, || panic!("pinned")));
+            assert!(!default_route_changed(channel, None, poll, false, || false));
+            assert!(!default_route_changed(channel, None, Duration::ZERO, false, || panic!("early poll")));
+            if channel == "system_audio" && !cfg!(windows) {
+                assert!(!default_route_changed(channel, None, poll, false, || true));
+                continue;
+            }
+            assert_eq!(default_route_changed(channel, None, Duration::ZERO, true, || false), !cfg!(windows));
+            assert!(default_route_changed(channel, None, Duration::ZERO, true, || true));
+            let stop = AtomicBool::new(false);
+            let mut current = "headset";
+            let mut opened = Vec::new();
+            let result = follow_stream(&stop, "device_disconnected", |_| {
+                let device = current;
+                opened.push(device);
+                current = if device == "headset" { "built-in" } else { "headset" };
+                if opened.len() == 3 { stop.store(true, Ordering::Release); }
+                Ok(default_route_changed(channel, None, poll, false, || device != current))
+            });
+            assert_eq!(opened, ["headset", "built-in", "headset"]);
+            assert_eq!(result, Ok(()));
+            follow_stream(&stop, "device_disconnected", |_| panic!("reopened after pause")).unwrap();
+        }
     }
 
     #[test]

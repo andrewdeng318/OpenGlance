@@ -1,4 +1,6 @@
 //! On-demand calendar reads. Only opaque event handles and checked hosts leave native code.
+#[cfg(any(windows, test))]
+mod ical;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tauri::WebviewWindow;
@@ -33,7 +35,7 @@ fn open_invitation(url: &str) -> Result<(), String> {
         Err("link".into())
     }
 }
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(windows, target_os = "macos")))]
 fn read_calendar(_: bool) -> Result<String, String> {
     Err("unsupported".into())
 }
@@ -150,10 +152,14 @@ fn meeting_url(value: &str) -> Option<Url> {
     ok.then_some(url)
 }
 
+#[cfg(any(not(windows), test))]
 fn choices(raw: &str, now: i64) -> Result<Vec<Choice>, String> {
     let rows: Vec<Event> = serde_json::from_str(raw).map_err(|_| "calendar")?;
-    Ok(rows
-        .into_iter()
+    Ok(event_choices(rows, now))
+}
+
+fn event_choices(rows: Vec<Event>, now: i64) -> Vec<Choice> {
+    rows.into_iter()
         .filter(|e| e.end > now && e.start < now + 7200 && e.start < e.end)
         .map(|e| {
             let link = e.links.iter().find_map(|s| meeting_url(s));
@@ -185,7 +191,7 @@ fn choices(raw: &str, now: i64) -> Result<Vec<Choice>, String> {
                 link,
             }
         })
-        .collect())
+        .collect()
 }
 
 #[tauri::command]
@@ -195,7 +201,15 @@ pub async fn calendar_events(
 ) -> Result<Vec<Choice>, String> {
     crate::require_main_window(&window)?;
     tauri::async_runtime::spawn_blocking(move || {
+        #[cfg(windows)]
+        let events = if open_id.is_some() {
+            return Err("unsupported".into());
+        } else {
+            ical::pick(&window)?
+        };
+        #[cfg(not(windows))]
         let raw = read_calendar(open_id.is_none())?;
+        #[cfg(not(windows))]
         let events = choices(&raw, chrono::Utc::now().timestamp())?;
         if let Some(id) = open_id {
             // Never accept a URL from the webview. A changed or revoked invitation requires refresh.

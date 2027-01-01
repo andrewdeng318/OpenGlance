@@ -1,6 +1,6 @@
 # Using OpenGlance on macOS
 
-[OpenGlance](../README.md) · [Meeting series](meeting-series.md) · [Architecture](architecture.md)
+[OpenGlance](../README.md) · [Meeting series](meeting-series.md) · [Architecture](architecture.md) · [Windows preview](windows.md)
 
 ## DeepSeek and Qwen answers
 
@@ -136,7 +136,7 @@ In new JSON reviews, a transcript reference such as [T3] links to the correspond
 
 ## Private meeting notes
 
-During an active or paused meeting, select **Note** or press **⌘⌥N** in the focused overlay. Type a note and choose **Add** or press Return. Choose **☆** or press **⌘⌥B** to mark the current time without sending a question. The marker links to the latest visible transcript turn. **‹ AI** returns to your question draft. Record a note before ending the meeting. Drafts are temporary.
+During an active or paused meeting, select **Note** in the focused overlay, or press **⌘⌥N** on macOS or **Ctrl+Shift+N** on Windows. Type a note and choose **Add** or press Return. To mark the current time without sending a question, choose **☆** or press **⌘⌥B** on macOS or **Ctrl+Shift+B** on Windows. The marker links to the latest visible transcript turn. **‹ AI** returns to your question draft. Record a note before ending the meeting. Drafts are temporary.
 
 Save the meeting to keep its notes locally. In the saved meeting, select a time link to revisit the turn if a structured transcript was saved. A missing turn or Markdown-only archive shows the time without a link. After the meeting, edit a row and choose **Save**, or confirm deletion. Check **Include in preview** and save to display a personal addition alongside the recap. These unverified additions survive recap regeneration and never enter model input, shared summaries, project briefs, archive mirrors or agent tools.
 
@@ -172,7 +172,7 @@ Project questions use a local model only. Without a valid local model you can se
 
 ## Import a recording
 
-In **Archive & Privacy**, choose **Import audio** while no meeting is running. Select a WAV, M4A, MP3, AIFF, CAF or FLAC file up to two hours and 1 GB. The app decodes audio in memory. Check the displayed local service and speech model before choosing **Transcribe**. The service must accept OpenAI-compatible audio requests. Check its own forwarding and retention settings.
+In **Archive & Privacy**, choose **Import audio** while no meeting is running. Select a WAV, M4A, MP3, AIFF, CAF or FLAC file up to two hours and 1 GB. The app decodes audio in memory. See [Windows codec support](windows.md#import-a-recording) for the preview build. Check the displayed local service and speech model before choosing **Transcribe**. The service must accept OpenAI-compatible audio requests. Check its own forwarding and retention settings.
 
 The standard path sends 25-second chunks. **Group speakers** sends the whole recording in one request and requires a local service supporting `diarized_json`. Play up to 15 seconds from a segment, enter a name, then optionally apply it to that group. Check individual turns for mistakes. Group numbers have meaning only within a single transcription.
 
@@ -182,9 +182,9 @@ Set the meeting start time and optionally choose a series. **Save as new** requi
 
 Open a project, then choose **Manage → Local agent access**. Check the exact text, remove sensitive details from the source before approving, name the client and choose **Authorize**. The preview uses the same local redaction as context packs. Redaction cannot recognize every secret. The label is for your reference. The key is a bearer credential, so use a trusted client and clear the clipboard after copying.
 
-Set `OPENGLANCE_GRANT` in that client's private environment. Launch the executable inside the app bundle with `--mcp` using MCP stdio (2025-11-25). List resources and read `openglance://project/brief` for the approved Markdown and inline [M1] citations. There are no meeting, transcript, draft, credential or write tools. Running the helper does not start the desktop app or capture audio.
+Set `OPENGLANCE_GRANT` in that client's private environment. Launch the executable inside the app bundle (or [`openglance.exe` on Windows](windows.md#read-an-approved-project-brief)) with `--mcp` using MCP stdio (2025-11-25). List resources and read `openglance://project/brief` for the approved Markdown and inline [M1] citations. There are no meeting, transcript, draft, credential or write tools. Running the helper does not start the desktop app or capture audio.
 
-Keep the desktop app running. Each read checks the grant, current approved revision and saving preference through a private Unix socket. No network port is opened. Changes to the approved text require a new grant. Reissuing replaces the single active key for the project. **Revoke access** blocks subsequent reads, including on an existing client. Quitting ends all grants. A client may retain text it has already read.
+Keep the desktop app running. Each read checks the grant, current approved revision and saving preference through a private Unix socket on macOS or a local named pipe on Windows. No network port is opened. Changes to the approved text require a new grant. Reissuing replaces the single active key for the project. **Revoke access** blocks subsequent reads, including on an existing client. Quitting ends all grants. A client may retain text it has already read.
 
 ## Local automation
 

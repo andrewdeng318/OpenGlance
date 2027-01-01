@@ -1,4 +1,6 @@
+#[cfg(not(windows))]
 use crate::state::CancelHandle;
+#[cfg(not(windows))]
 use std::path::Path;
 
 #[cfg(target_os = "macos")]
@@ -50,7 +52,14 @@ pub(crate) fn decode_audio(path: &Path, cancel: &CancelHandle) -> Result<Vec<i16
     Ok(d.pcm)
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(any(windows, test))]
+#[path = "windows_import.rs"]
+mod windows_import;
+
+#[cfg(windows)]
+pub(crate) use windows_import::decode_audio;
+
+#[cfg(not(any(target_os = "macos", windows)))]
 pub(crate) fn decode_audio(_: &Path, _: &CancelHandle) -> Result<Vec<i16>, String> {
     Err("unsupported".into())
 }

@@ -327,7 +327,7 @@ pub(crate) async fn update_note(
     references(&path, series_id, None)
 }
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(all(test, any(windows, target_os = "macos")))]
 mod tests {
     use super::*;
     use crate::context::{approved_materials, meeting_packs, unlink_series};
@@ -450,9 +450,12 @@ mod tests {
         assert!(approve(&path, project, stale).is_err());
         assert!(approved_materials(&path, project).unwrap().is_empty());
         assert_eq!(fs::read_to_string(&file).unwrap(), "Second");
-        let alias = dir.join("Alias.md");
-        std::os::unix::fs::symlink(&file, &alias).unwrap();
-        assert!(Source::Markdown(alias).preview(project, None).is_err());
+        #[cfg(unix)]
+        {
+            let alias = dir.join("Alias.md");
+            std::os::unix::fs::symlink(&file, &alias).unwrap();
+            assert!(Source::Markdown(alias).preview(project, None).is_err());
+        }
         approve(&path, project, source.preview(project, None).unwrap()).unwrap();
         unlink_series(&path, project, || Ok(())).unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), "[]");
