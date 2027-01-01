@@ -2,7 +2,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { request } from 'node:https';
-import { checkout, readNote, status, sync, update } from './markdown.mjs';
+import { checkout, readNote, status, sync, transfer } from './markdown.mjs';
 import { checkedText, checkedTitle, Fault, isSelection } from './store.mjs';
 
 function check(ok, code = 'invalid') {
@@ -91,7 +91,7 @@ export async function run(client, args, confirmation, source) {
     return { ...result, backup };
   }
   if (op === 'status') return status(client, args.slice(1));
-  if (op === 'update') return update(client, args.slice(1), approve);
+  if (op === 'update' || op === 'upload') return transfer(client, op, args.slice(1), approve);
   if (op === 'checkout') return checkout(client, target, member);
   if (op === 'sync') return sync(client, target, member, approve);
   if (op === 'list' || op === 'devices') return call({ op });

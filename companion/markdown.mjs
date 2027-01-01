@@ -129,41 +129,50 @@ export async function status(client, files) {
   return { account, device, synced: devices.find(d => d.device === device)?.synced, notes };
 }
 
-// A batch can only receive changes. Bind the confirmation to the selected paths and
-// versions, without transferring paths or retrieving text for skipped copies.
-export async function update(client, files, approve) {
+// Review one direction at a time. Only eligible rows need a full text comparison.
+export async function transfer(client, op, files, approve) {
+  const upload = op === 'upload';
+  const direction = upload ? 'upload' : 'download';
   const paths = files.map(file => resolve(file));
   check(new Set(paths).size === paths.length, 'duplicate-file');
   const { account, device, notes } = await status(client, files);
-  const downloads = new Map();
+  const selected = new Map();
+  const targets = new Set();
   for (const [index, row] of notes.entries()) {
     row.path = paths[index];
-    if (row.status !== 'download') continue;
+    if (row.status !== direction) continue;
+    if (upload) {
+      check(['owner', 'editor'].includes(row.role), 'forbidden');
+      check(!targets.has(row.id), 'duplicate-upload');
+      targets.add(row.id);
+    }
     const copy = await compare(client, account, files[index], 'inspect');
     const { remote, local, state } = copy;
-    check(copy.change === 'download' && remote.id === row.id && remote.revision === row.revision
+    check(copy.change === direction && remote.id === row.id && remote.revision === row.revision
       && remote.role === row.role && state.revision === row.baseRevision, 'review-current-versions');
-    downloads.set(index, copy);
+    selected.set(index, copy);
     Object.assign(row, { owner: remote.owner, kind: remote.kind, title: remote.title, local, incoming: remote.text });
+    if (upload) row.visibility = remote.members ?? 'Owner and existing project members';
   }
-  const result = { op: 'update', origin: client.origin, account, device, notes };
-  if (!downloads.size) return result;
+  const result = { op, origin: client.origin, account, device, notes };
+  if (!selected.size) return result;
   const pending = approve(result);
   if (pending) return pending;
 
-  for (const index of downloads.keys()) {
+  for (const index of selected.keys()) {
     const row = notes[index];
     delete row.local;
     delete row.incoming;
     row.status = 'pending';
   }
-  for (const [index, copy] of downloads) {
+  for (const [index, copy] of selected) {
     const row = notes[index];
     try {
-      await applySync(client, files[index], copy, 'download', { receipt: row });
-      row.status = 'updated';
+      const saved = await applySync(client, files[index], copy, direction, { receipt: row });
+      row.revision = saved.revision;
+      row.status = upload ? 'uploaded' : 'updated';
     } catch (error) {
-      row.status = row.backup ? 'check-receipt' : 'check-file';
+      row.status = upload ? 'check-upload' : row.backup ? 'check-receipt' : 'check-file';
       row.error = error instanceof Fault ? error.message : 'check-connection-and-file';
       result.incomplete = true;
       break;

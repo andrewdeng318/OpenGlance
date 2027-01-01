@@ -450,3 +450,79 @@ test('an interrupted update reports saved files, backups and the remaining downl
   assert.equal(readFileSync(result.notes[1].backup, 'utf8'), 'Original');
   assert.deepEqual(paths.map(path => readFileSync(path, 'utf8')), ['Changed', 'Changed', 'Original']);
 });
+
+test('upload reviews selected owner and editor edits together and skips all other changes', async t => {
+  const { desktop, partner, laptop, file } = await setup(t);
+  const meeting = stage('meeting', { sessionId: 'recap', revision: 'v1', summary: 'Start', followups: [] });
+  const plan = brief('Start');
+  const paths = [];
+  for (const [name, note] of [['recap', meeting], ['plan', plan], ['view', brief('Start')],
+    ['disputed', brief('Start')], ['incoming', brief('Start')], ['removed', brief('Start')]]) {
+    const path = file(name + '.md');
+    paths.push(path);
+    const owner = ['plan', 'view', 'removed'].includes(name) ? partner : desktop;
+    await owner.call({ op: 'push', ...note });
+    if (owner === partner) await confirm(partner, 'share', note.id, 'casey', name === 'view' ? 'viewer' : 'editor');
+    await run(laptop, ['checkout', note.id, path]);
+    if (name !== 'incoming') writeFileSync(path, 'Edited ' + name);
+    if (name === 'removed') await confirm(partner, 'share', note.id, 'casey', 'remove');
+    if (['incoming', 'disputed'].includes(name)) {
+      await desktop.call({ op: 'push', id: note.id, revision: 1, kind: note.kind, text: 'Changed' });
+    }
+  }
+  const requests = [];
+  const sender = { ...laptop, call(body) { requests.push(body); return laptop.call(body); } };
+  const args = ['upload', ...paths];
+  const first = await run(sender, args);
+  const rows = first.preview.notes;
+  assert.deepEqual(rows.map(n => n.status), ['upload', 'upload', 'read-only', 'conflict', 'download', 'unavailable']);
+  assert.deepEqual(rows[0].visibility, []);
+  assert.equal(rows[1].owner, 'river');
+  assert.equal(rows[1].role, 'editor');
+  assert.equal(rows[1].visibility, 'Owner and existing project members');
+  assert.equal(rows[1].local, 'Edited plan');
+  assert.equal(rows[1].incoming, 'Start');
+  assert.doesNotMatch(JSON.stringify(rows.slice(2)), /Edited/);
+  writeFileSync(paths[1], 'Revised plan');
+  const next = await run(sender, args, first.confirm);
+  assert.notEqual(next.confirm, first.confirm);
+  await confirm(partner, 'share', plan.id, 'casey', 'viewer');
+  const restricted = await run(sender, args, next.confirm);
+  assert.equal(restricted.preview.notes[1].status, 'read-only');
+  assert.ok(requests.every(r => ['devices', 'status', 'inspect'].includes(r.op) && !('text' in r)));
+  await confirm(partner, 'share', plan.id, 'casey', 'editor');
+  const result = await confirm(sender, ...args);
+  assert.deepEqual(result.notes.map(n => n.status), ['uploaded', 'uploaded', 'read-only', 'conflict', 'download', 'unavailable']);
+  assert.equal(result.notes[0].revision, 2);
+  assert.equal((await desktop.call({ op: 'inspect', id: meeting.id })).text, 'Edited recap');
+  assert.equal((await partner.call({ op: 'inspect', id: plan.id })).text, 'Revised plan');
+  assert.equal((await run(sender, args)).confirm, undefined);
+  assert.deepEqual(requests.filter(r => r.op === 'push').map(r => r.text), ['Edited recap', 'Revised plan']);
+  assert.doesNotMatch(JSON.stringify(requests), /[.]md/);
+  assert.equal(readFileSync(paths[4], 'utf8'), 'Start');
+});
+
+test('upload rejects duplicate targets and stops on a concurrent change without retrying', async t => {
+  const { desktop, laptop, file } = await setup(t);
+  const paths = ['one.md', 'two.md', 'three.md'].map(file);
+  const notes = paths.map(() => brief('Before'));
+  for (const [index, path] of paths.entries()) {
+    await desktop.call({ op: 'push', ...notes[index] });
+    await run(laptop, ['checkout', notes[index].id, path]);
+    writeFileSync(path, 'After');
+  }
+  const other = file('other.md');
+  await run(laptop, ['checkout', notes[0].id, other]);
+  writeFileSync(other, 'Different');
+  await assert.rejects(run(laptop, ['upload', paths[0], other]), /duplicate-upload/);
+  const racing = { ...laptop, async call(body) {
+    if (body.op === 'push' && body.id === notes[1].id) await desktop.call({ ...body, text: 'Concurrent' });
+    return laptop.call(body);
+  } };
+  const result = await confirm(racing, 'upload', ...paths);
+  assert.equal(result.incomplete, true);
+  assert.deepEqual(result.notes.map(n => n.status), ['uploaded', 'check-upload', 'pending']);
+  assert.equal(result.notes[1].error, 'conflict');
+  assert.deepEqual(paths.map(path => readFileSync(path, 'utf8')), ['After', 'After', 'After']);
+  assert.deepEqual((await run(laptop, ['status', ...paths])).notes.map(n => n.status), ['current', 'conflict', 'upload']);
+});
