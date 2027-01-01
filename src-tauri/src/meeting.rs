@@ -475,6 +475,30 @@ mod tests {
     }
 
     #[test]
+    fn template_start_reuses_cloud_disclosure_with_one_meeting_audio_override() {
+        let mut defaults = settings();
+        defaults.model_mode = ModelMode::Hybrid;
+        let cloud_start = |defaults: &Settings| {
+            let mut req = interview();
+            req.template.cloud = true;
+            req.destination_key = context::current_llm_destination(defaults).key;
+            req
+        };
+        assert_eq!(
+            cloud_start(&defaults).prepare(&defaults, &[]).err().as_deref(),
+            Some("consent"),
+        );
+        defaults.cloud_disclosure_accepted = true;
+        let req = cloud_start(&defaults);
+        let plan = cloud_start(&defaults).prepare(&defaults, &[]).unwrap();
+        assert_eq!(plan.settings.system_audio_mode, SystemAudioMode::ScreenCaptureKit);
+        assert_eq!(defaults.system_audio_mode, SystemAudioMode::Disabled);
+        assert!(plan.settings.cloud_disclosure_accepted);
+        defaults.cloud_model = "different-model".into();
+        assert_eq!(req.prepare(&defaults, &[]).err().as_deref(), Some("destination"));
+    }
+
+    #[test]
     fn reject_wrong_scope_and_disable_both_channels_in_text_mode() {
         let mut req = interview();
         req.enable_system = false;
