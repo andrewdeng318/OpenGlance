@@ -1,0 +1,66 @@
+{
+  "recorded": "2026-12-31",
+  "mode": "isolated build launched; hardware capture not run",
+  "implementer": "ZCZY318",
+  "artifact_sha256": "1aa357bf633576c513e609c06b7625a8e3117cc788c8c6535f1828d8440e9863",
+  "observations": [
+    {
+      "id": "automated",
+      "surface": "automated",
+      "status": "pass",
+      "candidate_sha": "4a58d9c6ad63efd80132f713466251cbad6dd7a7",
+      "evidence": "https://github.com/andrewdeng318/OpenGlance/pull/116#issuecomment-8239260569",
+      "note": "Same candidate. Offline locked lib tests: 174 passed, 0 failed, 5 ignored."
+    },
+    {
+      "id": "independent-review",
+      "surface": "review",
+      "status": "pass",
+      "candidate_sha": "4a58d9c6ad63efd80132f713466251cbad6dd7a7",
+      "reviewer": "codex-session-20261231",
+      "evidence": "https://github.com/andrewdeng318/OpenGlance/pull/116#issuecomment-8239260569",
+      "note": "Unchanged code review. Not a hardware sign-off."
+    },
+    {
+      "id": "package-launch",
+      "surface": "packaged_app",
+      "status": "pass",
+      "candidate_sha": "4a58d9c6ad63efd80132f713466251cbad6dd7a7",
+      "artifact_sha256": "1aa357bf633576c513e609c06b7625a8e3117cc788c8c6535f1828d8440e9863",
+      "evidence": "org.openglance.desktop.echo112 0.2.0-echo112 launched; main binary SHA-256 matches; daily org.openglance.desktop 0.2.0-rc.16 left running",
+      "note": "Debug app bundle only. Isolated support directory created with empty sessions. No rollback needed because the daily app was not replaced."
+    },
+    {
+      "id": "remote-only",
+      "surface": "hardware",
+      "status": "pending",
+      "candidate_sha": "4a58d9c6ad63efd80132f713466251cbad6dd7a7",
+      "artifact_sha256": "1aa357bf633576c513e609c06b7625a8e3117cc788c8c6535f1828d8440e9863",
+      "note": "Not captured. System-audio TCC is absent. Screen recording is off. Expected 4 remote cues; observed 0."
+    },
+    {
+      "id": "double-talk",
+      "surface": "hardware",
+      "status": "pending",
+      "candidate_sha": "4a58d9c6ad63efd80132f713466251cbad6dd7a7",
+      "artifact_sha256": "1aa357bf633576c513e609c06b7625a8e3117cc788c8c6535f1828d8440e9863",
+      "note": "Not captured. No simultaneous near and remote speech. Recovery time not measured."
+    },
+    {
+      "id": "mic-only",
+      "surface": "hardware",
+      "status": "pending",
+      "candidate_sha": "4a58d9c6ad63efd80132f713466251cbad6dd7a7",
+      "artifact_sha256": "1aa357bf633576c513e609c06b7625a8e3117cc788c8c6535f1828d8440e9863",
+      "note": "Not captured. Microphone TCC is allowed, but no meeting was started and no audio was played."
+    },
+    {
+      "id": "pause-resume",
+      "surface": "hardware",
+      "status": "pending",
+      "candidate_sha": "4a58d9c6ad63efd80132f713466251cbad6dd7a7",
+      "artifact_sha256": "1aa357bf633576c513e609c06b7625a8e3117cc788c8c6535f1828d8440e9863",
+      "note": "Not run. No pause or resume recovery time."
+    }
+  ]
+}
