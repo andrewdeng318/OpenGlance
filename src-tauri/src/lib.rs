@@ -1801,6 +1801,7 @@ pub fn run() {
             series::brief::ask::ask_series,
             series::brief::materials::ask_materials,
             series::edition::approve_series_brief,
+            series::report::save_project_report,
             delete_saved_session,
             annotations::annotate_meeting,
             annotations::meeting_annotations,

@@ -47,3 +47,7 @@ Switch the overlay composer in place. Distinguish a private draft from an AI que
 ## Meeting playback
 
 Keep the opt-in beside the per-meeting storage controls. Show the active choice in the overlay. In saved sessions, use a compact player above the recap, a time link beside each indexed turn, and the existing accent for the current row. Expose channel gaps as text. Keep confirmation inline and name exactly what deletion preserves.
+
+## Project report sheet
+
+Keep the Actions list intact. Use the series dialog with a 690px maximum width, wrapping date controls, a source count and a monospaced editable draft. Keep Close and Copy in the footer. Use the existing series palette in both themes, pressed states for date presets and a live status for missing sources or copy feedback.

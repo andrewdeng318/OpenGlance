@@ -1,3 +1,5 @@
+import { searchActions } from './action-search';
+import { reportSheet } from './report-sheet';
 import { esc } from './dom';
 import type { Evidence } from './series-api';
 import { actionDraft, actionRows, seriesActions, type ActionBoard, type ActionFields, type SeriesAction } from './series-actions';
@@ -24,19 +26,22 @@ export function mountActions(root: HTMLElement, board: ActionBoard, opts: Option
   root.classList.add('task-board');
   root.innerHTML = `<div class="task-toolbar"><div class="task-filters"></div>
     <input type="search" class="text-input" aria-label="${tr('筛选待办','Filter actions')}" placeholder="${tr('标题、负责人或 M#','Title, owner, M#')}">
-    ${button('add',tr('从笔记新建','From notes'))}${button('draft',tr('跟进草稿','Draft follow-up'))}</div>
+    ${button('add',tr('从笔记新建','From notes'))}${button('draft',tr('跟进草稿','Draft follow-up'))}${button('report',tr('项目报告','Project report'),'btn compact btn-primary')}</div>
     <div class="task-columns"><div class="task-list"></div><aside class="task-detail"></aside></div>`;
   const list = root.querySelector<HTMLElement>('.task-list')!;
   const detail = root.querySelector<HTMLElement>('.task-detail')!;
   const query = root.querySelector<HTMLInputElement>('[type=search]')!;
   const matches = (r: SeriesAction, i:number) => !i || (r.status !== 'closed' &&
     [true,!r.owner,r.status==='blocked',r.overdue,r.refs.length>1][i]);
+  const visibleRows = (results: SeriesAction[]) => results.filter(r=>matches(r,filter));
+  let dirty = false;
+  detail.oninput = () => { dirty = true; };
   function draw() {
+    const results = searchActions(rows,query.value,now);
     root.querySelector('.task-filters')!.innerHTML = filters.map((label,i) => button('filter-'+i,
-      label+' '+rows.filter(r=>matches(r,i)).length, i===filter?'es-tag':'es-link')).join('');
-    const term = query.value.trim().toLowerCase();
-    const visible = rows.filter(r=>matches(r,filter) &&
-      [r.title,r.owner,...r.refs.map(ref=>'M'+ref.number)].some(v=>v?.toLowerCase().includes(term)));
+      label+' '+results.filter(r=>matches(r,i)).length, i===filter?'es-tag':'es-link')).join('');
+    const visible = visibleRows(results);
+    detail.hidden = !!selected && !visible.some(row => row.id === selected?.id);
     list.innerHTML = Object.entries(labels).map(([key,label])=>{
       const group = visible.filter(r=>r.status===key);
       if (!group.length) return '';
@@ -49,8 +54,15 @@ export function mountActions(root: HTMLElement, board: ActionBoard, opts: Option
         ${r.reason?`<div class="warn">${esc(r.reason)}</div>`:''}
         ${r.needsRelink?`<div class="warn">${tr('请核对来源','Verify sources')}</div>`:''}</article>`).join('');
     }).join('') || `<p class="quiet">${rows.length?tr('没有匹配项。','No matches.'):tr('从纪要中选出待办。多次提及的同一件事只需跟进一次。','Pick related notes to track one commitment across meetings.')}</p>`;
+    return visible;
+  }
+  function applyFilters() {
+    const visible = draw();
+    // Keep an edited form mounted so removing the filter restores the user's input.
+    if (detail.hidden && !dirty && visible.length) edit(visible[0]);
   }
   function edit(row?:SeriesAction) {
+    dirty = false;
     selected = row;
     draw();
     const items = data.items.map((item,i)=>({ ...item, number:i+1 })).sort((a,b)=>
@@ -111,12 +123,13 @@ export function mountActions(root: HTMLElement, board: ActionBoard, opts: Option
     if (complete) complete.onclick=()=>{status.value=row?.status==='closed'?'open':'closed';reflect();form.requestSubmit();};
   }
 
-  async function draft() {
+  async function draft(report = false) {
     root.inert=true;
     try {
       const fresh=await seriesActions(id,data.revision);
       if (!root.isConnected) return;
       if (fresh.revision!==board.revision) throw new Error('stale');
+      if (report) return reportSheet(pop,sheet,id,title,data,fresh,tr);
       rows=actionRows(data,fresh,today);
     } catch {
       if (root.isConnected) sheet(tr('请刷新待办','Refresh actions'),
@@ -129,10 +142,11 @@ export function mountActions(root: HTMLElement, board: ActionBoard, opts: Option
       <textarea class="text-input" readonly rows="12" aria-label="${tr('跟进草稿','Draft')}"></textarea>
       ${button('select',tr('选中全文','Select all'))}`);
     const text=pop.querySelector('textarea')!;
+    const selection = visibleRows(searchActions(rows,query.value,now));
     const checks=Array.from(pop.querySelectorAll<HTMLInputElement>('input'));
     const refresh=()=>{
       const [blocked,open,flagMissingOwners,overdueOnly]=checks.map(c=>c.checked);
-      text.value=actionDraft(title,rows,{blocked,open,flagMissingOwners,overdueOnly},zh)||tr('暂无可跟进的待办。','No matching open actions.');
+      text.value=actionDraft(title,selection,{blocked,open,flagMissingOwners,overdueOnly},zh)||tr('暂无可跟进的待办。','No matching open actions.');
     };
     checks.forEach(c=>c.onchange=refresh);
     pop.querySelector<HTMLButtonElement>('[data-task=select]')!.onclick=()=>text.select();
@@ -141,10 +155,10 @@ export function mountActions(root: HTMLElement, board: ActionBoard, opts: Option
   root.onclick=e=>{
     const key=(e.target as HTMLElement).closest<HTMLButtonElement>('[data-task]')?.dataset.task;
     if (key==='add') edit();
-    if (key==='draft') void draft();
-    if (key?.startsWith('filter-')) { filter=Number(key.slice(7)); draw(); }
+    if (key==='draft' || key==='report') void draft(key==='report');
+    if (key?.startsWith('filter-')) { filter=Number(key.slice(7)); applyFilters(); }
     if (key?.startsWith('pick-')) edit(rows.find(r=>r.id===key.slice(5)));
   };
-  query.oninput=draw;
+  query.oninput=applyFilters;
   edit(selected);
 }

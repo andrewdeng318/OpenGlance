@@ -114,3 +114,43 @@ Preparing another meeting in the project selects the headings by default. Unchec
 Use **Save & End**, then **Update series brief** in the saved record. Wait for current notes, review the suggested changes and approve the next brief. Until approval, newly linked notes stay out of the earlier brief. If a source is edited, removed or moved, the affected brief may need fresh approval.
 
 A series stores its membership, names, optional meeting titles and review decisions locally. Deleting a series leaves the original meetings and their notes intact. Live-only meetings cannot be linked.
+
+## Follow up with one owner
+
+For a one-on-one, search **Actions** for `owner:Sam Lee` or `负责人：李明` to match the full saved name. A plain name also searches titles. Use `M1` for actions linked to the first meeting. Select a category such as **Blocked**, then choose **Draft follow-up**. Only matching unfinished actions with verified sources are eligible. Draft options narrow that list further. Clear the search and select **All** to return to the full list. **Project report** still uses the whole approved project for the selected dates.
+
+For a deadline handoff, try `due:next-week owner:Sam Lee` or `负责人：李明 到期：下周`. You can also combine a deadline with a meeting number or title, such as `due:today M3` or `due:2027-01-08 quote`. Weeks run Monday through Sunday in local time. The filter includes unfinished work only. Use `due:tomorrow`, `due:this-week` or `due:none` to check tomorrow, the current week or missing deadlines. Chinese equivalents include `到期：今天`, `到期：明天`, `到期：本周` and `到期：未设置`. Choose **Blocked** to narrow the list and the draft to blockers.
+
+When a filter hides the selected action, the details switch to the first match. With no matches, the previous action’s controls are hidden. If you have unsaved changes, clear the filter to resume editing before picking another action. Filtering never saves the form.
+
+## Project reports
+
+Choose a series and open **Actions → Project report**. Choose today, Monday through today, or an inclusive custom date range. Meeting dates use the local time zone. Open and blocked actions also appear when their saved deadline falls in the selected range. A Friday task assigned on Monday appears in Friday’s report even without a Friday call. The citation still points to Monday. The weekly report lists the task once. Closed actions never carry forward on their due date alone. The draft cites meeting numbers and dates in the current series. Only approved notes can supply evidence. Unverified or deferred mentions stay out.
+
+**Today** and **This week** also look ahead seven calendar days. If a delivery from last week is due on Monday, Friday's draft lists it under **Due in the next 7 days** with its owner, deadline and original meeting references. The list starts tomorrow and runs in deadline order. Blocked or disputed work keeps its own section with a deadline reminder. Each delivery appears once. **Custom** turns off the lookahead, even if the selected dates stay the same.
+
+Reports ending today flag overdue actions, even when a deadline passed before the selected period. For example, Monday’s report still shows an unresolved Friday delivery with its owner, deadline, blocker if any and original meeting citation. Completing the task removes it from overdue work. Earlier reports keep their selected date boundaries.
+
+When the report includes at least two verified, undisputed tracked actions, **Tracked actions by owner** summarizes the work at the top. People with blockers appear first. Each detailed action line counts once, even if three meetings mention it. Overdue work is a subset of open or blocked work. A missing owner stays unconfirmed. Disputed actions, untracked notes and work awaiting source verification stay out of the counts. Check the dated citations in the detailed sections before copying the draft.
+
+The report shows decisions, completed commitments, blockers, next steps and disputed updates. For linked actions it shows the current saved status, owner and due date. Repeated mentions of a tracked commitment share a line. The report includes disputes marked in the approved brief. It also flags possible conflicts when same-title actions in the date range differ in status, named owner or explicit deadline. Review the cited versions before copying. A shared title can describe separate tasks. The report never merges or changes the underlying actions.
+
+If last week’s brief proposed eight pilot users and this week’s proposed twelve, choose **Mark disputed** for the two statements and approve the comparison. This week’s report groups both under one dispute number and labels the latest earlier mention **Earlier context**. Each statement keeps its own meeting date and turn references. Neither version becomes a decision. At least one approved mention must fall in the report period. The report leaves out later meetings and unrelated older disagreements.
+
+If three meetings repeat the same approved commitment with different transcript references, the report groups matching entries and puts each turn number beside its meeting and date. For example, `M2 · 2026-12-29 · T4` points to turn 4 in the second meeting. Different saved owners still appear separately under **Conflicting updates**. These references come from the recap. Check the transcript to verify what was said.
+
+Start tracking a commitment from Monday on Wednesday and it appears under **Next steps** in Wednesday’s report, even without a new meeting or deadline. Moving a blocked or completed action back to **Open** also records that local date. The draft cites the earlier approved meeting and any turn references. Editing the owner or title leaves the date intact. Older open items without a recorded date keep their existing meeting and deadline rules.
+
+If you assign a Monday commitment on Wednesday or move its deadline to next week, Wednesday's report includes the update and Monday's citation. The weekly report shows the commitment once. Clearing an owner or deadline also counts. Each field keeps only its latest local change date. Saving the same values leaves those dates alone. An earlier report omits a value changed after the report ended because the old value is unavailable. These edits alone never bring completed work forward.
+
+Mark a Monday task **Blocked** on Wednesday and Wednesday’s report shows the blocker, the recorded date, any saved reason and the Monday citation. Editing the reason keeps the original date. Reports ending before Wednesday leave the later reason out. Clearing the blocker removes its date. Reports ending today keep unresolved blockers with a recorded status date and an approved citation, even if the deadline is missing or still ahead. Clearing the blocker stops this carryover. Older blocked tasks without a recorded date still appear by meeting or deadline.
+
+Mark an action **Done** on Wednesday and it appears in Wednesday’s progress even if its approved source meeting was on Monday. The draft shows both the local date you marked it done and the original meeting citation. Editing a closed action keeps that date. Reopening clears it. Older completions with no recorded date still use their source meetings. Regenerating a historical report reflects the current actions, so keep a copy if you need a fixed record.
+
+Edit the plain text before copying. Regenerating replaces your edits. Closing discards the draft. Reports never update the approved brief, invoke a model, email anyone or publish automatically.
+
+### Save the edited report
+
+With **Project report** open, review the draft and press **⌘S** on macOS or **Ctrl+S** on Windows. Choose a new `.txt` file in a private folder. Only the text in the editor goes into the UTF-8 file, including your edits and any citations you kept. The file does not track future project changes. Manage it separately from the meeting archive.
+
+Cancel to keep editing. The app never replaces an existing file. If you change dates after editing, regenerate the report before saving. A change to the saved project or its sources while the picker is open can block saving. Keep any edits you need before reopening the report.

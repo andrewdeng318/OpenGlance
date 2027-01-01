@@ -5,6 +5,7 @@ pub(crate) mod brief;
 pub(crate) mod contacts;
 pub(crate) mod edition;
 pub(crate) mod vocabulary;
+pub(crate) mod report;
 use crate::{archive, context, review, state::AppState};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};

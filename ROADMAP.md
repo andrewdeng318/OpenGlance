@@ -28,6 +28,18 @@ Try a call with synthetic audio on a Mac. Can you record both sides without shar
 
 ## Meeting preparation and record ownership
 
+[#198](https://github.com/andrewdeng318/OpenGlance/issues/198) · [Draft a focused follow-up](docs/meeting-series.md#follow-up-with-one-owner) for one owner, meeting or filtered set of actions. [#203](https://github.com/andrewdeng318/OpenGlance/issues/203) narrows both the list and draft by deadline or missing dates. [#204](https://github.com/andrewdeng318/OpenGlance/issues/204) keeps action controls on visible results and preserves unsaved input while filtering. Project reports keep their full scope.
+
+[#206](https://github.com/andrewdeng318/OpenGlance/issues/206) · [Review work by owner](docs/meeting-series.md#project-reports) in a daily, weekly or custom report. Count each cited action line once and keep disputed work separate.
+
+[#192](https://github.com/andrewdeng318/OpenGlance/issues/192) · [See upcoming deliveries in reports](docs/meeting-series.md#project-reports). Today and This week include approved work due in the next seven days, with its owner and original citations. Custom dates keep their own scope.
+
+[#188](https://github.com/andrewdeng318/OpenGlance/issues/188) · [Report owner and deadline changes](docs/meeting-series.md#project-reports) between meetings, including cleared assignments. Keep the original meeting and turn citations.
+
+[#181](https://github.com/andrewdeng318/OpenGlance/issues/181) · [Show both sides of a reviewed dispute](docs/meeting-series.md#project-reports) in the report for the week or day it comes up. Earlier context retains the date and source of the previous statement.
+
+[#91](https://github.com/andrewdeng318/OpenGlance/issues/91) · [Local project reports](docs/meeting-series.md#project-reports) combine dated, approved evidence and current commitments in editable daily, weekly or custom drafts. [Save the edited report](docs/meeting-series.md#save-the-edited-report) as a new local text file ([#223](https://github.com/andrewdeng318/OpenGlance/issues/223)). Open and blocked actions appear on their due dates. Reports ending today also carry unresolved blockers with a status date, even without a deadline, and [overdue commitments #146](https://github.com/andrewdeng318/OpenGlance/issues/146) with their original citations. [New or reopened work #174](https://github.com/andrewdeng318/OpenGlance/issues/174), blockers and completions appear on the local day their status changed, with citations to earlier approved meetings. Repeated commitments group across transcript references. Conflicting statuses, owners and dates keep their own meeting and turn citations. Packaged verification is pending.
+
 [#88](https://github.com/andrewdeng318/OpenGlance/issues/88) · [Upcoming meeting brief](docs/meeting-series.md#prepare-from-calendar). Match project names locally with explicit choice on ambiguity, show bounded attendee display names locally, inspect dated approved decisions/commitments with verified citations, and edit or dismiss a private suggested agenda without auto-attaching, joining, recording, or uploading. Live macOS EventKit verification stays batched for release.
 
 [#44](https://github.com/andrewdeng318/OpenGlance/issues/44) · [Prepare from Calendar](docs/meeting-series.md#prepare-from-calendar) with an on-demand event picker, a checked joining link and a separate recording action.
