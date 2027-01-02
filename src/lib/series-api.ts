@@ -22,7 +22,16 @@ export interface Book {
   members: Record<string, string>;
   titles: Record<string, string>;
 }
+export interface CalendarAction {
+  keys: string[];
+  coveredSources?: Record<string, string[]>;
+  status: 'open' | 'blocked';
+  owner: string | null;
+  due: string | null;
+  reason: string | null;
+}
 export interface Edition {
+  calendarActions?: CalendarAction[];
   deferred?: Record<string, string[]>;
   version: string; text: string; labels: Record<string, Label>;
   openSources: Record<string, string[]>;
@@ -96,6 +105,8 @@ export const seriesApi = {
     invoke<Book>('meeting_series', {revision, change}),
   evidence: (seriesId: string, focusId?: string, agendaKeys?: string[]) =>
     invoke<Evidence>('series_evidence', {seriesId, focusId: focusId ?? null, agendaKeys: agendaKeys ?? null}),
+  calendar: (seriesId: string) =>
+    invoke<Evidence>('series_evidence', {seriesId, preparation: true, calendar: true}),
   preparation: (seriesId:string, focusId?:string, agendaKeys?:string[], inspect?:string) =>
     invoke<Evidence>('series_evidence', {seriesId, focusId:focusId ?? null, agendaKeys:agendaKeys ?? null,
       preparation:true, inspect:inspect ?? null}),

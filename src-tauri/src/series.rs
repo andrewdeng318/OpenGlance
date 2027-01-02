@@ -285,7 +285,16 @@ fn scoped_evidence(
     focus: Option<Uuid>,
     agenda_keys: Option<&BTreeSet<String>>,
 ) -> Result<Evidence, String> {
-    let lib = load(dir)?;
+    evidence_from_library(dir, &load(dir)?, series_id, focus, agenda_keys)
+}
+
+fn evidence_from_library(
+    dir: &Path,
+    lib: &Library,
+    series_id: Uuid,
+    focus: Option<Uuid>,
+    agenda_keys: Option<&BTreeSet<String>>,
+) -> Result<Evidence, String> {
     if !lib.series.contains_key(&series_id) {
         return Err("invalid".into());
     }
@@ -372,7 +381,7 @@ fn scoped_evidence(
         approved: None,
         previous: None,
     };
-    data.refresh_actions(&lib, series_id);
+    data.refresh_actions(lib, series_id);
     if let Some(history) = lib.briefs.get(&series_id) {
         data.approved = history.current.view(&data, focus, agenda_keys);
         if focus.is_none() && agenda_keys.is_none() {
@@ -503,6 +512,7 @@ pub async fn series_evidence(
     focus_id: Option<Uuid>,
     agenda_keys: Option<BTreeSet<String>>,
     preparation: Option<bool>,
+    calendar: Option<bool>,
     inspect: Option<Uuid>,
 ) -> Result<Evidence, String> {
     crate::require_main_window(&window)?;
@@ -511,9 +521,16 @@ pub async fn series_evidence(
         return Err("disabled".into());
     }
     tauri::async_runtime::spawn_blocking(move || {
-        let mut data = scoped_evidence(&archive::sessions_dir(&app)?, series_id, focus_id, agenda_keys.as_ref())?;
+        let dir = archive::sessions_dir(&app)?;
+        let lib = load(&dir)?;
+        let mut data = evidence_from_library(&dir, &lib, series_id, focus_id, agenda_keys.as_ref())?;
         if preparation == Some(true) || inspect.is_some() {
             edition::Edition::preparation(&mut data, inspect)?;
+            if calendar == Some(true) && inspect.is_none() && focus_id.is_none() && agenda_keys.is_none() {
+                if let Some(view) = &mut data.approved {
+                    view.include_calendar_actions(&lib, series_id);
+                }
+            }
         }
         Ok(data)
     })

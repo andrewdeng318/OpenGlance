@@ -35,6 +35,16 @@ Try a call with synthetic audio on a Mac. Can you record both sides without shar
 
 [#88](https://github.com/andrewdeng318/OpenGlance/issues/88) · [Upcoming meeting brief](docs/meeting-series.md#prepare-from-calendar). Match project names locally with explicit choice on ambiguity, show bounded attendee display names locally, inspect dated approved decisions/commitments with verified citations, and edit or dismiss a private suggested agenda without auto-attaching, joining, recording, or uploading. Live macOS EventKit verification stays batched for release.
 
+[#193](https://github.com/andrewdeng318/OpenGlance/issues/193) · [Prepare topics for this invitation](docs/meeting-series.md#prepare-from-calendar). When urgency and deadlines tie, a full owner name on the invitation can bring a commitment into the local agenda.
+
+[#187](https://github.com/andrewdeng318/OpenGlance/issues/187) · [Prepare for repeat deliveries separately](docs/meeting-series.md#prepare-from-calendar). Keep each task's owner, blocker and dated sources together. Carry only the selected mentions into the next meeting.
+
+[#182](https://github.com/andrewdeng318/OpenGlance/issues/182) · [Prepare one topic per reviewed disagreement](docs/meeting-series.md#prepare-from-calendar) when all alternatives fit in full. Keep both dated sources and leave space for blockers and overdue commitments. Clearing every suggestion defaults to **Link only**.
+
+[#177](https://github.com/andrewdeng318/OpenGlance/issues/177) · [Recognize a recurring meeting](docs/meeting-series.md#prepare-from-calendar) by a previously linked title in Calendar or manual preparation. Keep same-titled projects separate and wait for an explicit choice before showing a brief.
+
+[#153](https://github.com/andrewdeng318/OpenGlance/issues/153) · [Calendar agenda priorities](docs/meeting-series.md#prepare-from-calendar). Surface blocked and overdue work with its owner, due date and reason in the local preview. Suggest one topic per tracked task and use the latest repeated note to leave room for other work.
+
 [#44](https://github.com/andrewdeng318/OpenGlance/issues/44) · [Prepare from Calendar](docs/meeting-series.md#prepare-from-calendar) with an on-demand event picker, a checked joining link and a separate recording action.
 
 [#37](https://github.com/andrewdeng318/OpenGlance/issues/37) · [Prepare from a meeting title](docs/meeting-series.md#choose-what-the-next-meeting-needs). Confirm a suggested project, inspect dated changes and open a citation when needed.

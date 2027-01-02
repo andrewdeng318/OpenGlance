@@ -101,6 +101,46 @@ fn checked(text: Option<String>, max: usize) -> Result<Option<String>, String> {
     Ok((!text.is_empty()).then(|| text.to_owned()))
 }
 
+// The calendar needs neither the private task title nor the rest of the board.
+#[derive(Serialize)]
+pub(super) struct CalendarAction {
+    keys: Vec<String>,
+    #[serde(rename = "coveredSources", skip_serializing_if = "BTreeMap::is_empty")]
+    covered_sources: BTreeMap<String, BTreeSet<Uuid>>,
+    status: Status,
+    owner: Option<String>,
+    due: Option<NaiveDate>,
+    reason: Option<String>,
+}
+
+impl Stored {
+    pub(super) fn for_calendar(&self, open: &BTreeMap<String, Vec<Uuid>>) -> Option<CalendarAction> {
+        if self.fields.status == Status::Closed || self.sources.is_empty() {
+            return None;
+        }
+        // A later repeat can have a different owner. A missing or deferred
+        // source still invalidates the task as a whole.
+        let mut covered_sources = BTreeMap::new();
+        for (key, covered) in &self.sources {
+            let ids = open.get(key)?;
+            if covered.is_empty() || !covered.iter().all(|id| ids.contains(id)) {
+                return None;
+            }
+            if ids.len() != covered.len() {
+                covered_sources.insert(key.clone(), covered.clone());
+            }
+        }
+        Some(CalendarAction {
+            covered_sources,
+            keys: self.sources.keys().cloned().collect(),
+            status: self.fields.status.clone(),
+            owner: self.fields.owner.clone(),
+            due: self.fields.due,
+            reason: self.fields.reason.clone(),
+        })
+    }
+}
+
 // An action only closes the mentions linked when it was saved. An incomplete
 // link needs review before it can suppress any of the remaining mentions.
 pub(super) fn closed_sources(

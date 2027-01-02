@@ -3,7 +3,7 @@ import styles from '../styles/meeting.css?inline';
 import { api } from './api';
 import { esc } from './dom';
 import { ICON } from './icons';
-import { seriesApi } from './series-api';
+import { seriesApi, type Agenda, type Book } from './series-api';
 import { materialSize } from './material-selection';
 import { prepareBrief, type SeriesChoice } from './meeting-brief';
 import {
@@ -19,8 +19,7 @@ import {
   type AgendaDraftItem,
   type CalendarBriefData,
 } from './calendar-brief';
-import { projectCandidates } from './project-match';
-import type { Agenda } from './series-api';
+import { indexProjects, projectCandidates } from './project-match';
 import type { MeetingTemplate, MeetingStart, ContextPack } from './types';
 
 type Rule = Pick<MeetingTemplate,'id'|'name'|'source'|'trigger'|'sections'> & { instruction: string };
@@ -203,7 +202,7 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
   type Invitation = Awaited<ReturnType<typeof api.calendarEvents>>[number];
   let invitations: Invitation[] = [];
   let selected: Invitation | undefined;
-  let calendarProjects: Record<string, string> = {};
+  let calendarBook: ReturnType<typeof indexProjects> | null = null;
   const dismissedEvents = new Set<string>();
   let briefEvent: Invitation | undefined;
   let briefProjectId: string | null = null;
@@ -233,9 +232,9 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
       <span class="cb-local-note">${tr('仅本机','Local only')}</span>
     </div>`;
   }
-  function renderInvitations(projects: Record<string,string>) {
+  function renderInvitations() {
     const time = formatEventTime;
-    const matches = selected ? projectCandidates(selected.title,projects) : [];
+    const matches = selected && calendarBook ? projectCandidates(selected.title, calendarBook.series, calendarBook.byTitle) : [];
     const source = (item:Invitation) => esc((item.calendar || calendarTitle) + ' · #' + item.id.slice(0,6));
     const label = (item:Invitation) => item.title || tr('无标题','Untitled');
     const visible = (item:Invitation) => [item.calendar || calendarTitle, label(item), item.host,
@@ -244,7 +243,7 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
     const overlap = selected && invitations.some(item=>item!==selected && item.start<selected!.end && item.end>selected!.start);
     const dismissed = selected ? dismissedEvents.has(selected.id) : false;
     const matchSummary = matches.length === 1
-      ? `${esc(matches[0].name)} <span class="prep-tag">${esc(matchReason(matches[0].exact, tr))}</span>`
+      ? `${esc(matches[0].name)} <span class="prep-tag">${esc(matchReason(matches[0], tr))}</span>`
       : matches.length > 1
       ? `<span class="cb-warn">${tr(`匹配到 ${matches.length} 个项目，请明确选择`,`${matches.length} matching projects — choose one`)}</span>`
       : tr('请手动选择','Choose manually');
@@ -269,7 +268,7 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
       el.onclick=e=>{
         e.stopPropagation();
         selected=invitations[i];
-        renderInvitations(projects);
+        renderInvitations();
         pop.querySelector<HTMLButtonElement>('[aria-pressed=true]')?.focus();
       };
     });
@@ -311,6 +310,13 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
       result.textContent = tr('无法核对当前版本，请重新选择项目。','Cannot verify this version. Select the project again.');
     }
   }
+  function currentSelection(step: number, book: Book) {
+    if (step !== briefGen || !pop.open || !briefEvent) return false;
+    if (book.revision === calendarBook?.revision) return true;
+    calendarBook = indexProjects(book);
+    briefProjectId = null;
+    return false;
+  }
   async function selectBriefProject(projectId: string) {
     if (!briefEvent || briefProjectId === projectId) return;
     const step = ++briefGen;
@@ -324,10 +330,12 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
     renderCalendarBrief();
     if (!s.saveAnswers) return;
     try {
-      const data = await seriesApi.preparation(projectId);
-      if (step !== briefGen || !pop.open || !briefEvent) return;
+      // If a meeting moved or was removed, refresh the choices before showing any brief.
+      if (!currentSelection(step, await seriesApi.book())) return;
+      const data = await seriesApi.calendar(projectId);
+      if (!currentSelection(step, await seriesApi.book())) return;
       briefRevision = data.revision;
-      briefData = calendarBrief(data, tr);
+      briefData = calendarBrief(data, tr, new Date(), briefEvent.attendees);
       briefAgenda = createAgendaDraft(briefData);
     } catch {
       if (step !== briefGen) return;
@@ -342,7 +350,7 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
   function renderCalendarBrief() {
     if (!briefEvent) return;
     const event = briefEvent;
-    const candidates = projectCandidates(event.title, calendarProjects);
+    const candidates = calendarBook ? projectCandidates(event.title, calendarBook.series, calendarBook.byTitle) : [];
     const ambiguous = candidates.length > 1;
     const selectedCandidate = candidates.find(item => item.id === briefProjectId);
     const pillText = selectedCandidate
@@ -408,7 +416,7 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
         ? `<div class="cb-cards ${ambiguous ? 'is-multi' : ''}" role="radiogroup" aria-label="${esc(matchHeader)}">
             ${candidates.map(item => `<button type="button" class="cb-card" role="radio" aria-checked="${briefProjectId === item.id}" data-brief-project="${esc(item.id)}">
               <strong>${esc(item.name)}</strong>
-              <span class="prep-tag">${esc(matchReason(item.exact, tr))}</span>
+              <span class="prep-tag">${esc(matchReason(item, tr))}</span>
             </button>`).join('')}
           </div>`
         : `<p class="sub">${tr('可点击下方“其他项目”手动关联，或直接返回日历。','Use Other project below to choose manually, or return to Calendar.')}</p>`}
@@ -495,9 +503,8 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
       }
       invitations=events;
       selected=events.length===1 ? events[0] : undefined;
-      const book=await seriesApi.book().catch(()=>null);
-      calendarProjects = book?.series ?? {};
-      renderInvitations(calendarProjects);
+      calendarBook = await seriesApi.book().then(indexProjects).catch(()=>null);
+      renderInvitations();
     } catch (error) {
       selected=undefined; invitations=[];
       sheet(calendarTitle,`<p role="alert">${String(error)==='access'?
@@ -507,7 +514,7 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
         ${button('series',tr('手动输入标题','Enter title manually'),'link',ephemeral)}`);
     } finally { busy=false; pop.inert=false; }
   }
-  pop.addEventListener('close',()=>{invitations=[];selected=undefined;calendarProjects={};resetBriefState();});
+  pop.addEventListener('close',()=>{invitations=[];selected=undefined;calendarBook=null;resetBriefState();});
   async function pickSeries(id?: string, focusId?: string | Agenda, matchName?: string) {
     if(busy)return;
     busy=true;
@@ -519,6 +526,7 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
     const book = await seriesApi.book();
     if (!dialog.open) return;
     if (!id) {
+      const { byTitle } = indexProjects(book);
       draftTitle=series?.title ?? '';
       suggested=[];
       sheet(seriesLabel, `<p>${tr('只关联一个系列。切换系列会清空已选资料。','Choose one series. Switching clears selected materials.')}</p>
@@ -533,11 +541,11 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
       const hint=pop.querySelector<HTMLElement>('#match')!;
       input.oninput=()=>{
         draftTitle=input.value;
-        suggested=projectCandidates(draftTitle,book.series);
+        suggested=projectCandidates(draftTitle, book.series, byTitle);
         if (!suggested.length) { hint.replaceChildren(); return; }
         if (suggested.length === 1) {
           const hit = suggested[0];
-          hint.innerHTML=`<strong>${esc(hit.name)}</strong> <span class="prep-tag">${esc(matchReason(hit.exact, tr))}</span>
+          hint.innerHTML=`<strong>${esc(hit.name)}</strong> <span class="prep-tag">${esc(matchReason(hit, tr))}</span>
             <p>${tr('选择后可预览，确认前不会挂载资料。','Review the brief before attaching anything.')}</p>
             <div class="actions">${button('dismiss-match',tr('忽略','Dismiss'),'link')}
               ${button('use-match-0',tr('采用此项目','Use project'),'solid')}</div>`;
@@ -546,14 +554,14 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
         hint.innerHTML=`<strong>${esc(tr(`匹配到 ${suggested.length} 个项目，请明确选择`,`${suggested.length} matching projects — choose one`))}</strong>
           <p>${tr('为避免误关联，不会自动选择。请核对后选择要预览的项目。','Nothing is auto-selected. Choose one project to preview.')}</p>
           <div class="match-list">${suggested.map((hit, idx)=>`<div class="row">
-            <span><strong>${esc(hit.name)}</strong> <span class="prep-tag">${esc(matchReason(hit.exact, tr))}</span></span>
+            <span><strong>${esc(hit.name)}</strong> <span class="prep-tag">${esc(matchReason(hit, tr))}</span></span>
             ${button('use-match-'+idx,tr('选择','Select'),'outline')}</div>`).join('')}</div>
           <div class="actions">${button('dismiss-match',tr('忽略','Dismiss'),'link')}</div>`;
       };
       return;
     }
     if (!book.series[id] || (matchName && (book.series[id]!==matchName ||
-      !projectCandidates(draftTitle,book.series).some(c=>c.id===id)))) throw new Error('stale');
+      !projectCandidates(draftTitle, book.series, indexProjects(book).byTitle).some(c=>c.id===id)))) throw new Error('stale');
     const data = s.saveAnswers ? await seriesApi.preparation(id) : null;
     if ((await seriesApi.book()).revision !== book.revision) throw new Error('stale');
     if (!dialog.open) return;
@@ -653,13 +661,13 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
       }
       case 'back-calendar': {
         resetBriefState();
-        renderInvitations(calendarProjects);
+        renderInvitations();
         return;
       }
       case 'dismiss-brief': {
         if (briefEvent) dismissedEvents.add(briefEvent.id);
         resetBriefState();
-        renderInvitations(calendarProjects);
+        renderInvitations();
         return;
       }
       case 'brief-other': {
@@ -674,7 +682,8 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
       case 'brief-prepare': {
         if (!briefEvent || !briefProjectId || briefLoading || ephemeral) return;
         const chosenId = briefProjectId;
-        const chosenName = calendarProjects[chosenId];
+        const chosenName = calendarBook?.series[chosenId];
+        if (!chosenName) throw new Error('stale');
         const scoped = remainingAgenda(briefData, briefAgenda);
         const title = briefEvent.title;
         resetBriefState();

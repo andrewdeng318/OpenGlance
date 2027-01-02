@@ -55,10 +55,22 @@ pub(super) struct View {
     deferred: Deferred,
     pub(super) labels: BTreeMap<String, Label>,
     open_sources: BTreeMap<String, Vec<Uuid>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    calendar_actions: Vec<super::actions::CalendarAction>,
     comparisons: Comparisons,
     pub(super) text: String,
     estimated_tokens: usize,
     source_ids: Vec<Uuid>,
+}
+
+impl View {
+    pub(super) fn include_calendar_actions(&mut self, lib: &super::Library, series: Uuid) {
+        if let Some(tasks) = lib.actions.get(&series) {
+            self.calendar_actions = tasks.values()
+                .filter_map(|task| task.for_calendar(&self.open_sources))
+                .collect();
+        }
+    }
 }
 
 impl Edition {
@@ -185,15 +197,22 @@ impl Edition {
             for item in &data.items {
                 if self.labels.get(&item.key) != Some(&label)
                     || self.comparisons.get(&item.key).is_some_and(|c| c.mode == Mode::Merged)
-                    || agenda_keys.is_some_and(|keys| !keys.contains(&item.key)) {
+                    || label != Label::Open && agenda_keys.is_some_and(|keys| !keys.contains(&item.key)) {
                     continue;
                 }
+                let mut selections = 1;
                 let mentions: Vec<_> = self.mentions(item).copied().collect();
                 let sources = if label == Label::Open {
                     let closed = data.closed_sources.get(&item.key);
-                    let remaining: Vec<_> = mentions.iter().copied()
+                    let mut remaining: Vec<_> = mentions.iter().copied()
                         .filter(|id| numbers.contains_key(id) && !closed.is_some_and(|ids| ids.contains(id)))
                         .collect();
+                    // A split calendar topic selects occurrences by note key and
+                    // meeting ID. Only count matches still approved and open.
+                    if let Some(keys) = agenda_keys.filter(|keys| !keys.contains(&item.key)) {
+                        remaining.retain(|id| keys.contains(&format!("{}@{id}", item.key)));
+                        selections = remaining.len();
+                    }
                     if remaining.is_empty() {
                         continue;
                     }
@@ -220,7 +239,7 @@ impl Edition {
                     return None;
                 }
                 lines.push(format!("- {} {}", item.text, refs.join(" ")));
-                included += 1;
+                included += selections;
             }
             if !lines.is_empty() {
                 let title = if self.language == Language::Zh {
@@ -247,6 +266,7 @@ impl Edition {
             source_ids,
             deferred: self.deferred.clone(),
             open_sources,
+            calendar_actions: Vec::new(),
             labels: self.labels.clone(),
             comparisons: self.comparisons.clone(),
         })
@@ -506,8 +526,22 @@ mod tests {
             })).unwrap()).unwrap()
         };
         let view = || evidence(&root, id).unwrap().approved.unwrap();
+        let calendar = || {
+            let mut preview = view();
+            preview.include_calendar_actions(&load(&root).unwrap(), id);
+            serde_json::to_value(preview).unwrap()
+        };
         let version = approve();
         put("blocked");
+        assert!(serde_json::to_value(view()).unwrap().get("calendarActions").is_none());
+        assert_eq!(calendar()["calendarActions"], json!([{
+            "keys":[key], "status":"blocked", "owner":"Morgan",
+            "due":"2027-02-01", "reason":"Waiting for access"
+        }]));
+        let mut deferred = view();
+        deferred.open_sources.get_mut(&key).unwrap().pop();
+        deferred.include_calendar_actions(&load(&root).unwrap(), id);
+        assert!(deferred.calendar_actions.is_empty());
         assert_eq!(view().text, "## Open work and questions\n- Prepare demo [M1] [M2] [M3]");
         assert_eq!(view().version, version);
         let agenda = BTreeSet::from([key.clone()]);
@@ -529,8 +563,26 @@ mod tests {
         assert!(view().text.is_empty());
         approve();
         assert_eq!(view().open_sources[&key], [later]);
+        assert!(calendar().get("calendarActions").is_none());
         assert_eq!(view().text, "## Open work and questions\n- Prepare demo [M4]");
         assert!(scoped_evidence(&root, id, Some(first), None).is_err());
+        put("blocked");
+        let preview = calendar();
+        let linked = &preview["calendarActions"][0];
+        assert_eq!(linked["owner"], "Morgan");
+        let covered = linked["coveredSources"][&key].as_array().unwrap();
+        assert_eq!(covered.len(), 3);
+        assert!(covered.contains(&json!(first)) && !covered.contains(&json!(later)));
+        let first_only = BTreeSet::from([format!("{key}@{first}")]);
+        let choose = |keys: &BTreeSet<String>| scoped_evidence(&root, id, None, Some(keys)).map(|d| d.approved.unwrap());
+        let scoped = choose(&first_only).unwrap();
+        assert_eq!(scoped.text, "## Open work and questions\n- Prepare demo [M1]");
+        assert_eq!(scoped.open_sources[&key], [first]);
+        assert!(choose(&BTreeSet::from([format!("{key}@{}", Uuid::new_v4())])).is_err());
+        put("closed");
+        assert!(choose(&first_only).is_err());
+        let latest = choose(&BTreeSet::from([format!("{key}@{later}")])).unwrap();
+        assert_eq!(latest.text, "## Open work and questions\n- Prepare demo [M4]");
         std::fs::remove_dir_all(root).unwrap();
     }
 
