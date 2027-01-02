@@ -1,40 +1,44 @@
 import { api } from './api';
 import { exportRecap } from './notion-export';
 import { esc } from './dom';
-import { getDict } from './i18n';
+import { getDict, isMeetingHelp, meetingHelp } from './i18n';
 import type { AppSnapshot, Language, ReviewAction, ReviewScope, SavedDetail } from './types';
 
 const messages = {
   zh: {
     title: 'AI 会议纪要', make: '生成纪要', redo: '重新生成', edit: '编辑', save: '保存修改',
-    draft: '纪要转为上下文草稿', edited: '已编辑', follow: '追问这场会议', question: '例如，周五前需要确认哪些事？',
+    draft: '纪要转为上下文草稿', edited: '已编辑', follow: '追问这场会议', question: '例如，周五前需要确认哪些事？输入 /帮助 查本机指令。',
     scope: '依据', summary: '仅纪要', transcript: '仅转写', all: '转写、问答与截图观察', local: '本机', cloud: '云端',
     info: '纪要与追问仅保存在本机，不写入镜像目录。', send: '本次发送', confirm: '确认发送', replace: '将替换当前纪要，保留原始记录和追问。',
     privacy: '只发送以下文字和本次问题，不包含图片、音频或其他会议。服务商可能计费。', overwrite: '确认重新生成',
     noAuto: '云端不会自动生成纪要。每次发送前都需要确认。', wait: '正在生成纪要…', asking: '正在查阅本场会议…', saving: '正在保存修改…',
     errors: {
+      lookup: '请开启转写保存，选择包含转写的范围，再用 /发言人、/查发言、/查问题、/查问答、/查漏答、/查请求、/查承诺、/查决定、/查风险 或 /收尾 检索本场会议。/查资料 仅在会中可用。',
       config: '请先到「模型与音频」配置可用的模型并保存。', key: '请检查当前模型的 API 密钥与访问权限。',
       network: '模型连接失败，请检查服务后重试。原记录已保留。', incomplete: '模型未返回完整内容，原记录已保留。请重试。',
       stale: '会议或设置已更新，请返回列表再打开这场会议。', storage: '无法读写本地纪要。原会议仍可查看。',
       busy: '请求正在处理或模型繁忙，请稍后重试。', consent: '发送未获确认，请重新选择并确认。',
       empty: '所选范围没有可用文字，请更换范围或检查归档设置。', disabled: '已关闭「AI 问题与回答」保存，无法新增纪要或追问。',
+      interval: '请输入 1 到 30 分钟，例如 /收尾 最近5分钟。',
       invalid: '请填写内容，并检查文字长度。', large: '内容超过限制，未截断发送。请缩小范围再试。',
       cancelled: '已取消。原记录已保留。', failed: '操作未完成，原记录已保留。',
     },
   },
   en: {
     title: 'AI meeting notes', make: 'Generate notes', redo: 'Regenerate', edit: 'Edit', save: 'Save edits',
-    draft: 'Draft context from notes', edited: 'Edited', follow: 'Ask about this meeting', question: 'What do we need to confirm before Friday?',
+    draft: 'Draft context from notes', edited: 'Edited', follow: 'Ask about this meeting', question: 'What needs attention by Friday? Type /help for local searches.',
     scope: 'Use', summary: 'Notes only', transcript: 'Transcript only', all: 'Transcript, Q&A and observations', local: 'Local', cloud: 'Cloud',
     info: 'Notes and follow-ups stay in the local archive, outside the mirror folder.', send: 'Send once', confirm: 'Confirm and send', replace: 'This replaces the notes and keeps the original record and follow-ups.',
     privacy: 'Only the selected text and current question will be sent. No images, audio or other meetings. Provider charges may apply.', overwrite: 'Confirm regeneration',
     noAuto: 'Cloud generation is manual. Confirm each request before sending.', wait: 'Generating notes…', asking: 'Reviewing this meeting…', saving: 'Saving edits…',
     errors: {
+      lookup: 'Enable transcript saving and select a transcript scope to use /speakers, /recall, /questions, /replies, /unanswered, /requests, /promises, /decisions, /risks or /wrapup. Use /find during a live meeting.',
       config: 'Configure and save a model in Audio & AI first.', key: 'Check your API key and model access.',
       network: 'Model unavailable. Check the connection and retry. Your record is safe.', incomplete: 'Incomplete response. Try again. Original record retained.',
       stale: 'Meeting or settings changed. Reopen this meeting from the list.', storage: 'Cannot access local notes. The original record is still available.',
       busy: 'Request in progress or model busy. Try again later.', consent: 'Sending was not confirmed. Review your selection again.',
       empty: 'No saved text in this scope. Change the scope or check archive settings.', disabled: 'Enable saving AI questions and answers to create notes or ask follow-ups.',
+      interval: 'Use 1 to 30 minutes, for example /wrapup last:5m.',
       invalid: 'Check the text and its length.', large: 'Content exceeds the limit. Select less text. Nothing was truncated.',
       cancelled: 'Cancelled. Original record retained.', failed: 'Operation failed. Original record retained.',
     },
@@ -76,6 +80,7 @@ export class ReviewPanel {
   edit: string | null = null;
   scope: ReviewScope;
   private error = '';
+  private showHelp = false;
   private pending: { key: string; action: ReviewAction } | null = null;
   private job: { id: string; kind: ReviewAction['kind'] } | null = null;
 
@@ -103,7 +108,9 @@ export class ReviewPanel {
     if (!review || this.job) return;
     const dest = this.snapshot().llmDestination;
     this.error = '';
-    if (action.kind !== 'edit' && !confirmed && (dest.isCloud || (action.kind === 'summarize' && review.summary))) {
+    // The native review handler reserves these local commands before model selection.
+    const lookup = action.kind === 'ask' && /^[／/](?:发言人|查发言|查资料|查问题|查问答|查漏答|查请求|查承诺|查决定|查决策|查风险|收尾|(?:speakers|recall|find|questions|replies|unanswered|requests|promises|decisions|risks|wrapup)(?![a-z0-9]))/i.test(action.question.trim());
+    if (action.kind !== 'edit' && !lookup && !confirmed && (dest.isCloud || (action.kind === 'summarize' && review.summary))) {
       if (action.kind === 'summarize' && action.automatic) return;
       this.pending = { action, key: dest.key };
       this.refresh();
@@ -117,7 +124,7 @@ export class ReviewPanel {
     try {
       const result = await api.updateReview({
         sessionId: this.id, requestId: id, fingerprint: this.detail.fingerprint, revision: review.revision,
-        destinationKey: dest.key, cloudConfirmed: dest.isCloud && confirmed, action,
+        destinationKey: dest.key, cloudConfirmed: !lookup && dest.isCloud && confirmed, action,
       });
       if (result.sessionId !== this.id) throw 'stale';
       this.detail.review = result;
@@ -141,6 +148,13 @@ export class ReviewPanel {
       return;
     }
     this.error = '';
+    this.showHelp = action === 'review-ask' && isMeetingHelp(this.question);
+    if (this.showHelp) {
+      this.question = '';
+      this.refresh();
+      document.getElementById('review-question')?.focus();
+      return;
+    }
     if (action === 'review-notion' && this.detail.review?.summary && !this.pending && this.edit === null) {
       return exportRecap(this.id,this.detail.fingerprint,this.detail.review.revision,this.snapshot().settings.language==='zh');
     }
@@ -226,6 +240,7 @@ export class ReviewPanel {
       <textarea id="review-question" class="textarea" maxlength="1500" rows="2" aria-label="${esc(m.follow)}" placeholder="${esc(m.question)}" ${blocked ? 'disabled' : ''}>${esc(this.question)}</textarea>
       <div class="card-header"><span class="muted-small">${esc(dest.isCloud ? m.cloud : m.local)} · ${esc(dest.model)}</span>
         ${button('ask',d.ovSend,true,blocked)}</div>
+      ${this.showHelp && !blocked ? `<div class="meeting-text" role="status">${esc(meetingHelp(lang, false))}</div>` : ''}
       ${asking ? notice : ''}
     </section>`;
   }

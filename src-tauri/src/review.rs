@@ -167,6 +167,113 @@ fn clean(text: &str) -> String {
     redact_secrets(text.trim()).0
 }
 
+// The first section is the only one that can contain original speech. A later
+// section can quote a whole transcript inside an answer or observation.
+fn markdown_speech(raw: &str) -> impl Iterator<Item = (&str, &str, i64, &str)> {
+    let block = raw.split_once("\n## ")
+        .and_then(|(_, first)| first.strip_prefix("Transcript\n\n"))
+        .and_then(|rest| rest.split("\n## ").next())
+        .unwrap_or_default();
+    block.lines().filter_map(|line| {
+        let (channel, rest) = line.strip_prefix("- **[")?.split_once("]** (")?;
+        let (stamp, text) = rest.split_once("): ")?;
+        // Count the same timestamped rows as chapter navigation, before filtering model input.
+        let time = chrono::NaiveTime::parse_from_str(stamp.split(" · ").next()?, "%H:%M:%S").ok()?;
+        let millis = (time - chrono::NaiveTime::MIN).num_milliseconds();
+        (!text.trim().is_empty()).then_some((channel, stamp, millis, text))
+    })
+}
+
+fn saved_lookup(
+    detail: &SavedDetail, settings: &Settings, scope: Scope, question: &str,
+    query: crate::ai::lookup::Query<'_>, fingerprint: &str,
+) -> Result<Followup, String> {
+    use crate::ai::lookup::{Query, Speech, Turn, rank_speech, recent_filter};
+    let Query::Transcript(topic, kind) = query else {
+        return Err("lookup".into());
+    };
+    if scope == Scope::Summary || !settings.save_transcripts {
+        return Err("lookup".into());
+    }
+    if (kind == Speech::Any && topic.is_empty()) || topic.chars().count() > 200 || question.chars().count() > 1500 {
+        return Err("invalid".into());
+    }
+    let (topic, minutes) = recent_filter(topic)?;
+    let mut rows: Vec<_> = match detail {
+        SavedDetail::Json(rec) => rec.segments.iter().enumerate().rev()
+            .filter(|(_, turn)| !turn.text.trim().is_empty())
+            .map(|(i, turn)| {
+                let label = rec.speaker_names.get(&turn.segment_id).map(String::as_str);
+                let name = clean(label.unwrap_or(&turn.channel));
+                Turn {
+                    label, channel: &turn.channel, millis: turn.timestamp.timestamp_millis(),
+                    reference: format!("[T{}] · {name}", i + 1), text: &turn.text,
+                }
+            }).collect(),
+        SavedDetail::Markdown(raw) => {
+            let mut lines: Vec<_> = markdown_speech(raw).enumerate()
+                .map(|(i, (channel, stamp, millis, text))| {
+                    let label = stamp.split_once(" · ").map(|(_, name)| name);
+                    Turn {
+                        label, channel, millis, text,
+                        reference: format!("[T{}] · {} · {}", i + 1, clean(stamp), clean(channel)),
+                    }
+                }).collect();
+            // Markdown prints UTC clocks without dates. Unwrap midnight before
+            // comparing times, keeping the numbered source lines intact.
+            let mut day = 0;
+            let mut previous = 0;
+            for turn in &mut lines {
+                if previous - turn.millis > 12 * 60 * 60 * 1000 {
+                    day += 86_400_000;
+                }
+                previous = turn.millis;
+                turn.millis += day;
+            }
+            lines.reverse();
+            lines
+        }
+    };
+    if rows.is_empty() {
+        return Err("empty".into());
+    }
+    let zh = settings.language == Language::Zh;
+    if let Some(n) = minutes {
+        rows.sort_by_key(|turn| std::cmp::Reverse(turn.millis));
+        let cutoff = rows[0].millis - n * 60_000;
+        rows.retain(|turn| turn.millis >= cutoff);
+    }
+    let mut hits = rank_speech(topic, kind, rows.iter().cloned(), zh);
+    // Only the generated prefix can link to a turn. Quoted markers stay text.
+    for hit in &mut hits {
+        *hit = match hit.strip_prefix("[T") {
+            Some(rest) => format!("[T{}", rest.replace("[T", "［T")),
+            None => hit.replace("[T", "［T"),
+        };
+    }
+    let answer = if hits.is_empty() && minutes.is_some() {
+        if zh { "这段时间内未找到匹配发言。" } else { "No matching speech in this interval." }.into()
+    } else if hits.is_empty() {
+        if zh { "本场已保存的转写中未找到匹配发言。" } else { "No match in this saved transcript." }.into()
+    } else if let Some(note) = kind.notice(zh) {
+        format!("{note}\n\n{}", hits.join("\n\n"))
+    } else {
+        hits.join("\n\n")
+    };
+    let answer = match minutes {
+        Some(n) if zh => format!("截至最后一条发言的 {n} 分钟\n\n{answer}"),
+        Some(n) => format!("Final {n} min ending at the last spoken turn\n\n{answer}"),
+        None => answer,
+    };
+    Ok(Followup {
+        question: clean(question),
+        answer,
+        scope: Scope::Transcript,
+        source_fingerprint: Some(fingerprint.to_owned()),
+        model: if zh { "本机检索" } else { "Local search" }.into(),
+    })
+}
+
 fn source(
     detail: &SavedDetail,
     review: &Review,
@@ -193,6 +300,8 @@ fn source(
                 if scope == Scope::All && s.save_answers {
                     for a in &rec.answers {
                         if a.status == AiRequestStatus::Completed
+                            // Quoted turns already have their own references in the transcript.
+                            && !a.quotes_transcript
                             && a.snapshot_id.is_none()
                             && !a.content.trim().is_empty()
                         {
@@ -213,19 +322,9 @@ fn source(
                 lines.extend(events.into_iter().map(|(_, row)| row));
             }
             SavedDetail::Markdown(raw) if s.save_transcripts => {
-                // Only the transcript section has a stable, metadata-free boundary.
-                if let Some((_, first_section)) = raw.split_once("\n## ")
-                    && let Some(rest) = first_section.strip_prefix("Transcript\n\n")
-                {
-                    let block = rest.split("\n## ").next().unwrap_or_default();
-                    for line in block.lines() {
-                        if (line.starts_with("- **[microphone]** (")
-                            || line.starts_with("- **[system_audio]** ("))
-                            && let Some((_, text)) = line.split_once("): ")
-                            && !text.trim().is_empty()
-                        {
-                            lines.push(json!({"speech": clean(text)}));
-                        }
+                for (index, (channel, _, _, text)) in markdown_speech(raw).enumerate() {
+                    if matches!(channel, "microphone" | "system_audio") {
+                        lines.push(json!({"ref":format!("T{}", index + 1), "speech": clean(text)}));
                     }
                 }
             }
@@ -548,6 +647,15 @@ async fn run(
         review.edited = true;
         return store(dir, req, review);
     }
+    if let Action::Ask { scope, question } = &req.action
+        && let Some(query) = crate::ai::lookup::topic(question.trim())
+    {
+        review.followups.push(saved_lookup(&detail, &settings, *scope, question, query, &req.fingerprint)?);
+        if job.is_cancelled() {
+            return Err("cancelled".into());
+        }
+        return store(dir, req, review);
+    }
     let plan = prepare(req, &detail, &review, &settings)?;
     drop(lock);
 
@@ -626,8 +734,7 @@ async fn run(
     match &req.action {
         Action::Summarize { .. } => {
             review.summary_fingerprint = Some(req.fingerprint.clone());
-            review.source_fingerprint = (settings.save_transcripts && matches!(detail, SavedDetail::Json(_)))
-                .then(|| req.fingerprint.clone());
+            review.source_fingerprint = settings.save_transcripts.then(|| req.fingerprint.clone());
             review.summary = output;
             review.model = model;
             review.edited = false;
@@ -635,7 +742,7 @@ async fn run(
         Action::Ask { scope, question } => review.followups.push(Followup {
             scope: *scope,
             source_fingerprint: (settings.save_transcripts && *scope != Scope::Summary
-                && matches!(detail, SavedDetail::Json(_))).then(|| req.fingerprint.clone()),
+                && output.contains("[T")).then(|| req.fingerprint.clone()),
             question: clean(question),
             answer: if followup_task(question) == FollowupTask::Email {
                 let label = if settings.language == Language::Zh { "邮件草稿 · 未发送" } else { "Email draft · Not sent" };
@@ -1024,9 +1131,275 @@ mod tests {
         assert!(source(&detail, &review, Scope::Transcript, &s).is_err());
     }
 
+    #[tokio::test]
+    async fn recent_speech_keeps_original_numbers_across_midnight_in_both_formats() {
+        let dir = directory();
+        for json in [true, false] {
+            let mut rec = meeting("We decided to delay the pilot.");
+            let midnight = chrono::DateTime::parse_from_rfc3339("2026-01-03T00:00:00Z").unwrap().to_utc();
+            rec.started_at = midnight - chrono::Duration::minutes(10);
+            rec.segments[0].timestamp = rec.started_at;
+            for (sec, text) in [(-60, "We agreed to run a pilot."), (90, "I will send a pilot budget.")] {
+                let mut turn = rec.segments[0].clone();
+                turn.segment_id = Uuid::new_v4().to_string();
+                turn.timestamp = midnight + chrono::Duration::seconds(sec);
+                turn.text = text.into();
+                rec.speaker_names.insert(turn.segment_id.clone(), "Sam".into());
+                rec.segments.push(turn);
+            }
+            let s = Settings {
+                export_json: json, export_markdown: !json, model_mode: ModelMode::Cloud,
+                language: Language::En, ..Settings::default()
+            };
+            archive::persist_session_in_dir(&dir, &rec, &s, &Default::default());
+            let mut req = request(&rec.session_id, &s);
+            req.fingerprint = open(&dir, &rec.session_id).unwrap().fingerprint;
+            req.destination_key = "unconfigured".into();
+            req.action = Action::Ask { scope: Scope::Transcript, question: "/收尾 最近5分钟".into() };
+            let state = AppState::new(s);
+            let result = run(&dir, &state, &req, &CancelHandle::new()).await.unwrap();
+            let answer = &result.followups.last().unwrap().answer;
+            assert!(answer.contains("Final 5 min") && answer.contains("[T2]") && answer.contains("[T3]"), "{answer}");
+            assert!(!answer.contains("[T1]") && !answer.contains("delay"));
+            req.revision = result.revision.clone();
+            req.action = Action::Ask { scope: Scope::All, question: "/recall last:1m @Sam: pilot".into() };
+            let result = run(&dir, &state, &req, &CancelHandle::new()).await.unwrap();
+            let hit = &result.followups.last().unwrap().answer;
+            assert!(hit.contains("[T3]") && !hit.contains("[T2]"), "{hit}");
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn request_response_cites_the_reply_in_both_saved_formats() {
+        let dir = directory();
+        for json in [true, false] {
+            let mut rec = meeting("请发一下报价单。");
+            rec.speaker_names.insert(rec.segments[0].segment_id.clone(), "Sam".into());
+            let mut reply = rec.segments[0].clone();
+            reply.segment_id = Uuid::new_v4().to_string();
+            reply.timestamp += chrono::Duration::seconds(3);
+            reply.text = if json { "我明天发。" } else { "这件事我没法接。" }.into();
+            rec.speaker_names.insert(reply.segment_id.clone(), "Lee".into());
+            rec.segments.push(reply);
+            let s = Settings { export_json: json, export_markdown: !json, ..Settings::default() };
+            archive::persist_session_in_dir(&dir, &rec, &s, &Default::default());
+            let mut req = request(&rec.session_id, &s);
+            req.fingerprint = open(&dir, &rec.session_id).unwrap().fingerprint;
+            req.action = Action::Ask { scope: Scope::Transcript, question: "/查请求 @Sam：报价".into() };
+            let result = run(&dir, &AppState::new(s), &req, &CancelHandle::new()).await.unwrap();
+            let answer = &result.followups.last().unwrap().answer;
+            for (i, name) in ["Sam", "Lee"].iter().enumerate() {
+                let prefix = format!("[T{}]", i + 1);
+                assert!(answer.split("\n\n").any(|quote| quote.starts_with(&prefix)
+                    && quote.contains(name) && quote.ends_with(&rec.segments[i].text)), "{answer}");
+            }
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn split_question_lookup_keeps_each_saved_source() {
+        let dir = directory();
+        for (json, split) in [(true, false), (false, false), (true, true), (false, true)] {
+            let mut rec = meeting("什么时候");
+            let start = chrono::DateTime::from_timestamp(1_800_001_800, 0).unwrap();
+            rec.segments[0].timestamp = start;
+            rec.speaker_names.insert(rec.segments[0].segment_id.clone(), "Sam".into());
+            let parts: &[(&str, &str)] = if split {
+                &[("Sam", "可以开始"), ("Sam", "试点？"), ("Lee", "周五")]
+            } else {
+                &[("Sam", "可以开始试点？"), ("Lee", "周五")]
+            };
+            for (i, &(name, text)) in parts.iter().enumerate() {
+                let mut turn = rec.segments[0].clone();
+                turn.segment_id = Uuid::new_v4().to_string();
+                turn.timestamp = start + chrono::Duration::seconds((i + 1) as i64 * 2);
+                turn.text = text.into();
+                rec.speaker_names.insert(turn.segment_id.clone(), name.into());
+                rec.segments.push(turn);
+            }
+            let s = Settings { export_json: json, export_markdown: !json, ..Settings::default() };
+            archive::persist_session_in_dir(&dir, &rec, &s, &Default::default());
+            let mut req = request(&rec.session_id, &s);
+            req.fingerprint = open(&dir, &rec.session_id).unwrap().fingerprint;
+            req.action = Action::Ask { scope: Scope::Transcript, question: "/发言人 试点".into() };
+            let report = run(&dir, &AppState::new(s.clone()), &req, &CancelHandle::new()).await.unwrap();
+            let answer = &report.followups.last().unwrap().answer;
+            assert!(answer.contains("[T") && answer.contains("Sam") && answer.contains("100.0%"), "{answer}");
+            assert!(answer.contains("Questions: 1 · Possibly unanswered: 0") || answer.contains("提问 1 · 可能漏答 0"), "{answer}");
+            req.revision = report.revision;
+            req.action = Action::Ask { scope: Scope::Transcript, question: "/查问答 @Sam：试点".into() };
+            let result = run(&dir, &AppState::new(s), &req, &CancelHandle::new()).await.unwrap();
+            let answer = &result.followups.last().unwrap().answer;
+            let quotes: Vec<_> = answer.split("\n\n").filter(|s| s.starts_with("[T")).collect();
+            assert_eq!(quotes.len(), parts.len() + 1, "{answer}");
+            for (i, text) in std::iter::once("什么时候").chain(parts.iter().map(|p| p.1)).enumerate() {
+                assert!(quotes[i].starts_with(&format!("[T{}]", i + 1)) && quotes[i].ends_with(text));
+            }
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn local_recall_uses_one_saved_transcript_without_a_destination_or_consent() {
+        let dir = directory();
+        for json in [true, false] {
+            let mut rec = meeting("When will we launch?");
+            let mut turn = rec.segments[0].clone();
+            turn.segment_id = Uuid::new_v4().to_string();
+            turn.text = "Pilot budget approved [T1]".into();
+            rec.speaker_names.insert(turn.segment_id.clone(), "Sam".into());
+            let clock = turn.timestamp.format("%H:%M:%S").to_string();
+            let mut offer = turn.clone();
+            offer.segment_id = Uuid::new_v4().to_string();
+            offer.text = "我来整理试点反馈。".into();
+            rec.speaker_names.insert(offer.segment_id.clone(), "Sam".into());
+            rec.segments.push(turn);
+            rec.segments.push(offer);
+            let mut agreement = rec.segments[0].clone();
+            agreement.segment_id = Uuid::new_v4().to_string();
+            agreement.text = "我们决定周五上线。".into();
+            rec.speaker_names.insert(agreement.segment_id.clone(), "Sam".into());
+            rec.segments.push(agreement);
+            for text in ["试点预算是多少？", "稍等。", "试点预算定为五万元。[T1]", "上线排期太紧，担心来不及。", "请周五前发给我报价单。"] {
+                let mut turn = rec.segments[0].clone();
+                turn.segment_id = Uuid::new_v4().to_string();
+                turn.text = text.into();
+                rec.segments.push(turn);
+            }
+            let s = Settings {
+                export_json: json, export_markdown: !json, model_mode: ModelMode::Hybrid,
+                ..Settings::default()
+            };
+            archive::persist_session_in_dir(&dir, &rec, &s, &Default::default());
+            let mut req = request(&rec.session_id, &s);
+            req.fingerprint = open(&dir, &rec.session_id).unwrap().fingerprint;
+            req.destination_key = "unconfigured".into();
+            let ask = |scope, question: &str| Action::Ask { scope, question: question.into() };
+            req.action = ask(Scope::All, "/recall pilot budget");
+            let state = AppState::new(s);
+            let result = run(&dir, &state, &req, &CancelHandle::new()).await.unwrap();
+            let reopened = open(&dir, &rec.session_id).unwrap().review.unwrap();
+            let hit = &reopened.followups[0];
+            assert!(hit.scope == Scope::Transcript && hit.answer.contains("Pilot budget approved"));
+            assert!(!hit.answer.contains("[T1]"));
+            assert!(hit.answer.contains("Sam"));
+            assert_eq!(hit.source_fingerprint.as_ref(), Some(&req.fingerprint));
+            assert!(hit.answer.starts_with("[T2]"));
+            if !json {
+                assert!(hit.answer.contains(&clock));
+            }
+            req.revision = result.revision;
+            req.action = ask(Scope::Transcript, "/查发言 @Sam：预算");
+            let by_name = run(&dir, &state, &req, &CancelHandle::new()).await.unwrap();
+            let quote = &by_name.followups.last().unwrap().answer;
+            assert!(quote.starts_with("[T2]") && quote.contains("Pilot budget approved"));
+            assert!(!quote.contains("When will we launch?") && !quote.contains("[T1]"));
+            req.revision = by_name.revision;
+            req.action = ask(Scope::Transcript, "/recall @Samantha: budget");
+            let absent = run(&dir, &state, &req, &CancelHandle::new()).await.unwrap();
+            assert!(!absent.followups.last().unwrap().answer.contains("Pilot"));
+            req.revision = absent.revision;
+            req.action = ask(Scope::Transcript, "/查问题");
+            let questions = run(&dir, &state, &req, &CancelHandle::new()).await.unwrap();
+            let quote = &questions.followups.last().unwrap().answer;
+            assert!(quote.contains("[T1]") && quote.contains("When will we launch?"));
+            assert!(quote.contains("[T5]") && quote.contains("试点预算是多少"));
+            assert!(!quote.contains("approved"));
+            req.revision = questions.revision;
+            req.action = ask(Scope::Transcript, "/unanswered");
+            let pending = run(&dir, &state, &req, &CancelHandle::new()).await.unwrap();
+            let quote = &pending.followups.last().unwrap().answer;
+            assert!(quote.contains("[T1]") && quote.contains("When will we launch?"));
+            assert!(!quote.contains("[T5]") && !quote.contains("试点预算"));
+            req.revision = pending.revision;
+            req.action = ask(Scope::All, "/replies budget");
+            let pairs = run(&dir, &state, &req, &CancelHandle::new()).await.unwrap();
+            let hit = pairs.followups.last().unwrap();
+            assert!(hit.scope == Scope::Transcript && hit.answer.contains("[T5]"));
+            assert!(hit.answer.contains("[T7]") && hit.answer.contains("五万元"));
+            assert!(!hit.answer.contains("[T6]") && !hit.answer.contains("[T1]"));
+            req.revision = pairs.revision;
+            req.action = ask(Scope::All, "/promises @Sam: pilot");
+            let offers = run(&dir, &state, &req, &CancelHandle::new()).await.unwrap();
+            let hit = offers.followups.last().unwrap();
+            assert!(hit.scope == Scope::Transcript && hit.answer.contains("[T3]"));
+            assert!(hit.answer.contains("我来整理试点反馈") && !hit.answer.contains("approved"));
+            req.revision = offers.revision;
+            req.action = ask(Scope::Transcript, "/decisions @Sam: 上线");
+            let decisions = run(&dir, &state, &req, &CancelHandle::new()).await.unwrap();
+            let hit = decisions.followups.last().unwrap();
+            assert!(hit.scope == Scope::Transcript && hit.answer.contains("[T4]"));
+            assert!(hit.answer.contains("我们决定周五上线") && !hit.answer.contains("我来整理"));
+            req.revision = decisions.revision;
+            req.action = ask(Scope::All, "/risks 上线");
+            let risks = run(&dir, &state, &req, &CancelHandle::new()).await.unwrap();
+            let hit = risks.followups.last().unwrap();
+            assert!(hit.scope == Scope::Transcript && hit.answer.contains("[T8]"));
+            assert!(hit.answer.contains("担心来不及") && !hit.answer.contains("[T4]"));
+            req.revision = risks.revision;
+            req.action = ask(Scope::All, "/查请求 报价");
+            let requests = run(&dir, &state, &req, &CancelHandle::new()).await.unwrap();
+            let hit = requests.followups.last().unwrap();
+            assert!(hit.scope == Scope::Transcript && hit.answer.contains("[T9]"));
+            assert!(hit.answer.contains("发给我报价单") && !hit.answer.contains("整理试点"));
+            req.revision = requests.revision;
+            req.action = ask(Scope::All, "/收尾");
+            let wrap = run(&dir, &state, &req, &CancelHandle::new()).await.unwrap();
+            let hit = wrap.followups.last().unwrap();
+            assert!(hit.scope == Scope::Transcript && hit.answer.contains("[T4]"));
+            assert!(hit.answer.contains("[T3]") && hit.answer.contains("[T1]"));
+            assert!(!hit.answer.contains("[T5]") && !hit.answer.contains("approved"));
+            assert!(hit.answer.contains("[T8]") && hit.answer.contains("担心来不及"));
+            assert!(hit.answer.contains("[T9]") && hit.answer.contains("发给我报价单"));
+            req.revision = wrap.revision;
+            req.action = ask(Scope::Transcript, "/发言人");
+            let speakers = run(&dir, &state, &req, &CancelHandle::new()).await.unwrap();
+            let hit = speakers.followups.last().unwrap();
+            assert!(hit.scope == Scope::Transcript && hit.answer.contains("Sam"));
+            assert!(hit.answer.contains("[T4]") && hit.answer.contains("我们决定周五上线"));
+            assert!(!hit.answer.contains("[T3]") && !hit.answer.contains("When will we launch?"));
+            req.revision = speakers.revision;
+            for (scope, text) in [(Scope::Summary, "/recall pilot"), (Scope::All, "/find pilot"),
+                (Scope::Summary, "/questions"), (Scope::Summary, "/查漏答"), (Scope::Summary, "/查承诺"), (Scope::Summary, "/requests"), (Scope::Summary, "/查决定"),
+                (Scope::Summary, "/speakers"), (Scope::Summary, "/wrapup"), (Scope::Summary, "/查问答"), (Scope::Summary, "/查风险")] {
+                req.action = ask(scope, text);
+                assert_eq!(run(&dir, &state, &req, &CancelHandle::new()).await.err().as_deref(), Some("lookup"));
+            }
+            req.action = ask(Scope::Transcript, "／查发言：volcano");
+            let missing = run(&dir, &state, &req, &CancelHandle::new()).await.unwrap();
+            assert!(!missing.followups.last().unwrap().answer.contains("Pilot"));
+            req.revision = missing.revision;
+            state.inner.lock().await.settings.save_transcripts = false;
+            assert_eq!(run(&dir, &state, &req, &CancelHandle::new()).await.err().as_deref(), Some("lookup"));
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn confirmed_names_are_stable_across_reads_and_renames_invalidate_the_source() {
+        let mut record = meeting("Pilot approved.");
+        record.segments.clear();
+        for index in 0..6 {
+            let mut turn = meeting("Pilot approved.").segments.remove(0);
+            turn.segment_id = format!("turn-{index}");
+            record.speaker_names.insert(turn.segment_id.clone(), format!("Speaker {index}"));
+            record.segments.push(turn);
+        }
+        let detail = SavedDetail::Json(record.clone());
+        let saved = serde_json::to_string(&record).unwrap();
+        let reopened = serde_json::from_str(&saved).unwrap();
+        let first = fingerprint(&detail).unwrap();
+        assert_eq!(first, fingerprint(&SavedDetail::Json(reopened)).unwrap());
+        assert!(saved.find("turn-0").unwrap() < saved.find("turn-5").unwrap());
+        record.speaker_names.insert("turn-2".into(), "Renamed".into());
+        assert_ne!(first, fingerprint(&SavedDetail::Json(record)).unwrap());
+    }
+
     #[test]
     fn markdown_excludes_metadata_snapshot_files_and_answers() {
-        let detail=SavedDetail::Markdown("# OpenGlance Session secret-id\n## Transcript\n\n- **[system_audio]** (01:00:15 · Speaker 2): test content\n\n## Snapshots\n\n- Image: hidden.png\n\n## Answers\n\nprivate".into());
+        let detail=SavedDetail::Markdown("# OpenGlance Session secret-id\n## Transcript\n\n- **[import]** (01:00:13): local only\n- **[microphone]** (invalid): invalid\n- **[system_audio]** (01:00:15 · Speaker 2): test content\n\n## Snapshots\n\n- Image: hidden.png\n\n## Answers\n\nprivate".into());
         assert_eq!(
             source(
                 &detail,
@@ -1035,7 +1408,7 @@ mod tests {
                 &Settings::default()
             )
             .unwrap(),
-            json!([{"speech":"test content"}])
+            json!([{"ref":"T2","speech":"test content"}])
         );
     }
 

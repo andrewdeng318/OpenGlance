@@ -364,6 +364,8 @@ pub struct AnswerRecord {
     pub status: AiRequestStatus,
     pub error: Option<String>,
     pub pinned: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub quotes_transcript: bool,
     #[serde(default)]
     pub context_pack_title: Option<String>,
     #[serde(default)]
@@ -515,6 +517,14 @@ pub struct MountedContext {
     pub cloud_consent_destination: Option<String>,
 }
 
+// A review compares serialized records across reads. HashMap iteration order can change.
+fn ordered_speakers<S: serde::Serializer>(
+    names: &HashMap<String, String>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    names.iter().collect::<std::collections::BTreeMap<_, _>>().serialize(serializer)
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionRecord {
@@ -523,7 +533,7 @@ pub struct SessionRecord {
     // Preserve raw speech only when the live glossary changed a displayed segment.
     #[serde(skip)]
     pub original_speech: HashMap<String, String>,
-    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    #[serde(default, skip_serializing_if = "HashMap::is_empty", serialize_with = "ordered_speakers")]
     pub speaker_names: HashMap<String, String>,
     #[serde(skip)]
     pub live_speakers: crate::speakers::Live,

@@ -25,6 +25,44 @@ Try a call with synthetic audio on a Mac. Can you record both sides without shar
 
 [#86](https://github.com/andrewdeng318/OpenGlance/issues/86) · [Keep speaker labels through one meeting](docs/guide.md#live-speakers) on macOS 14 or later. Provisional numbers stay out of the archive until confirmed, and macOS 13 or a missing local model keeps the normal transcript. [#43](https://github.com/andrewdeng318/OpenGlance/issues/43) covers review on a shared input.
 
+[#180](https://github.com/andrewdeng318/OpenGlance/issues/180) · [Find who spoke about a topic](docs/live-catch-up.md#find-who-spoke-about-a-topic) in the current call or [one saved transcript](docs/guide.md#search-this-transcript). Group matching turns by confirmed label and check a recent quote for each. [#211](https://github.com/andrewdeng318/OpenGlance/issues/211) includes turn shares, question counts and a citation for the latest possible missed reply per speaker.
+
+[#194](https://github.com/andrewdeng318/OpenGlance/issues/194) · [Find local commands](docs/live-catch-up.md#find-local-commands) with `/help` or `/帮助` in a live, paused or saved meeting. Read examples without sending or saving a question.
+
+[#191](https://github.com/andrewdeng318/OpenGlance/issues/191) · [Catch up locally](docs/live-catch-up.md#catch-up-locally) on the last few minutes of a call or [review the closing discussion](docs/guide.md#search-this-transcript) in a saved meeting. Use `/wrapup last:5m` for time-stamped quotes without a model.
+
+[#196](https://github.com/andrewdeng318/OpenGlance/issues/196) · [Check the response to a request](docs/live-catch-up.md#find-follow-up-requests) with separate citations during a meeting or in a saved transcript. A direct refusal can answer a question without assigning work.
+
+[#189](https://github.com/andrewdeng318/OpenGlance/issues/189) · [Find spoken follow-up requests](docs/live-catch-up.md#find-follow-up-requests) by speaker or topic during a call or [in a saved transcript](docs/guide.md#search-this-transcript). Keep them separate from offers to do the work.
+
+[#176](https://github.com/andrewdeng318/OpenGlance/issues/176) · [Find risks and objections](docs/live-catch-up.md#find-risks-and-objections) in a live or [saved meeting](docs/guide.md#search-this-transcript). Use `/risks` to check a customer concern by speaker and topic even after a hint expires.
+
+[#167](https://github.com/andrewdeng318/OpenGlance/issues/167) · [Wrap up a call](docs/live-catch-up.md#wrap-up-a-call) or [check a saved meeting](docs/guide.md#search-this-transcript) with `/wrapup`. Review cited decisions, offers, risks and possibly unanswered questions together on this device.
+
+[#160](https://github.com/andrewdeng318/OpenGlance/issues/160) · [Check spoken decisions](docs/live-catch-up.md#check-spoken-decisions) in the current call or [a saved transcript](docs/guide.md#search-this-transcript). Use `/decisions` to check possible agreements by speaker or topic against the original words.
+
+[#157](https://github.com/andrewdeng318/OpenGlance/issues/157) · [Check spoken commitments](docs/live-catch-up.md#check-spoken-commitments) by topic or confirmed speaker in the current call or [a saved meeting](docs/guide.md#search-this-transcript). Use `/promises` to verify the original words locally before creating tasks. [Open actions #172](https://github.com/andrewdeng318/OpenGlance/issues/172) includes these offers from the last five minutes alongside spoken task cues.
+
+[#173](https://github.com/andrewdeng318/OpenGlance/issues/173) · [Find a question and its reply](docs/live-catch-up.md#find-a-question-and-its-reply) in a live or [saved meeting](docs/guide.md#search-this-transcript). Use `/replies` to check both sources, even across two brief pauses.
+
+[#185](https://github.com/andrewdeng318/OpenGlance/issues/185) · [Find a question split across captions](docs/live-catch-up.md#find-a-question-and-its-reply) in a call or [saved transcript](docs/guide.md#search-this-transcript). Check the original sources and the reply. [#202](https://github.com/andrewdeng318/OpenGlance/issues/202) also matches a topic between two pauses and keeps three separate citations. The same reply clears the opt-in question hint.
+
+[#162](https://github.com/andrewdeng318/OpenGlance/issues/162) · [Check for missed questions](docs/live-catch-up.md#check-for-missed-questions) with `/unanswered` in a live or [saved meeting](docs/guide.md#search-this-transcript). The same reply check also filters opt-in question hints. Use `/questions` for the unfiltered search.
+
+[#155](https://github.com/andrewdeng318/OpenGlance/issues/155) · [Review earlier questions](docs/live-catch-up.md#review-earlier-questions) during the call or in [one saved transcript](docs/guide.md#search-this-transcript). Use `/questions` alone or narrow by speaker and topic. Check the original turns to see which questions still need an answer.
+
+[#150](https://github.com/andrewdeng318/OpenGlance/issues/150) · Filter [live](docs/live-catch-up.md#find-an-earlier-statement) and [saved](docs/guide.md#search-this-transcript) transcript searches by a confirmed speaker label. Review their last three statements or narrow by topic while keeping original references.
+
+[#158](https://github.com/andrewdeng318/OpenGlance/issues/158) · Keep [saved meeting reviews](docs/guide.md#meeting-review) stable across reads when multiple turns have confirmed speaker labels. Changed labels still invalidate the source.
+
+[#141](https://github.com/andrewdeng318/OpenGlance/issues/141) · [Find an earlier statement](docs/live-catch-up.md#find-an-earlier-statement) with `/recall`. Compare matching turns with their offsets and confirmed speaker names or channels, using only the current call. [Search the saved transcript #144](docs/guide.md#search-this-transcript) from the same meeting’s review without sending text to a model. [#145](https://github.com/andrewdeng318/OpenGlance/issues/145) adds original turn numbers to Markdown search results, recaps and transcript-based answers.
+
+[#140](https://github.com/andrewdeng318/OpenGlance/issues/140) · [Search attached materials during a call](docs/live-catch-up.md#search-attached-materials) with `/find`. Compare up to three local excerpts with their titles and line numbers, even when the transcript is off.
+
+[#152](https://github.com/andrewdeng318/OpenGlance/issues/152) · [Match bilingual hints](docs/live-catch-up.md#opt-in-proactive-hints) about pilots, launches and budgets to an attached decision or open question with the original quotes in each language.
+
+[#133](https://github.com/andrewdeng318/OpenGlance/issues/133) · [Match a follow-up to the conversation](docs/live-catch-up.md#match-a-follow-up-to-the-conversation) using the latest included caption and a locally matched excerpt with its attached title and line number. Common topics match across English and Chinese.
+
 [#38](https://github.com/andrewdeng318/OpenGlance/issues/38) · [Use the in-call shortcuts](docs/live-catch-up.md) for a five-minute recap, a suggested question or open actions with separate call and project excerpts.
 
 [#87](https://github.com/andrewdeng318/OpenGlance/issues/87) · [Opt-in live hints](docs/live-catch-up.md#opt-in-proactive-hints) for possible contradictions against approved decision lines, objections and open questions. Off by default per meeting, local rule matching only, with dismiss, 5-minute snooze, disable, and immediate clear on scope or transcript changes. Never calls a model, speaks, posts, or modifies the brief.

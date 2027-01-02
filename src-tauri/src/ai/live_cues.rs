@@ -1,6 +1,6 @@
 //! Short local excerpts for the overlay. No archive, inference or outbound requests.
 use super::QuestionScope;
-use crate::state::{RuntimeInner, SessionPhase};
+use crate::state::{MountedContext, RuntimeInner, SessionPhase};
 use chrono::{DateTime, Duration, Utc};
 use std::collections::{BTreeSet, HashSet};
 
@@ -32,7 +32,7 @@ pub(crate) struct Suggestion {
     uncertain: bool,
 }
 
-fn clip(text: &str) -> String {
+pub(super) fn clip(text: &str) -> String {
     let clean = crate::context::redact_secrets(text.trim()).0;
     match clean.char_indices().nth(220) {
         Some((end, _)) => format!("{}…", &clean[..end]),
@@ -67,6 +67,25 @@ fn action(text: &str) -> bool {
     .any(|term| text.contains(term))
 }
 
+// Spoken offers and task cues are candidates only. Attached checklists use
+// their own status and heading rules, even when a line is phrased as a question.
+fn spoken_action(text: &str) -> bool {
+    if closed(text) {
+        return false;
+    }
+    if !action(text) {
+        return super::lookup::promise(text);
+    }
+    let lower = text.to_ascii_lowercase().replace('’', "'");
+    !super::should_auto_answer(text)
+        && ![
+            "will not ", "won't ", "don't need to ", "do not need to ", "no need to ",
+            "不需要", "无需", "不用", "不负责", "不会负责", "不会跟进", "不再跟进",
+        ]
+        .iter()
+        .any(|term| lower.contains(term))
+}
+
 fn closed(text: &str) -> bool {
     let text = text.to_lowercase();
     if ["[x]", "已完成", "已取消", "不再需要"]
@@ -96,28 +115,176 @@ fn closed(text: &str) -> bool {
     false
 }
 
-fn project_rows(out: &mut Vec<Cue>, title: &str, body: &str, series: bool, tasks: bool) {
+fn project_lines(body: &str, series: bool, tasks: bool) -> impl Iterator<Item = (usize, &str)> {
     let mut open = false;
-    for line in body.lines().map(str::trim) {
+    body.lines().enumerate().filter_map(move |(index, raw)| {
+        let line = raw.trim();
         if line.starts_with('#') {
-            open = matches!(line, "## Open work and questions" | "## 待办与待确认问题");
-            continue;
+            open = is_open_heading(line);
+            return None;
         }
         if line.is_empty() || (!series && closed(line)) || (series && !line.starts_with("- ")) {
-            continue;
+            return None;
         }
         if tasks && !(if series { open } else { action(line) }) {
-            continue;
+            return None;
         }
-        out.push(Cue {
-            project: true,
-            reference: clip(title),
-            quote: clip(line),
-        });
-        if out.len() == 3 || !tasks {
-            break;
+        Some((index + 1, line))
+    })
+}
+
+static GROUPS: std::sync::LazyLock<Vec<Vec<&str>>> = std::sync::LazyLock::new(|| {
+    serde_json::from_str(include_str!("../../../src/lib/evidence-concepts.json"))
+        .expect("valid built-in meeting vocabulary")
+});
+
+struct ExcerptTerms {
+    words: BTreeSet<String>,
+    concepts: BTreeSet<usize>,
+}
+
+impl ExcerptTerms {
+    fn from_text(text: &str) -> Self {
+        let words = topic_terms(text);
+        let lower = text.to_ascii_lowercase();
+        let matches = |term: &&str| {
+            if !term.is_ascii() {
+                return text.contains(*term);
+            }
+            if term.bytes().all(|b| b.is_ascii_alphanumeric()) {
+                return words.contains(*term);
+            }
+            lower.match_indices(*term).any(|(i, _)| {
+                let word = |c: char| c.is_ascii_alphanumeric();
+                !lower[..i].ends_with(word) && !lower[i + term.len()..].starts_with(word)
+            })
+        };
+        let concepts = GROUPS.iter().enumerate()
+            .filter_map(|(i, group)| group.iter().any(matches).then_some(i))
+            .collect();
+        Self { words, concepts }
+    }
+
+    fn hint_subjects(&self) -> BTreeSet<usize> {
+        // A date, change verb or approval alone cannot identify the work being discussed.
+        self.concepts.iter().copied().filter(|&i| {
+            matches!(GROUPS[i].first(), Some(&"pilot" | &"release" | &"budget"))
+        }).collect()
+    }
+
+    fn score(&self, other: &Self) -> usize {
+        // Match project search's two-to-one weight for shared concepts over literal terms.
+        self.concepts.intersection(&other.concepts).count() * 2
+            + overlap_score(&self.words, &other.words)
+    }
+}
+
+// Multi-source mounts also have a joined copy. Always cite the individual part.
+fn attachments(mount: &MountedContext) -> impl Iterator<Item = (&str, &str, bool)> {
+    let direct =
+        mount
+            .parts
+            .is_empty()
+            .then_some((mount.title.as_str(), mount.content.as_str(), false));
+    direct.into_iter().chain(mount.parts.iter().map(|p| {
+        (
+            p.title.as_str(),
+            p.content.as_str(),
+            p.source_kind == "series",
+        )
+    }))
+}
+
+// A lookup may cite completed work. Rank visible passages and keep one excerpt per line.
+pub(super) fn passages(mount: &MountedContext, topic: &str) -> Vec<String> {
+    let rows = attachments(mount).flat_map(|(title, body, series)| {
+        let title = clip(title);
+        body.lines()
+            .enumerate()
+            .map(|(i, line)| (i + 1, line.trim()))
+            .filter(move |(_, line)| !line.is_empty() && (!series || line.starts_with("- ")))
+            .take(MAX_PROJECT_LINES_PER_DOC)
+            .map(move |(number, line)| (format!("{title} · L{number}"), line))
+    });
+    rank_passages(topic, rows)
+        .into_iter()
+        .map(|(reference, text)| format!("{reference}\n{text}"))
+        .collect()
+}
+
+// Keep source metadata separate until the display excerpt is chosen.
+pub(super) fn rank_passages<T, S: AsRef<str>>(
+    topic: &str,
+    rows: impl Iterator<Item = (T, S)>,
+) -> Vec<(T, String)> {
+    if topic.is_empty() {
+        return rows.take(3).map(|(source, line)| (source, clip(line.as_ref()))).collect();
+    }
+    let query = ExcerptTerms::from_text(topic);
+    let literal = topic.to_lowercase();
+    let mut ranked = Vec::new();
+    for (reference, line) in rows {
+        let clean = crate::context::redact_secrets(line.as_ref()).0;
+        // Overlap windows so a term crossing the display boundary is still visible.
+        let mut best = None;
+        for (start, _) in clean.char_indices().step_by(160) {
+            let tail = &clean[start..];
+            let end = tail.char_indices().nth(220).map_or(tail.len(), |(i, _)| i);
+            let text = &tail[..end];
+            let lower = text.to_lowercase();
+            let word = |c: char| c.is_ascii_alphanumeric();
+            let exact = lower.match_indices(&literal).any(|(i, _)| {
+                (!literal.starts_with(word) || !lower[..i].ends_with(word))
+                    && (!literal.ends_with(word) || !lower[i + literal.len()..].starts_with(word))
+            });
+            let score = (exact, query.score(&ExcerptTerms::from_text(text)));
+            if score > (false, 0) && best.as_ref().is_none_or(|(prior, _)| score > *prior) {
+                let before = if start == 0 { "" } else { "…" };
+                let after = if end == tail.len() { "" } else { "…" };
+                best = Some((score, format!("{before}{text}{after}")));
+            }
+            if end == tail.len() {
+                break;
+            }
+        }
+        if let Some((score, text)) = best {
+            ranked.push((std::cmp::Reverse(score), (reference, text)));
         }
     }
+    ranked.sort_by_key(|row| row.0);
+    ranked.into_iter().take(3).map(|(_, row)| row).collect()
+}
+
+fn project_cues(mount: &MountedContext, tasks: bool, caption: Option<&str>) -> Vec<Cue> {
+    let terms = caption.filter(|_| !tasks).map(ExcerptTerms::from_text);
+    let limit = if tasks { 3 } else { 1 };
+    let full_score = terms.as_ref().map_or(0, |q| q.score(q));
+    let mut best = 0;
+    let mut rows = Vec::new();
+    for (title, body, series) in attachments(mount) {
+        for (number, line) in project_lines(body, series, tasks).take(MAX_PROJECT_LINES_PER_DOC) {
+            let quote = clip(line);
+            if let Some(query) = &terms {
+                // Only match words the user can verify in the displayed excerpt.
+                let score = query.score(&ExcerptTerms::from_text(&quote));
+                if score <= best {
+                    continue;
+                }
+                best = score;
+                rows.clear();
+            }
+            let reference = if tasks {
+                clip(title)
+            } else {
+                format!("{} · L{number}", clip(title))
+            };
+            rows.push(Cue { project: true, reference, quote });
+            if rows.len() == limit && best == full_score {
+                return rows;
+            }
+        }
+    }
+    rows
 }
 
 pub(crate) fn cues(
@@ -148,7 +315,7 @@ pub(crate) fn cues(
             .collect();
         recent.sort_by_key(|s| std::cmp::Reverse(s.timestamp));
         for row in recent {
-            if tasks && (!action(&row.text) || closed(&row.text)) {
+            if tasks && !spoken_action(&row.text) {
                 continue;
             }
             let elapsed = (row.timestamp - session.started_at).num_seconds();
@@ -163,23 +330,8 @@ pub(crate) fn cues(
         }
     }
     if let Some(mount) = &guard.mounted_context {
-        let mut project = Vec::new();
-        if mount.parts.is_empty() {
-            project_rows(&mut project, &mount.title, &mount.content, false, tasks);
-        }
-        for pack in &mount.parts {
-            project_rows(
-                &mut project,
-                &pack.title,
-                &pack.content,
-                pack.source_kind == "series",
-                tasks,
-            );
-            if project.len() == 3 || (!tasks && !project.is_empty()) {
-                break;
-            }
-        }
-        out.extend(project);
+        let caption = out.first().map(|row| row.quote.as_str());
+        out.extend(project_cues(mount, tasks, caption));
     }
     Ok(out)
 }
@@ -191,6 +343,7 @@ struct ProjectLine {
     open: bool,
     markers: BTreeSet<String>,
     terms: BTreeSet<String>,
+    subjects: BTreeSet<usize>,
 }
 
 const STOP_WORDS: &[&str] = &[
@@ -447,7 +600,18 @@ fn extract_markers(text: &str) -> BTreeSet<String> {
 }
 
 fn is_objection(text: &str) -> bool {
-    let lower = text.to_lowercase();
+    if [
+        "no blocker", "no risk", "no concern", "no objection", "not blocked",
+        "unblocked", "not worried", "not concerned", "not too expensive",
+        "can't hear", "cannot hear", "can't see your screen", "cannot see your screen",
+        "没风险", "没有风险", "无风险", "没有顾虑", "没有障碍", "不用担心", "不担心",
+        "不反对", "没有受阻", "没有卡住", "没有超预算", "声音不行",
+    ]
+    .iter()
+    .any(|term| text.contains(term))
+    {
+        return false;
+    }
     [
         "concern",
         "worried",
@@ -467,6 +631,8 @@ fn is_objection(text: &str) -> bool {
         "too tight",
         "hesitat",
         "objection",
+        "i disagree",
+        "we disagree",
         "风险",
         "担心",
         "顾虑",
@@ -483,7 +649,17 @@ fn is_objection(text: &str) -> bool {
         "有点悬",
     ]
     .iter()
-    .any(|term| lower.contains(term))
+    .any(|term| text.contains(term))
+}
+
+pub(super) fn spoken_risk(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase().replace('’', "'");
+    // A reassurance can be followed by a separate concern in the same turn.
+    lower
+        .split(['.', '。', '!', '！', '?', '？', ';', '；', ',', '，'])
+        .flat_map(|part| part.split(" but "))
+        .flat_map(|part| part.split('但'))
+        .any(is_objection)
 }
 
 fn is_casual_check(lower: &str) -> bool {
@@ -510,6 +686,85 @@ fn is_casual_check(lower: &str) -> bool {
     ]
     .iter()
     .any(|term| lower.contains(term))
+}
+
+// Read newest first, before filtering by speaker. Only standalone pauses
+// can separate a question from the next turn. Keep the original reply source.
+#[derive(Default)]
+pub(super) struct ReplyWindow<'a> {
+    next: Option<super::lookup::Turn<'a>>,
+    skipped: u8,
+}
+
+impl<'a> ReplyWindow<'a> {
+    pub(super) fn observe(&mut self, turn: &super::lookup::Turn<'a>) -> Option<super::lookup::Turn<'a>> {
+        let text = turn.text;
+        if self.skipped < 2 && text.len() <= 48 && !text.contains(['?', '？'])
+            && matches!(super::question_key(text).as_str(),
+                "um" | "uh" | "hmm" | "let me check" | "one moment" | "just a second"
+                | "嗯" | "呃" | "稍等" | "等一下" | "我看一下" | "我查一下")
+        {
+            self.skipped += 1;
+            return None;
+        }
+        self.skipped = 0;
+        self.next.replace(turn.clone())
+    }
+}
+
+pub(super) fn has_reply(question: &str, reply: &str) -> bool {
+    if !super::should_auto_answer(question) || super::should_auto_answer(reply) {
+        return false;
+    }
+    let q = super::question_key(question);
+    let a = super::question_key(reply);
+    let asks = |terms: &[&str]| terms.iter().any(|word| q.contains(word));
+    if a.is_empty() || [
+        "not sure", "don't know", "don’t know", "not yet", "maybe", "might ", "probably",
+        "depends", "let me", "check", "pending", "tentative", "i think", "unsure",
+        "不确定", "不知道", "不清楚", "再确认", "还没", "没定", "待定", "可能", "大概", "也许",
+    ].iter().any(|word| a.contains(word)) {
+        return false;
+    }
+
+    // A bare yes or no cannot answer who, when or how much.
+    let polar = ["is ", "are ", "do ", "did ", "does ", "has ", "have ", "can ", "will ", "should "]
+        .iter().any(|prefix| q.starts_with(prefix)) || q.ends_with('吗') || q.contains("是否");
+    if polar {
+        return matches!(a.as_str(), "yes" | "no" | "confirmed" | "yes, we can" | "no, we can't"
+            | "是的" | "不是" | "可以" | "不可以" | "没问题" | "已确认");
+    }
+    let same_topic = || {
+        let left = ExcerptTerms::from_text(&q);
+        let right = ExcerptTerms::from_text(&a);
+        let subjects = left.hint_subjects();
+        if subjects.is_empty() {
+            !left.words.is_disjoint(&right.words)
+        } else {
+            subjects.is_subset(&right.hint_subjects())
+        }
+    };
+    if asks(&["who ", "谁"]) {
+        return (a.starts_with("i will own ") || a.starts_with("i'll own ")
+            || a.starts_with("我来负责") || a.starts_with("我负责")) && same_topic();
+    }
+    let dated = extract_markers(&a).iter().any(|marker| {
+        marker.starts_with("date:") || marker.starts_with("wd:") || marker.starts_with("rel:")
+    });
+    if asks(&["when ", "what date", "which day", "什么时候", "何时", "哪天", "几号"]) {
+        // A standalone weekday is a common complete answer.
+        let day = a.strip_prefix("next ").or_else(|| a.strip_prefix('下')).unwrap_or(&a);
+        return dated && (same_topic() || matches!(day, "monday" | "tuesday" | "wednesday"
+            | "thursday" | "friday" | "saturday" | "sunday" | "tomorrow" | "明天"
+            | "周一" | "周二" | "周三" | "周四" | "周五" | "周六" | "周日"));
+    }
+    if asks(&["how many ", "how much ", "多少"]) {
+        let quantity = a.contains(|c: char| c.is_ascii_digit())
+            || a.contains(['十', '百', '千', '万', '亿']);
+        let bare = a.trim_start_matches(['$', '¥', '￥']).trim_end_matches(['元', '人']);
+        return quantity && !dated && (same_topic() || bare.chars().all(|c| c.is_ascii_digit()));
+    }
+    false
 }
 
 fn is_open_question(text: &str, terms: &BTreeSet<String>) -> bool {
@@ -591,10 +846,12 @@ fn collect_project_lines(guard: &RuntimeInner) -> Vec<ProjectLine> {
             }
             doc_lines += 1;
             let quote = clip(raw);
+            let terms = ExcerptTerms::from_text(raw);
             out.push(ProjectLine {
                 title: clip(title),
                 markers: extract_markers(raw),
-                terms: topic_terms(raw),
+                subjects: terms.hint_subjects(),
+                terms: terms.words,
                 quote,
                 decision,
                 open,
@@ -613,6 +870,22 @@ fn collect_project_lines(guard: &RuntimeInner) -> Vec<ProjectLine> {
 
 fn overlap_score(a: &BTreeSet<String>, b: &BTreeSet<String>) -> usize {
     a.intersection(b).count()
+}
+
+// A vocabulary match can suggest a source only when a single line covers
+// the whole subject. Prefer the existing literal matches whenever available.
+fn related_line<'a>(
+    caption: &str,
+    project: &'a [ProjectLine],
+    eligible: impl Fn(&ProjectLine) -> bool,
+) -> Option<&'a ProjectLine> {
+    let subjects = ExcerptTerms::from_text(caption).hint_subjects();
+    if subjects.is_empty() {
+        return None;
+    }
+    let mut matches = project.iter().filter(|p| subjects.is_subset(&p.subjects) && eligible(p));
+    let first = matches.next()?;
+    matches.next().is_none().then_some(first)
 }
 
 fn marker_conflict(call: &BTreeSet<String>, src: &BTreeSet<String>) -> bool {
@@ -707,7 +980,11 @@ pub(crate) fn suggestions(
                         Some((score, p))
                     })
                     .max_by_key(|(score, _)| *score);
-                if let Some((_, src)) = matched {
+                let source = matched.map(|(_, p)| p).or_else(|| {
+                    related_line(&row.text, &project, |p| p.decision)
+                        .filter(|p| marker_conflict(&call_markers, &p.markers))
+                });
+                if let Some(src) = source {
                     let id = fingerprint(&["contradiction", &src.title, &src.quote, &call_quote]);
                     if push_unique(
                         &mut contradictions,
@@ -729,7 +1006,7 @@ pub(crate) fn suggestions(
             }
 
             // 2. Objection or risk prompt, citing matching approved source or marking uncertainty.
-            if is_objection(&row.text) {
+            if spoken_risk(&row.text) {
                 let matched = project
                     .iter()
                     .filter_map(|p| {
@@ -738,7 +1015,8 @@ pub(crate) fn suggestions(
                     })
                     .max_by_key(|(score, _)| *score);
                 let strong = matched.is_some_and(|(score, p)| p.decision && score >= 4);
-                let matched = matched.map(|(_, p)| p);
+                let matched = matched.map(|(_, p)| p)
+                    .or_else(|| related_line(&row.text, &project, |_| true));
                 let id = fingerprint(&[
                     "objection",
                     matched.map(|p| p.title.as_str()).unwrap_or(""),
@@ -764,16 +1042,31 @@ pub(crate) fn suggestions(
         }
 
         // 3. Open questions from the current call (skipping turns already flagged above).
-        for row in &recent {
-            let call_terms = topic_terms(&row.text);
-            let call_quote = clip(&row.text);
-            if flagged_quotes.contains(&call_quote.to_lowercase())
-                || !is_open_question(&row.text, &call_terms)
+        let rows = recent.iter().map(|segment| {
+            let elapsed = (segment.timestamp - session.started_at).num_seconds().max(0);
+            let reference = format!("{:02}:{:02}", elapsed / 60, elapsed % 60);
+            super::lookup::Turn::live(session, segment, reference)
+        });
+        let mut replies = ReplyWindow::default();
+        for (row, parts, question) in super::lookup::question_turns(rows, true) {
+            let reply = replies.observe(&row);
+            let call_terms = topic_terms(&question);
+            let flagged = |text: &str| flagged_quotes.contains(&clip(text).to_lowercase());
+            if flagged(row.text)
+                || parts.iter().any(|part| flagged(part.text))
+                || !is_open_question(&question, &call_terms)
+                || reply.is_some_and(|answer| answer.responds_to(&row, &question))
             {
                 continue;
             }
-            let elapsed = (row.timestamp - session.started_at).num_seconds().max(0);
-            let call_ref = format!("{:02}:{:02}", elapsed / 60, elapsed % 60);
+            let (call_ref, call_quote, start) = if let Some(first) = parts.first() {
+                let sources = parts.iter().chain([&row]);
+                let refs = sources.clone().map(|part| part.reference.as_str()).collect::<Vec<_>>();
+                let words = sources.map(|part| part.text.trim()).collect::<Vec<_>>();
+                (refs.join(" + "), clip(&words.join(" ")), first.millis)
+            } else {
+                (row.reference, clip(row.text), row.millis)
+            };
             let matched = project
                 .iter()
                 .filter_map(|p| {
@@ -782,6 +1075,8 @@ pub(crate) fn suggestions(
                 })
                 .max_by_key(|(score, _)| *score)
                 .map(|(_, p)| p);
+            let uncertain = matched.is_none();
+            let matched = matched.or_else(|| related_line(&question, &project, |_| true));
             let id = fingerprint(&[
                 "open_question",
                 matched.map(|p| p.title.as_str()).unwrap_or(""),
@@ -792,13 +1087,13 @@ pub(crate) fn suggestions(
                 &mut questions,
                 Suggestion {
                     id,
-                    expires_at: Some(row.timestamp.timestamp_millis() + 300_000),
+                    expires_at: Some(start + 300_000),
                     kind: SuggestionKind::OpenQuestion,
                     call_ref: Some(call_ref),
                     call_quote: Some(call_quote),
                     source_ref: matched.map(|p| p.title.clone()),
                     source_quote: matched.map(|p| p.quote.clone()),
-                    uncertain: matched.is_none(),
+                    uncertain,
                 },
             );
         }
@@ -844,6 +1139,11 @@ mod tests {
         for (age, text) in [
             (301, "Need to exclude"),
             (12, "We need to get the demo done by Friday"),
+            (11, "I’ll send the pilot budget."),
+            (10, "我来整理试点反馈。"),
+            (9, "Who will send it?"),
+            (8, "谁负责预算？"),
+            (7, "I will not send it."),
             (6, "The action item is done"),
             (5, "We completed the action item"),
             (3, "待办已完成"),
@@ -873,9 +1173,14 @@ mod tests {
         });
         let scope = QuestionScope::current(&guard);
         let both = cues(&guard, &scope, true, true, now).unwrap();
-        assert_eq!(both.len(), 2);
-        assert_eq!(both[0].reference, "09:48");
-        assert_eq!(both[1].reference, "Plan r3");
+        assert_eq!(both.len(), 4);
+        assert_eq!(both[0].quote, "我来整理试点反馈。");
+        assert_eq!(both[1].quote, "I’ll send the pilot budget.");
+        assert_eq!(both[2].reference, "09:48");
+        assert_eq!(both[3].reference, "Plan r3");
+        let tasks = cues(&guard, &scope, false, true, now).unwrap();
+        assert_eq!(tasks.len(), 1);
+        assert_eq!(tasks[0].quote, "- [ ] Review changes");
         let project = cues(&guard, &scope, false, false, now).unwrap();
         assert_eq!(project.len(), 1);
         assert!(project[0].project);
@@ -887,18 +1192,220 @@ mod tests {
         assert!(cues(&guard, &current, true, false, now).is_err());
     }
 
+    #[tokio::test]
+    async fn next_question_matches_visible_evidence_across_selected_materials() {
+        use crate::meeting::{Attachment, assemble};
+        use crate::state::ContextPack;
+
+        let state = AppState::new(Settings::default());
+        let mut guard = state.inner.lock().await;
+        let mut session = SessionRecord::new(ModelMode::Local);
+        let now = session.started_at + Duration::seconds(45);
+        session.segments.push(TranscriptSegment {
+            timestamp: now,
+            channel: "system_audio".into(),
+            text: "What is the pilot budget?".into(),
+            segment_id: "1".into(),
+        });
+        guard.current_session = Some(session);
+        guard.session_phase = SessionPhase::Active;
+        let pack = |title: &str, kind: &str, content: &str| ContextPack {
+            id: title.into(),
+            title: title.into(),
+            source_kind: kind.into(),
+            source_label: "Test".into(),
+            content: content.into(),
+            redacted_count: 0,
+            estimated_tokens: 20,
+            over_budget: false,
+            updated_at: "v1".into(),
+        };
+        let packs = [
+            pack("Excluded", "text", "Pilot budget is confidential"),
+            pack("Travel", "text", "Meet at the station\nPilot travel plan"),
+            pack("Brief", "series", "## Decisions\n- Pilot budget is $45k [M1]\n- 试点预算为三万元 [M2]"),
+        ];
+        let selected = packs[1..]
+            .iter()
+            .map(|p| Attachment { id: p.id.clone(), updated_at: p.updated_at.clone() })
+            .collect();
+        guard.mounted_context = assemble(selected, &packs, false, None).unwrap();
+        let scope = QuestionScope::current(&guard);
+        let rows = cues(&guard, &scope, true, false, now).unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].reference, "00:45");
+        assert_eq!(rows[1].quote, "- Pilot budget is $45k [M1]");
+        assert_eq!(rows[1].reference, "Brief · L2");
+        let off = cues(&guard, &scope, false, false, now).unwrap();
+        assert_eq!(off.len(), 1);
+        assert_eq!(off[0].quote, "Meet at the station");
+
+        guard.current_session.as_mut().unwrap().segments[0].text = "试点预算是多少？".into();
+        let rows = cues(&guard, &scope, true, false, now).unwrap();
+        assert_eq!(rows[1].reference, "Brief · L3");
+        assert_eq!(rows[1].quote, "- 试点预算为三万元 [M2]");
+        // A partial match in the spoken language must not hide a more relevant bilingual match.
+        guard.mounted_context.as_mut().unwrap().parts[1].content =
+            "## Decisions\n- Pilot budget is $45k [M1]".into();
+        let scope = QuestionScope::current(&guard);
+        let rows = cues(&guard, &scope, true, false, now).unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[1].quote, "- Pilot budget is $45k [M1]");
+
+        guard.mounted_context.as_mut().unwrap().parts[1].content =
+            "## Decisions\n- 试点预算为三万元 [M2]".into();
+        let scope = QuestionScope::current(&guard);
+        guard.current_session.as_mut().unwrap().segments[0].text = "What is the pilot budget?".into();
+        let rows = cues(&guard, &scope, true, false, now).unwrap();
+        assert_eq!(rows[1].quote, "- 试点预算为三万元 [M2]");
+
+        guard.current_session.as_mut().unwrap().segments[0].text = "Where is the warehouse?".into();
+        let rows = cues(&guard, &scope, true, false, now).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert!(!rows[0].project);
+    }
+
     #[test]
     fn project_tasks_exclude_decisions_and_keep_approved_source_markers() {
-        let mut out = Vec::new();
-        project_rows(
-            &mut out,
-            "Pilot",
-            "## Current decisions\n- Need to exclude [M1]\n## Open work and questions\n- Demo not done [M2]",
-            true,
-            true,
-        );
-        assert_eq!(out.len(), 1);
-        assert_eq!(out[0].quote, "- Demo not done [M2]");
+        let body = "## Current decisions\n- Need to exclude [M1]\n## Open work and questions\n- Demo not done [M2]";
+        let lines: Vec<_> = project_lines(body, true, true).collect();
+        assert_eq!(lines, [(4, "- Demo not done [M2]")]);
+    }
+
+    #[tokio::test]
+    async fn bilingual_hints_keep_original_quotes_and_require_a_matching_topic() {
+        let state = AppState::new(Settings::default());
+        let mut guard = state.inner.lock().await;
+        let mut session = SessionRecord::new(ModelMode::Local);
+        let now = session.started_at + Duration::minutes(1);
+        session.segments.push(TranscriptSegment {
+            timestamp: now - Duration::seconds(2),
+            channel: "system_audio".into(),
+            text: String::new(),
+            segment_id: "example".into(),
+        });
+        guard.session_phase = SessionPhase::Active;
+        guard.current_session = Some(session);
+        guard.mounted_context = Some(MountedContext {
+            parts: vec![],
+            source_ids: vec![],
+            in_flight: Default::default(),
+            pack_id: "p1".into(),
+            pack_updated_at: "r1".into(),
+            title: "Brief".into(),
+            source_label: "text".into(),
+            content: "## Decisions\n- Launch scheduled for 2027-01-12 [M1]\n## 待办与待确认问题\n- 核对试点预算 [M2]\n- 确认差旅预算 [M3]".into(),
+            estimated_tokens: 40,
+            redacted_count: 0,
+            allow_auto_answer: false,
+            cloud_consent_destination: None,
+        });
+        let scope = QuestionScope::current(&guard);
+        for (caption, expected) in [
+            ("上线改到 2027-01-25", Some("- Launch scheduled for 2027-01-12 [M1]")),
+            ("Who will check the pilot budget?", Some("- 核对试点预算 [M2]")),
+            ("I am worried about the pilot budget.", Some("- 核对试点预算 [M2]")),
+            ("确认培训日期改到 2027-02-10", None),
+            ("上线日期是 2027-01-12", None),
+            ("Who will check the budget?", None),
+        ] {
+            guard.current_session.as_mut().unwrap().segments[0].text = caption.into();
+            let hints = suggestions(&guard, &scope, true, &HashSet::new(), now).unwrap();
+            let hit = hints.iter().find(|h| h.call_quote.as_deref() == Some(caption));
+            assert_eq!(hit.and_then(|h| h.source_quote.as_deref()), expected, "{caption}");
+            if let Some(hit) = hit {
+                assert_eq!(hit.source_ref.as_deref(), expected.map(|_| "Brief"));
+                assert!(hit.uncertain);
+            }
+        }
+    }
+
+    #[test]
+    fn only_direct_replies_hide_question_candidates() {
+        assert!(has_reply("When will we launch?", "Next Friday."));
+        assert!(has_reply("试点预算是多少？", "试点预算定为五万元。"));
+        assert!(has_reply("Who owns the pilot?", "I'll own the pilot."));
+        assert!(has_reply("Can we run the pilot?", "Yes."));
+        assert!(has_reply("可以提前上线吗？", "不可以。"));
+        assert!(!has_reply("试点什么时候开始？", "试点可能下周五开始。"));
+        assert!(!has_reply("When is the launch?", "The budget was approved on Friday."));
+        assert!(!has_reply("Who approves the pilot?", "The pilot is approved."));
+        assert!(!has_reply("When will we launch?", "Friday?"));
+        assert!(!has_reply("How much is the budget?", "I'll check the budget on Friday."));
+    }
+
+    #[tokio::test]
+    async fn request_response_clears_a_question_hint_only_after_a_direct_reply() {
+        let state = AppState::new(Settings::default());
+        let mut guard = state.inner.lock().await;
+        let mut session = SessionRecord::new(ModelMode::Cloud);
+        let start = session.started_at;
+        for (sec, name, text) in [(1, "Sam", "Could you send the pilot quote?"), (5, "Lee", "I'll send it.")] {
+            session.speaker_names.insert(sec.to_string(), name.into());
+            session.segments.push(TranscriptSegment {
+                timestamp: start + Duration::seconds(sec), channel: "system_audio".into(),
+                text: text.into(), segment_id: sec.to_string(),
+            });
+        }
+        guard.session_phase = SessionPhase::Active;
+        guard.current_session = Some(session);
+        let scope = QuestionScope::current(&guard);
+        let open = |sec| suggestions(&guard, &scope, true, &HashSet::new(), start + Duration::seconds(sec))
+            .unwrap().iter().any(|hint| hint.kind == SuggestionKind::OpenQuestion);
+        assert!(open(3));
+        assert!(!open(7));
+    }
+
+    #[tokio::test]
+    async fn split_question_hint_clears_on_the_same_answer_as_lookup() {
+        let state = AppState::new(Settings::default());
+        let mut guard = state.inner.lock().await;
+        let mut session = SessionRecord::new(ModelMode::Local);
+        let start = session.started_at;
+        for (sec, name, text) in [
+            (1, "Sam", "How many,"),
+            (3, "Sam", "pilot seats are left?"),
+            (4, "Lee", "Let me check."),
+            (6, "Lee", "12"),
+        ] {
+            session.speaker_names.insert(sec.to_string(), name.into());
+            session.segments.push(TranscriptSegment {
+                timestamp: start + Duration::seconds(sec),
+                channel: "system_audio".into(),
+                text: text.into(),
+                segment_id: sec.to_string(),
+            });
+        }
+        guard.session_phase = SessionPhase::Active;
+        guard.current_session = Some(session);
+        let scope = QuestionScope::current(&guard);
+        let hints = |sec| {
+            suggestions(&guard, &scope, true, &HashSet::new(), start + Duration::seconds(sec)).unwrap()
+        };
+        assert!(hints(7).is_empty());
+        let pending = hints(5);
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].kind, SuggestionKind::OpenQuestion);
+        assert_eq!(pending[0].call_ref.as_deref(), Some("00:01 + 00:03"));
+        assert_eq!(pending[0].call_quote.as_deref(), Some("How many, pilot seats are left?"));
+
+        let session = guard.current_session.as_mut().unwrap();
+        let turns = &mut session.segments;
+        let mut middle = turns[1].clone();
+        middle.timestamp = start + Duration::seconds(2);
+        middle.text = "pilot seats".into();
+        middle.segment_id = "2".into();
+        turns[1].text = "are left?".into();
+        turns.insert(1, middle);
+        session.speaker_names.insert("2".into(), "Sam".into());
+        let hints = |sec| {
+            suggestions(&guard, &scope, true, &HashSet::new(), start + Duration::seconds(sec)).unwrap()
+        };
+        let pending = hints(5);
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].call_ref.as_deref(), Some("00:01 + 00:02 + 00:03"));
+        assert_eq!(pending[0].call_quote.as_deref(), Some("How many, pilot seats are left?"));
+        assert!(hints(7).is_empty());
     }
 
     #[tokio::test]
@@ -912,6 +1419,9 @@ mod tests {
             (60, "2", "I am worried the budget looks too tight right now."),
             (30, "3", "Who will own onboarding after rollout?"),
             (20, "4", "Can we move the launch date to 2027-01-25?"),
+            (10, "5", "When will the pilot start?"),
+            (8, "pause", "Let me check."),
+            (5, "6", "The pilot starts next Friday."),
         ] {
             session.segments.push(TranscriptSegment {
                 timestamp: now - Duration::seconds(age),
@@ -964,6 +1474,8 @@ mod tests {
             .filter(|s| s.kind == SuggestionKind::OpenQuestion)
             .collect();
         assert_eq!(open_items.len(), 2);
+        assert!(open_items.iter().any(|item| item.call_quote.as_deref() == Some("Who will own onboarding after rollout?")));
+        assert!(!open_items.iter().any(|item| item.call_quote.as_deref() == Some("When will the pilot start?")));
 
         // Disabling transcript keeps only approved project open items.
         let project_only = suggestions(&guard, &scope, false, &HashSet::new(), now).unwrap();

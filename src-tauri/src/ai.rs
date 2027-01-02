@@ -1,4 +1,5 @@
 mod catch_up;
+pub(crate) mod lookup;
 pub(crate) mod live_cues;
 
 use crate::credentials::load_api_key_internal;
@@ -687,6 +688,7 @@ struct ReservedRequest {
 }
 
 enum ReserveResult {
+    Local(String, Box<AnswerRecord>),
     Reserved(ReservedRequest),
     Skip,
     AutoFailed {
@@ -797,6 +799,29 @@ fn try_reserve_request_locked(
         return ReserveResult::ManualError(
             "A request is already in progress. Cancel it before sending another.".into(),
         );
+    }
+
+    // A manual lookup must never reach model selection, credentials or a snapshot upload.
+    if let Some(topic) = lookup::topic(trimmed_q) {
+        if auto_ctx.is_some() {
+            return ReserveResult::Skip;
+        }
+        if snapshot_req.is_some() || guard.pending_snapshot.is_some() {
+            return ReserveResult::ManualError(if guard.live().language == crate::state::Language::Zh {
+                "请关闭截图预览，在普通提问框中查询资料。".into()
+            } else {
+                "Close the snapshot preview and search in the regular question field.".into()
+            });
+        }
+        let (session_id, answer) = match lookup::answer(guard, trimmed_q, topic, include_transcript) {
+            Ok(result) => result,
+            Err(message) => return ReserveResult::ManualError(message),
+        };
+        guard.clear_automatic();
+        guard.active_is_auto = false;
+        guard.ai_status = AiRequestStatus::Queued;
+        guard.active_request_id = Some(answer.request_id.clone());
+        return ReserveResult::Local(session_id, Box::new(answer));
     }
 
     let target = match active_llm_target(guard.live()) {
@@ -1222,6 +1247,10 @@ async fn execute_reserved(
         snapshot_source_label,
         snapshot_png_bytes,
     } = match reserved {
+        ReserveResult::Local(session_id, record) => {
+            commit_answer(&app, &state, Some(&session_id), (*record).clone()).await;
+            return Ok(Some(*record));
+        }
         ReserveResult::Reserved(r) => r,
         ReserveResult::Skip => return Ok(None),
         ReserveResult::AutoFailed {
@@ -1275,6 +1304,7 @@ async fn execute_reserved(
             status: AiRequestStatus::Cancelled,
             error: Some("Cancelled by user.".into()),
             pinned: false,
+            quotes_transcript: false,
             context_pack_title: None,
             snapshot_id,
             snapshot_source_label,
@@ -1299,6 +1329,7 @@ async fn execute_reserved(
         status: AiRequestStatus::Queued,
         error: None,
         pinned: false,
+        quotes_transcript: false,
         context_pack_title: None,
         snapshot_id,
         snapshot_source_label,

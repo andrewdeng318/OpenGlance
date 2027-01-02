@@ -100,9 +100,43 @@ Sending a question manually clears pending fragments and starts the same cooldow
 
 ## Meeting review
 
+Reopening a JSON meeting preserves confirmed speaker labels in a consistent order. A changed name or transcript still requires a fresh review. If a review from an older version reports a source change, inspect the saved transcript before refreshing the notes. OpenGlance does not rewrite previous recordings or approve old citations automatically.
+
 Closing a window hides it. Use the Dock icon to return to the meeting or preferences. During an active or paused meeting, Command-Q restores the interactive overlay. Press Escape to cancel, save and end to review the local record, or confirm discard twice. OpenGlance stays open for review. Quit again when the meeting is closed.
 
 **Save** writes the current meeting and keeps it open. **Save & End** opens the saved record in Archive & Privacy. Use **Back to meetings** to reopen a different record. A failed local write leaves the meeting paused for retry.
+
+### Search this transcript
+
+Type `/help` or `/帮助` in the follow-up field to [find local commands](live-catch-up.md#find-local-commands) for this saved meeting. Help adds no follow-up, makes no model request and leaves your sharing choices unchanged. With a saved transcript, choose **Transcript only** and enter one search at a time.
+
+For the closing discussion, try `/wrapup last:5m` or `/收尾 最近5分钟`. [Recent transcript searches](live-catch-up.md#catch-up-locally) count back from the last saved nonempty turn, even when you reopen the meeting days later. Use `/recall last:10m @Sam: pilot` for a speaker and topic. The original turn numbers stay the same. Markdown uses the printed UTC clock to the nearest second and treats a backward jump of more than twelve hours as midnight.
+
+Use `/speakers` or `/发言人 预算` to [find who spoke about a topic](live-catch-up.md#find-who-spoke-about-a-topic) without knowing a name first. Select a transcript scope. This checks the saved transcript in this meeting and shows each matching confirmed label with a turn count and the last matching reference. Each confirmed name also shows its share of matching turns, estimated question count and possible missed replies. A split question counts once. Check the citation for the latest possible gap against the original exchange. Check the numbered turn in JSON or the timestamped line in Markdown. Earlier searches, other meetings and model suggestions stay out.
+
+In **Ask about this meeting**, select **Transcript only** or the option including the transcript. Enter `/recall pilot budget` or `/查发言 试点预算`. The search checks only this saved transcript and returns up to three excerpts. JSON results link to the original turn. OpenGlance Markdown results include the printed UTC time and a reference such as [T2] for the second timestamped turn. The same numbering applies to new transcript-based answers and recaps. With topic chapters available, select a reference to jump to its line. Verify names and wording against the source.
+
+Use `/wrapup` or `/收尾` for a [local wrap-up](live-catch-up.md#wrap-up-a-call) with up to three excerpts each for decisions, commitments, follow-up requests, risks and potentially unanswered questions. Try `/wrapup @Sam Lee: pilot` to narrow the results. Check the cited turns in the saved transcript. A later response may have answered a question.
+
+Use `/requests` or `/查请求` to [find follow-up requests](live-catch-up.md#find-follow-up-requests) even if someone replied. Try `/requests @Sam Lee: quote` to review what Sam asked for. A likely immediate reply has its own turn link in JSON and Markdown, even when a different speaker answered. A reply can decline the request. Check both turns before assigning work.
+
+Use `/risks` or `/查风险` to [find risks and objections](live-catch-up.md#find-risks-and-objections). For example, enter `/risks @Sam Lee: pilot` to check what Sam said about the pilot. Follow the turn reference to see whether anyone resolved the concern.
+
+Enter `/decisions` or `/查决定` for up to three possible decisions, or narrow the search with `/decisions @Sam Lee: pilot`. The [local search](live-catch-up.md#check-spoken-decisions) finds explicit agreement and approval phrases in English and Chinese. Check the cited turns and later changes before relying on a result.
+
+Enter `/promises` or `/查承诺` for up to three possible commitments in the original words. Use `/promises @Sam Lee: pilot` to check a confirmed speaker and topic. Check the cited turn and later changes before adding any task. This [local lookup](live-catch-up.md#check-spoken-commitments) quotes first-person offers. Use `/actions` separately to request a checklist from the configured model.
+
+Use `/replies` or `/查问答` to [find a question and its reply](live-catch-up.md#find-a-question-and-its-reply) in this saved transcript. Try `/replies @Sam Lee: pilot` to match the question by speaker and topic. Each likely pair has separate turn references for the question and answer. Verify both in the original meeting.
+
+A question can span two or three adjacent captions. For example, `/查问答 @Sam：试点` can show “什么时候”, “可以开始试点？” and the reply “周五” with three separate turn numbers. If the speaker pauses again after “可以开始”, the lookup keeps all three question references and the reply. The same confirmed name and input must appear on every part of the question within six seconds from the start. The original transcript stays unchanged.
+
+Use `/unanswered` or `/查漏答` to [check for missed questions](live-catch-up.md#check-for-missed-questions) in this saved transcript. Try `/unanswered @Sam Lee: pilot` to narrow by questioner and topic. The next turn is checked for a direct reply after skipping up to two short pauses. Follow the original turn reference to verify later answers.
+
+Enter `/questions` or `/查问题` without a topic to review up to three recent questions from the same transcript. Use `/questions @Sam Lee: budget` or `/查问题 @李明：预算` to filter by confirmed speaker and topic. The local search uses punctuation and common question phrases. Check the following turns for an answer. The same [question search](live-catch-up.md#review-earlier-questions) works during a call.
+
+Search one speaker with `/recall @Sam Lee: budget` or `/查发言 @李明：预算`. Omit the colon and topic to see up to three of their last entries in transcript order. Use the full confirmed label, including spaces. This works with JSON speaker labels and with OpenGlance Markdown labels printed beside the time. An input channel alone does not identify a speaker. A missing label returns no matches. Original turn numbers stay the same.
+
+Enable both **Save transcripts** and **Save answers** to add the result to the local review. This command uses no model, even when the default destination is in the cloud. **Notes only** excludes the transcript. Use `/find` in a live meeting to search attached materials. Ordinary follow-up questions keep the selected model and confirmation settings.
 
 ## Recover unfinished drafts
 

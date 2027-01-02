@@ -261,6 +261,24 @@ test('leaving a review preserves the draft only for that revision and drops clou
   assert.equal(open().question, '');
 });
 
+test('saved lookup never grants cloud consent and normal questions still require it', async () => {
+  const { open, sent } = fixture();
+  const panel = open();
+  const commands = ['/speakers budget', '／发言人 试点', '/recall pilot', '／查发言：试点', '/find budget', '/questions', '／查问题 预算', '/replies @Sam: pilot', '／查问答 预算', '/unanswered @Sam', '／查漏答 预算', '/requests @Sam', '／查请求 报价', '/promises @Sam', '／查承诺 预算', '/decisions @Sam', '／查决定 试点', '/查决策', '/risks @Sam: pilot', '／查风险 试点', '/wrapup @Sam: budget', '／收尾', '/wrapup last:5m', '／查发言 最近5分钟 @Sam: pilot'];
+  for (const question of commands) {
+    panel.question = question;
+    await panel.click('review-ask');
+    assert.equal(sent.at(-1)?.action.question, question);
+    assert.equal(sent.at(-1).cloudConfirmed, false);
+    assert.doesNotMatch(panel.html('en'), /id="review-confirm"/);
+  }
+  panel.question = 'What did we decide?';
+  await panel.click('review-ask');
+  assert.equal(sent.length, commands.length);
+  assert.match(panel.html('en'), /id="review-confirm"/);
+  await panel.click('review-cancel');
+});
+
 test('only nonempty rows from the matching transcript can become evidence links', () => {
   const { open, detail, settings } = fixture();
   detail.review.summary = '<img src=x> [T1] [T2] [T0] [T999]';
@@ -366,6 +384,32 @@ test('hosted text presets do not inherit model IDs, speech settings or consent',
   }
   switchProvider(settings, 'deepseek', drafts);
   assert.equal(settings.cloudModel, 'deepseek-flash');
+});
+
+test('meeting help stays in the question field without an API call or saved follow-up', async () => {
+  const {open,sent,detail} = fixture();
+  const panel = open();
+  for (const command of ['/HELP', '／帮助', '/help last:5m']) {
+    panel.question = command;
+    await panel.click('review-ask');
+    assert.equal(sent.length,0);
+    assert.equal(detail.review.followups.length,0);
+    assert.equal(panel.question,'');
+    const en = panel.html('en');
+    assert.match(en,/\/wrapup last:5m/);
+    assert.match(en,/\/recall @Sam: pilot/);
+    assert.doesNotMatch(en,/review-confirm|\/find|\/catchup/);
+    assert.match(panel.html('zh'),/\/收尾 最近5分钟/);
+  }
+  assert.equal(i18n.isMeetingHelp('/helpdesk'),false);
+  assert.match(i18n.meetingHelp('en',true),/\/find/);
+  assert.match(i18n.meetingHelp('zh',true),/\/catchup 5/);
+  panel.question = 'What did we agree?';
+  await panel.click('review-ask');
+  assert.equal(sent.length,0);
+  assert.match(panel.html('en'),/id="review-confirm"/);
+  assert.doesNotMatch(panel.html('en'),/\/wrapup last:5m/);
+  await panel.click('review-cancel');
 });
 
 test('calendar brief UI keeps attendees local and requires explicit choice on ambiguity', () => {
