@@ -1210,27 +1210,11 @@ async fn maybe_transcribe_chunk(
             text: turn.text,
             timestamp: turn_start,
         };
-        match dedup {
-            DedupOutcome::Suppress => continue,
-            DedupOutcome::SuppressKeepAutoAnswer => {
-                start_answer |=
-                    crate::ai::queue_auto_answer(&mut guard, &seg, &expected_session_id, stop_flag.clone());
-                continue;
-            }
-            DedupOutcome::Keep => {}
-        }
-        if let (Some(capture), Some(start)) = (&guard.playback, audio_ms) {
-            capture.lock().unwrap().mark(&seg.segment_id, start.saturating_add_signed(turn.offset));
-        }
-        // Do not join unfinished questions across different speaker turns.
-        if split { guard.partial_turn = None; }
-        start_answer |= crate::ai::queue_auto_answer(&mut guard, &seg, &expected_session_id, stop_flag.clone());
-        let corrected = guard.vocabulary.correct(seg.text.clone());
-        let Some(session) = guard.current_session.as_mut() else { return };
-        if corrected != seg.text {
-            session.original_speech.insert(seg.segment_id.clone(), std::mem::replace(&mut seg.text, corrected));
-        }
-        let (hint, overlap) = if let (Some(frames), Some(slot)) = (&diarizer_frames, src_slot)
+        if matches!(dedup, DedupOutcome::Suppress) { continue; }
+        // Match before joining question fragments. Never allocate a label for a discarded echo.
+        let (hint, overlap) = if !matches!(dedup, DedupOutcome::SuppressKeepAutoAnswer)
+            && let (Some(frames), Some(slot)) = (&diarizer_frames, src_slot)
+            && let Some(session) = guard.current_session.as_mut()
             && session.live_speakers.enabled
             && diarizer_epoch == Some(session.live_speakers.epoch)
         {
@@ -1238,6 +1222,18 @@ async fn maybe_transcribe_chunk(
         } else {
             (None, false)
         };
+        // Split speakers cannot share a question, even when only the preferred input triggers it.
+        if split { guard.partial_turn = None; }
+        start_answer |= crate::ai::queue_auto_answer(&mut guard, &seg, &expected_session_id, stop_flag.clone());
+        if matches!(dedup, DedupOutcome::SuppressKeepAutoAnswer) { continue; }
+        if let (Some(capture), Some(start)) = (&guard.playback, audio_ms) {
+            capture.lock().unwrap().mark(&seg.segment_id, start.saturating_add_signed(turn.offset));
+        }
+        let corrected = guard.vocabulary.correct(seg.text.clone());
+        let Some(session) = guard.current_session.as_mut() else { return };
+        if corrected != seg.text {
+            session.original_speech.insert(seg.segment_id.clone(), std::mem::replace(&mut seg.text, corrected));
+        }
         if pending_diarizer.is_some() {
             deferred_turns.push((seg.segment_id.clone(), turn.offset, end_ms));
         }
@@ -1246,7 +1242,7 @@ async fn maybe_transcribe_chunk(
         if let Some(stream) = &guard.captions { stream.offer(&seg); }
         ready.push((seg, hint, overlap));
     }
-    if split && !ready.is_empty() { guard.partial_turn = None; }
+    if split { guard.partial_turn = None; }
     drop(guard);
     for (seg, hint, overlap) in ready {
         let _ = app.emit("transcript-segment", serde_json::json!({

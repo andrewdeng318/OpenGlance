@@ -94,7 +94,15 @@ With automatic answers enabled, the selected input can trigger a question. If an
 
 Automatic requests include the detected question and only explicitly permitted context packs. They omit previous transcript lines and snapshots.
 
-Template sessions ignore common greetings and audio checks. A likely unfinished question can be joined with the next fragment on the same input within six seconds. A hesitation such as “um” or “嗯” does not restart the timer. Pause, capture changes and manual questions prevent reuse across turns.
+When captions omit a question mark, direct English and Chinese questions such as “How many teams can join the pilot” and “试点什么时候上线” can still trigger assistance. In templates an opening such as “How many” or “谁来负责” can wait for the rest of the question. This uses the existing automatic answer setting and selected input. Detection is approximate. Ask manually if the speaker uses indirect wording or switches topics.
+
+Template sessions ignore common greetings and audio checks. If a question spans several captions, OpenGlance can join unfinished fragments from the same input for up to six seconds from the first fragment. For example, “Could you describe,” followed by “for the mobile client,” and “a cache failure?” can trigger one answer. The transcript keeps the separate captions. A hesitation such as “um” or “嗯” does not restart the timer.
+
+In the interview template, an interviewer might pause after “Tell me about a time when”, continue with “you fixed a production outage and”, then ask “how did you measure recovery?” OpenGlance can wait for the linked question and queue one answer. The same applies to “能不能讲一次你遇到”, “线上故障的经历，以及” and “你是怎么解决的？”. A standalone “Never mind” or “算了，不用回答了” drops the unfinished request. It cannot retract a request already sent. The six-second limit still starts with the first caption.
+
+With live speaker suggestions enabled, an unfinished question can continue only when both captions have the same provisional speaker number on the same input. If another person takes over, voices overlap, or a match is missing or late, OpenGlance drops the unfinished phrase. A complete question can still trigger an answer by itself. Captions continue as usual. Speaker numbers stay out of the automatic question. With speaker suggestions off, the same-input rule above still applies.
+
+OpenGlance keeps up to 1,024 bytes of unfinished text in memory. It drops the fragment on pause, a capture change, a manual request or a detected speaker split. A new question can replace the previous one. Detection uses local wording and punctuation, so an unexpected pause can still split a question.
 
 Sending a question manually clears pending fragments and starts the same cooldown and ten-second echo suppression for automatic answers. You can still explicitly ask again. Reopen the overlay from the main window to restore pointer input. The divider keeps its position while the app stays open. Focus it and press the up or down arrow to adjust it.
 

@@ -313,6 +313,31 @@ fn question_key(text: &str) -> String {
         .to_lowercase()
 }
 
+// Common caption fragments that need a subject or complement to stand alone.
+const DIRECT_EN: &[&str] = &[
+    "how many", "how much", "how long", "how often", "who will", "who owns",
+    "who should", "what would", "what should", "what can", "when can",
+    "describe a time", "give me an example of",
+];
+const DIRECT_ZH: &[&str] = &["谁来负责", "谁负责", "你会怎么", "你是如何", "你会如何", "能否介绍"];
+
+fn direct_prompt(key: &str) -> bool {
+    if DIRECT_EN.iter().any(|p| key.strip_prefix(p).is_some_and(|rest| rest.starts_with(' ')))
+        || DIRECT_ZH.iter().any(|p| key.strip_prefix(p).is_some_and(|rest| !rest.is_empty()))
+    {
+        return true;
+    }
+    // Require a question ending for topic-first Chinese speech. Don't treat
+    // reported questions such as "I don't know when the pilot starts" as requests.
+    let endings = [
+        "由谁负责", "谁来负责", "什么时候上线", "什么时候开始", "什么时候交付",
+        "哪天上线", "哪天开始", "几号交付", "有多少人", "要多少钱", "预算多少",
+    ];
+    endings.iter().any(|ending| key.ends_with(ending))
+        && !["不知道", "不清楚", "不确定", "还没", "要确认", "再确认", "取决于", "说过", "问过"]
+            .iter().any(|word| key.contains(word))
+}
+
 pub fn should_auto_answer(text: &str) -> bool {
     let trimmed = text.trim();
     if trimmed.is_empty() {
@@ -452,7 +477,7 @@ pub fn should_auto_answer(text: &str) -> bool {
         "walk me through ",
         "compare ",
     ];
-    EN_PREFIXES.iter().any(|prefix| normalized.starts_with(prefix))
+    direct_prompt(&normalized) || EN_PREFIXES.iter().any(|prefix| normalized.starts_with(prefix))
 }
 
 struct AutoAnswerContext {
@@ -1045,7 +1070,8 @@ fn small_talk(key: &str) -> bool {
 }
 
 fn incomplete_turn(text: &str, key: &str) -> bool {
-    text.ends_with([',', '，', '、', ':', '：', '…']) || text.ends_with("...")
+    (!text.ends_with(['?', '？']) && (DIRECT_EN.contains(&key) || DIRECT_ZH.contains(&key)))
+        || text.ends_with([',', '，', '、', ':', '：', '…']) || text.ends_with("...")
         || matches!(key, "could you" | "can you" | "please describe" | "could you describe"
             | "can you describe" | "tell me about" | "walk me through" | "请你介绍一下"
             | "请问" | "请你" | "你能不能" | "你会怎么" | "请你讲讲")
@@ -1053,8 +1079,34 @@ fn incomplete_turn(text: &str, key: &str) -> bool {
             "比如说", "你会如何", "如何解决这个"].iter().any(|s| key.ends_with(s))
 }
 
+// A behavioral prompt can end a caption just before the example or its outcome.
+fn experience_prompt(key: &str) -> bool {
+    ["tell me about ", "please tell me about ", "describe ", "please describe ",
+        "can you describe ", "could you describe ", "give me an example", "share an example",
+        "请你讲", "请讲", "讲讲", "能不能讲", "能否讲", "能不能举", "举个", "描述一下", "说说"]
+        .iter().any(|prefix| key.starts_with(prefix))
+}
+
+fn expects_outcome(key: &str) -> bool {
+    experience_prompt(key) && [" and", "以及", "并说明", "并且", "然后"]
+        .iter().any(|end| key.ends_with(end))
+}
+
+fn unfinished_example(text: &str) -> bool {
+    if text.ends_with(['?', '？']) {
+        return false;
+    }
+    let key = question_key(text);
+    expects_outcome(&key) || (experience_prompt(&key)
+        && [" a time when", " a situation where", " an example of when", " an example of how",
+            "你遇到", "你遇到过的", "你曾经", "你是如何", "你是怎么"]
+            .iter().any(|end| key.ends_with(end)))
+}
+
 pub(crate) struct PendingAuto {
     ctx: AutoAnswerContext,
+    // Runtime-only (speaker epoch, provisional number) while the question is incomplete.
+    speaker: Option<(u32, u8)>,
     question: String,
     received: Instant,
 }
@@ -1080,9 +1132,15 @@ pub(crate) fn queue_auto_answer(
     let now = Instant::now();
     let text = seg.text.trim();
     let mut question = text.to_owned();
-    // Join at most one unfinished fragment from this capture, never replay history.
+    // Pending and overlapping matches cannot establish continuity. Do not wait for a match
+    // or use a late result to trigger an answer.
+    let live = guard.current_session.as_ref().map(|s| &s.live_speakers).filter(|s| s.enabled);
+    let speaker = live.and_then(|s| s.hints.get(&seg.segment_id).map(|&id| (s.epoch, id)));
+    let can_join = live.is_none() || speaker.is_some();
+    // Keep only the unfinished part of this turn, never replay transcript history.
     let previous = guard.partial_turn.take().filter(|first| {
-        first.received.elapsed() < Duration::from_secs(6)
+        can_join && first.speaker == speaker
+            && first.received.elapsed() < Duration::from_secs(6)
             && first.ctx.expected_session_id == session_id
             && first.ctx.channel == ctx.channel
             && Arc::ptr_eq(&first.ctx.stop_flag, &ctx.stop_flag)
@@ -1094,26 +1152,40 @@ pub(crate) fn queue_auto_answer(
             guard.partial_turn = previous;
             return false;
         }
-        if small_talk(&key) {
+        let interview = template.id == "interview";
+        if small_talk(&key) || (interview && previous.is_some() && matches!(key.as_str(),
+            "never mind" | "nevermind" | "scratch that" | "forget that question"
+            | "算了" | "不用回答了" | "算了，不用回答了" | "当我没问"))
+        {
             return false;
         }
-        if incomplete_turn(text, &key) {
-            let prefix = text.trim_end_matches([',', '，', '、', ':', '：', '…', '.']);
-            if text.len() <= 1024 && (template.should_answer(prefix)
-                || incomplete_turn(prefix, &question_key(prefix))) {
-                guard.latest_auto_at = Some(seg.timestamp);
-                guard.partial_turn = Some(PendingAuto { ctx, question, received: now });
-            }
-            return false;
-        }
+        const PAUSE: [char; 7] = [',', '，', '、', ':', '：', '…', '.'];
+        let prefix = text.trim_end_matches(PAUSE);
+        let starts_turn = template.should_answer(prefix.trim_end_matches(['?', '？']))
+            || incomplete_turn(prefix, &question_key(prefix));
+        let mut started = None;
+        // A linked second clause can look like a fresh question on its own.
+        let outcome = interview && starts_turn
+            && ["how did you ", "what did you learn", "how do you ", "你是怎么", "你如何", "你是如何", "你学到"]
+                .iter().any(|s| key.starts_with(s))
+            && previous.as_ref().is_some_and(|p| expects_outcome(&question_key(&p.question)));
         if let Some(first) = previous
-            && !template.should_answer(text.trim_end_matches(['?', '？']))
+            && (!starts_turn || outcome)
             && !["我们先", "我来", "换个话题", "let's ", "we will ", "i will "]
                 .iter().any(|s| key.starts_with(s))
         {
-            let prefix = first.question.trim_end_matches([',', '，', '、', ':', '：', '…', '.']);
-            let space = if prefix.ends_with(|c: char| c.is_ascii_alphanumeric()) { " " } else { "" };
-            question = format!("{prefix}{space}{text}");
+            let previous_text = first.question.trim_end_matches(PAUSE);
+            let space = if previous_text.ends_with(|c: char| c.is_ascii_alphanumeric()) { " " } else { "" };
+            question = format!("{previous_text}{space}{text}");
+            started = Some(first.received);
+        }
+        if incomplete_turn(text, &key) || (interview && unfinished_example(&question)) {
+            if can_join && question.len() <= 1024 && (starts_turn || started.is_some()) {
+                guard.latest_auto_at = Some(seg.timestamp);
+                // A second pause must not restart the original six-second window.
+                guard.partial_turn = Some(PendingAuto { ctx, speaker, question, received: started.unwrap_or(now) });
+            }
+            return false;
         }
         if !template.should_answer(&question) {
             return false;
@@ -1131,6 +1203,7 @@ pub(crate) fn queue_auto_answer(
     guard.latest_auto_at = Some(seg.timestamp);
     let pending = PendingAuto {
         ctx,
+        speaker: None,
         question,
         received: now,
     };
@@ -2094,6 +2167,26 @@ mod tests {
     }
 
     #[test]
+    fn spoken_prompts_do_not_require_a_question_mark() {
+        for text in [
+            "How many simultaneous users can we serve", "How much will the pilot cost.",
+            "How long did the migration take", "Who owns the launch checklist",
+            "What would you do if the queue failed", "Describe a time you led a migration.",
+            "试点什么时候上线。", "这次试点由谁负责", "谁来负责试点", "试点有多少人",
+            "你是如何排查故障的", "你会怎么设计这个系统",
+        ] {
+            assert!(should_auto_answer(text), "{text}");
+        }
+        for text in [
+            "I know how many teams we need", "The pilot starts next Friday",
+            "How many", "Who will", "我不知道试点什么时候上线", "我们要确认谁来负责试点",
+            "我会说明你是如何排查故障的", "试点有五十人", "试点什么时候上线还没定",
+        ] {
+            assert!(!should_auto_answer(text), "{text}");
+        }
+    }
+
+    #[test]
     fn defaults_and_legacy_settings_keep_auto_answer_explicit() {
         let defaults = crate::state::Settings::default();
         assert!(!defaults.auto_answer);
@@ -2114,6 +2207,51 @@ mod tests {
         assert_eq!(question_key("什么时候上线？"), question_key("什么时候上线。"));
         assert_ne!(question_key("Why C++?"), question_key("Why C#?"));
         assert_ne!(question_key("Is it 1.2?"), question_key("Is it 12?"));
+    }
+
+    #[tokio::test]
+    async fn automatic_questions_observe_same_input_speaker_boundaries() {
+        let state = AppState::new(Settings::default());
+        let mut g = state.inner.lock().await;
+        let mut session = crate::state::SessionRecord::new(ModelMode::Local);
+        let sid = session.session_id.clone();
+        session.template = Some(serde_json::from_value(serde_json::json!({
+            "id":"interview","name":"Interview","source":"system_audio","trigger":"question",
+            "sections":["Evidence"],"manual":false,"ephemeral":false,"cloud":false
+        })).unwrap());
+        session.live_speakers.enabled = true;
+        g.current_session = Some(session);
+        g.settings.auto_answer = true;
+        g.settings.auto_answer_source = AutoAnswerSource::SystemAudio;
+        g.session_phase = SessionPhase::Active;
+        let flag = Arc::new(AtomicBool::new(false));
+        g.mic_stop_flags.insert("system_audio".into(), flag.clone());
+        let send = |g: &mut crate::state::RuntimeInner, id: &str, text: &str, frame: u8| {
+            let seg = TranscriptSegment {
+                segment_id: id.into(), timestamp: Utc::now(),
+                channel: "system_audio".into(), text: text.into(),
+            };
+            let session = g.current_session.as_mut().unwrap();
+            crate::speakers::apply_frame_match(session, id, 1, 0, 800, &[frame; 10]);
+            queue_auto_answer(g, &seg, &sid, flag.clone())
+        };
+        for next in [2, 5, 0] {
+            assert!(!send(&mut g, "a", "Could you describe,", 1));
+            assert!(g.partial_turn.is_some());
+            assert!(!send(&mut g, "b", "the mobile client", next), "frame {next}");
+            assert!(g.partial_turn.is_none() && g.pending_auto.is_none());
+        }
+        assert!(!send(&mut g, "c", "Could you describe,", 1));
+        assert!(send(&mut g, "d", "the mobile client", 1));
+        assert_eq!(g.pending_auto.take().unwrap().question, "Could you describe the mobile client");
+
+        assert!(!send(&mut g, "e", "How many", 1));
+        g.current_session.as_mut().unwrap().live_speakers.epoch += 1;
+        assert!(!send(&mut g, "f", "teams can join", 1));
+        assert!(!send(&mut g, "g", "How many", 0));
+        assert!(g.partial_turn.is_none());
+        assert!(send(&mut g, "h", "Who owns the pilot?", 0));
+        assert_eq!(g.pending_auto.take().unwrap().question, "Who owns the pilot?");
     }
 
     #[tokio::test]
@@ -2152,6 +2290,54 @@ mod tests {
         assert!(!send(&mut g, "嗯", &flag));
         assert!(send(&mut g, "上一个项目。", &flag));
         assert_eq!(g.pending_auto.take().unwrap().question, "请你介绍一下上一个项目。");
+        for (opening, last, complete) in [
+            ("How many", "teams can join the pilot", "How many teams can join the pilot"),
+            ("Who will", "own the review", "Who will own the review"),
+            ("谁来负责", "试点的预算", "谁来负责试点的预算"),
+            ("你会怎么", "设计这个系统", "你会怎么设计这个系统"),
+        ] {
+            assert!(!send(&mut g, opening, &flag));
+            assert!(g.partial_turn.is_some());
+            assert!(send(&mut g, last, &flag));
+            assert_eq!(g.pending_auto.as_ref().unwrap().question, complete);
+            assert!(!send(&mut g, complete, &flag));
+            assert_eq!(g.pending_auto.take().unwrap().question, complete);
+        }
+        for (opening, middle, last, complete) in [
+            ("Tell me about a time when", "you fixed a production outage and", "how did you measure recovery?",
+             "Tell me about a time when you fixed a production outage and how did you measure recovery?"),
+            ("能不能讲一次你遇到", "线上故障的经历，以及", "你是怎么解决的？",
+             "能不能讲一次你遇到线上故障的经历，以及你是怎么解决的？"),
+            ("Could you describe,", "for the mobile client,", "a cache failure?",
+             "Could you describe for the mobile client a cache failure?"),
+            ("请你介绍一下", "上一个项目中，", "遇到的困难。", "请你介绍一下上一个项目中遇到的困难。"),
+        ] {
+            assert!(!send(&mut g, opening, &flag));
+            let first = g.partial_turn.as_ref().unwrap().received;
+            assert!(!send(&mut g, middle, &flag));
+            assert_eq!(g.partial_turn.as_ref().unwrap().received, first);
+            assert!(send(&mut g, last, &flag));
+            assert_eq!(g.pending_auto.as_ref().unwrap().question, complete);
+            assert!(!send(&mut g, complete, &flag));
+            assert_eq!(g.pending_auto.take().unwrap().question, complete);
+        }
+        assert!(!send(&mut g, "Could you describe,", &flag));
+        assert!(!send(&mut g, "Can you explain how", &flag));
+        assert!(send(&mut g, "the queue works?", &flag));
+        assert_eq!(g.pending_auto.take().unwrap().question, "Can you explain how the queue works?");
+        assert!(!send(&mut g, "Could you describe,", &flag));
+        assert!(!send(&mut g, "换个话题，我们先休息。", &flag));
+        assert!(g.partial_turn.is_none());
+        for withdrawal in ["Never mind.", "算了，不用回答了。"] {
+            assert!(!send(&mut g, "Describe a time when", &flag));
+            assert!(!send(&mut g, withdrawal, &flag));
+            assert!(g.partial_turn.is_none() && g.pending_auto.is_none());
+        }
+        assert!(!send(&mut g, "Tell me about a time when", &flag));
+        assert!(send(&mut g, "Who owns the incident review?", &flag));
+        assert_eq!(g.pending_auto.take().unwrap().question, "Who owns the incident review?");
+        assert!(send(&mut g, "Describe a time when you disagreed with your lead.", &flag));
+        assert!(g.pending_auto.take().is_some());
         for reason in ["expired", "capture", "paused"] {
             assert!(!send(&mut g, "Can you explain how", &flag));
             match reason {
