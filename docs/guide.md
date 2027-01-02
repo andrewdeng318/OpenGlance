@@ -116,6 +116,8 @@ After an unexpected exit, the next launch shows a recovery banner and a **Recove
 
 If an input disconnects, the other input keeps running. OpenGlance transcribes the last buffered speech from the stopped input without generating a new automatic answer. When transcript saving is enabled, the archive flags the interruption and skips automatic notes. Check the selected device, then pause and resume to reconnect. Silence alone does not mark a recording as incomplete.
 
+Before starting, select the audio source and whether to keep the recording. Optional AI, materials and archive controls are under **AI and meeting options**. Changes apply only to this meeting.
+
 Choose **End meeting**, then **Save only** or **Save and generate recap**. A recap starts after the archive opens and uses the displayed model. If the destination changed or the cloud acknowledgment is missing, the saved meeting stays available for manual review. **Return to meeting** closes the dialog without ending the call. **Discard** requires a separate confirmation. A failed save leaves the meeting paused and can be retried. The dialog shows whether recording was kept during the meeting. It cannot make a recording retroactively.
 
 When you save and end a meeting with transcript saving enabled, capture stops immediately. OpenGlance waits up to eight seconds for the last speech requests. A timeout or transcription failure marks the archive as incomplete and skips automatic notes. You can still inspect the available text and request notes manually. Discarding a meeting cancels pending work.

@@ -140,3 +140,9 @@ dialog:has(> #calendar-brief) > #error, dialog:has(> #calendar-brief) > .actions
 .match-list { display:flex; flex-direction:column; gap:4px; margin:8px 0 }
 .match-list .row { min-height:32px; padding:3px 0 }
 @media(max-width:700px) { .cb-grid { grid-template-columns:1fr } }
+
+.meeting-essentials { border-top:1px solid var(--line) }
+.meeting-essentials .row > label:not(.chip) { min-width:67px; font-weight:550 }
+.meeting-extra { margin-top:12px; border-top:1px solid var(--line) }
+.meeting-extra summary { cursor:pointer; color:var(--accent); padding:10px 0; font-weight:600 }
+.meeting-extra summary:focus-visible { outline:2px solid var(--accent); outline-offset:2px }

@@ -71,6 +71,8 @@ pub struct Start {
     pub series: Option<crate::series::edition::Selection>,
     pub template: Template,
     pub instruction: String,
+    pub audio_source: Option<AutoAnswerSource>,
+    pub automatic_answers: Option<bool>,
     pub packs: Vec<Attachment>,
     #[serde(default)]
     pub recurring_ids: Vec<String>,
@@ -183,7 +185,7 @@ impl Start {
     }
 
     pub fn prepare(self, defaults: &Settings, packs: &[ContextPack]) -> Result<Plan, String> {
-        let t = self.template;
+        let mut t = self.template;
         if self.keep_audio && (t.manual || t.ephemeral || !defaults.save_transcripts || !defaults.export_json) {
             return Err("recording".into());
         }
@@ -236,6 +238,9 @@ impl Start {
         if t.trigger != trigger || t.source != source {
             return Err("template".into());
         }
+        if let Some(audio_source) = self.audio_source {
+            t.source = audio_source;
+        }
         let mut s = defaults.clone();
         s.model_mode = if t.cloud {
             ModelMode::Hybrid
@@ -272,7 +277,7 @@ impl Start {
         {
             return Err("system".into());
         }
-        s.auto_answer = !t.manual && t.trigger != Trigger::Manual;
+        s.auto_answer = !t.manual && self.automatic_answers.unwrap_or(t.trigger != Trigger::Manual);
         s.auto_answer_source = t.source.clone();
         s.system_prompt.push_str("\nMeeting instructions: ");
         s.system_prompt.push_str(role);
@@ -379,6 +384,29 @@ mod tests {
             "destinationKey":context::current_llm_destination(&settings()).key,
             "instruction":"","packs":[],"expectedSystemMode":"screen_capture_kit","enableSystem":true
         })).unwrap()
+    }
+
+    #[test]
+    fn meeting_audio_and_automatic_answers_override_only_the_current_plan() {
+        let defaults = settings();
+        let mut req = interview();
+        req.template.id = "team".into();
+        req.template.source = AutoAnswerSource::All;
+        req.template.trigger = Trigger::Manual;
+        req.audio_source = Some(AutoAnswerSource::Microphone);
+        req.automatic_answers = Some(true);
+        let plan = req.prepare(&defaults, &[]).unwrap();
+        assert!(plan.template.microphone() && !plan.template.system());
+        assert_eq!(plan.template.trigger, Trigger::Manual);
+        assert!(plan.settings.auto_answer);
+        assert_eq!(plan.settings.system_audio_mode, SystemAudioMode::Disabled);
+        assert_eq!(defaults.system_audio_mode, SystemAudioMode::Disabled);
+
+        let mut req = interview();
+        req.automatic_answers = Some(false);
+        let plan = req.prepare(&defaults, &[]).unwrap();
+        assert!(!plan.settings.auto_answer);
+        assert!(plan.template.system() && !plan.template.microphone());
     }
 
     #[test]

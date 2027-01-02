@@ -24,7 +24,7 @@ Place a 26px microphone between the question field and its existing controls. Us
 
 ## Meeting setup
 
-Use a two-column chooser with a preset rail, explicit interview role, four behavior cards and a persistent action row. Present the input source, trigger, reply style and recap sections before capture. Keep the meeting-only system audio control separate from the saved device setting. Synthetic trials never activate the microphone or send a prompt. A new selection resets materials and cloud permission. The overlay preserves the active trigger and live-only indicator at narrow widths.
+Use a two-column chooser with a preset rail, explicit interview role and a persistent start action. Keep the audio source and recording choice visible. Put the session’s automatic answers, AI destination, materials, series and archive choices under a disclosure. Present the input source, trigger, reply style and recap sections before capture. Keep the meeting-only system audio control separate from the saved device setting. Synthetic trials never activate the microphone or send a prompt. A new selection resets materials and cloud permission. The overlay preserves the active trigger and live-only indicator at narrow widths.
 
 ## Meeting series
 

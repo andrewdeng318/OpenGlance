@@ -71,7 +71,7 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
   const outputs = {team:tr('提炼讨论要点','Discussion highlights'),interview:tr('第一人称回答草稿','First-person draft'),
     interviewer:tr('建议深入追问','Suggested follow-ups'),client:tr('沟通提醒','Scope reminders'),
     review:tr('对比方案与风险','Options and risks'),custom:tr('自定义建议','Custom guidance')};
-  const sourceNames = {all:tr('双方语音','Both sides'),system_audio:tr('只听对方','System only'),microphone:tr('只听我说','Microphone only')};
+  const sourceNames = {all:tr('麦克风＋系统音频','Microphone + system audio'),system_audio:tr('仅系统音频','System audio only'),microphone:tr('仅麦克风','Microphone only')};
   const triggerNames = {manual:tr('手动提问','On demand'),question:tr('自动识别提问','Detect questions'),response:tr('对方回答结束后','After responses'),client:tr('问题或承诺风险','Questions or commitments')};
   const custom = readRules();
   const all = () => [...builtins,...custom];
@@ -89,6 +89,7 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
   const savedCloud = (s.modelMode === 'hybrid' || s.modelMode === 'cloud') &&
     s.cloudDisclosureAccepted && snap.llmDestination.isCloud && snap.llmDestination.configured;
   let keepAudio = false;
+  let audioSource = rule.source, automaticAnswers = rule.trigger !== 'manual';
   let manual = false, cloud = savedCloud, ephemeral = !s.saveAnswers && !s.saveTranscripts;
   let busy = false;
   const dialog = document.createElement('dialog');
@@ -105,15 +106,17 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
   dialog.addEventListener('cancel',e=>{if(busy)e.preventDefault()});
   pop.addEventListener('cancel',e=>{if(busy)e.preventDefault()});
   const audioAllowed = () => !manual && !ephemeral && s.saveTranscripts && s.exportJson;
-  const sourceBlocked = () => !manual && rule.source !== 'microphone' &&
+  const sourceBlocked = () => !manual && audioSource !== 'microphone' &&
     (s.systemAudioMode==='disabled' || (s.systemAudioMode==='loopback' && !s.loopbackDevice));
   const destination = () => cloud ? snap.llmDestination : snap.localDestination;
   const canEnableAndStart = () => sourceBlocked() && s.systemAudioMode === 'disabled';
   const modelBlocked = () => !destination()?.configured || (cloud && (!snap.llmDestination.isCloud || !s.cloudDisclosureAccepted));
-  const automatic = () => !manual && rule.trigger !== 'manual';
+  const automatic = () => !manual && automaticAnswers;
+  const activeTrigger = () => !automatic() ? triggerNames.manual : triggerNames[rule.trigger === 'manual' ? 'question' : rule.trigger];
   const name = (r:Rule) => ['interview','interviewer'].includes(r.id) ? tr('面试','Interview') : r.name;
   function choose(r:Rule) {
     rule = r; manual = keepAudio = false;
+    audioSource = r.source; automaticAnswers = r.trigger !== 'manual';
     render();
   }
   function group(label:string, items:[string,string][], selected:string) {
@@ -135,21 +138,20 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
     if (!ephemeral && !s.saveAnswers && !s.saveTranscripts) {
       return button('private',tr('改为仅会中','Use live only'),'solid');
     }
-    return canEnableAndStart()
-      ? button('start-with-audio',tr('开始会议（含系统音频）','Start meeting with system audio'),'solid')
-      : button('start',tr('开始会议','Start meeting')+' →','solid');
+    return button('start',tr('开始会议','Start meeting'),'solid');
   }
   function render(){
     if (!audioAllowed()) keepAudio = false;
+    const expanded = app.querySelector<HTMLDetailsElement>('.meeting-extra')?.open;
     const interview = rule.id === 'interview' || rule.id === 'interviewer';
     const title = tr('新建会议','New meeting');
-    const listen = tr('听谁','Audio source'), trigger = tr('何时触发','When to help'), mode = tr('处理方式','Processing'), storage=tr('会后处理','After meeting');
+    const listen = tr('音频来源','Audio source'), mode = tr('处理方式','Processing'), storage=tr('会后处理','After meeting');
     const legacy = tr('按原设置开始','Use current settings');
     const icons = [ICON.mic,ICON.fileText,ICON.fileText,ICON.sparkles,ICON.cpu];
     const hint = cloud ? tr('本地转写 · 使用已授权的云端模型','Local transcription · Uses your authorized cloud model') : tr('语音与回答均在本地处理','Local transcription and answers');
     const archiveNote = !s.saveAnswers ? tr('已关闭保存回答，无法生成纪要','Notes need saved answers')
       : cloud ? tr('本机保存，结束时可选择生成纪要','Save locally and choose at the end whether to generate a recap.')
-      : s.autoLocalSummary ? tr('本机保存并自动整理','Local archive and automatic notes') : tr('自动总结已关闭，可手动生成','Automatic notes off. Generate manually.');
+      : tr('本机保存，结束时可选择生成纪要','Save locally and choose at the end whether to generate a recap.');
     app.innerHTML=`<aside>
       <div class="cap">${tr('会议模板','MEETING TEMPLATES')}</div>
       <div id="templates">${all().map((r,i)=>r.id==='interviewer'?'':`<button class="template" data-do="pick-${i}" aria-pressed="${r===rule || (r.id==='interview'&&interview)}">${(icons[i]??ICON.fileText)(17)}<span>${esc(name(r))}</span></button>`).join('')}</div>
@@ -162,16 +164,27 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
       <div class="content">
         <div class="top"><h1>${esc(name(rule))}</h1>${interview?group(tr('面试角色','Role'),[['interview',tr('我应聘','Candidate')],['interviewer',tr('我面试别人','Interviewer')]],rule.id):''}</div>
         <p class="intro">${manual?tr('仅手动输入问题，不采集任何声音。','Text input only. No audio capture.'):descriptions[rule.id]}</p>
-        <div class="grid">
-          ${card(ICON.mic(),listen,manual?tr('不采集语音','No audio'):sourceNames[rule.source],manual?tr('仅输入文字','Text only'):rule.source==='system_audio'?tr('系统播放的声音，可能包含其他应用。麦克风关闭','System playback may include other apps. Microphone off.'):rule.source==='all'?tr('麦克风与系统音频','Microphone and system audio'):tr('仅使用麦克风','No system audio'))}
-          ${card(ICON.sparkles(),trigger,automatic()?triggerNames[rule.trigger]:triggerNames.manual,automatic()?tr('等说完再生成建议','Wait for the speaker to finish'):tr('只有主动提问才会回答','Only when you ask'))}
-          ${card(ICON.cpu(),tr('怎么回答','Assistance'),outputs[rule.id],rule.instruction)}
-          ${card(ICON.fileText(),tr('会后留什么','Recap'),ephemeral?tr('仅会中使用','Live only'):series?.format?tr('项目纪要','Project recap'):tr('本场纪要','Meeting notes'),ephemeral?tr('不保存本场内容','No local record'):(series?.format?.headings ?? rule.sections).join(' · '))}
+        <div class="options meeting-essentials">
+          <div class="row"><label for="meeting-source">${listen}</label><select id="meeting-source" ${manual?'disabled':''}>
+            ${sources.map(source=>`<option value="${source}" ${audioSource===source?'selected':''}>${sourceNames[source]}</option>`).join('')}</select>
+            <span class="sub">${tr('系统音频包括视频或通话的声音。','System audio includes video or call playback.')}</span></div>
+          <div class="row"><span>${tr('录音','Recording')}</span>
+            <label class="chip"><input type="checkbox" id="keep-audio" ${keepAudio?'checked':''} ${audioAllowed()?'':'disabled'}>${tr('仅本场保留录音','Keep audio for this meeting')}</label>
+            <span class="sub">${audioAllowed()?tr('仅存本机，可单独删除。请先征得参会者同意。','Local only. Delete separately. Get consent before recording.'):
+              manual||ephemeral?tr('仅会中或手动输入时不可用。','Unavailable in live-only or typing mode.'):tr('需开启保存转写和 JSON 归档。','Requires saved transcripts and JSON archives.')}</span></div>
+          ${canEnableAndStart()?`<p class="flag">${ICON.alert()}${tr('系统音频仅为本场开启。首次使用时，macOS 可能要求授权。','System audio is enabled for this meeting only. macOS may ask for permission on first use.')}</p>`:''}
+          ${sourceBlocked()&&!canEnableAndStart()?`<p class="flag">${ICON.alert()}${tr('已选回环模式，请先选择音频设备。','Select a device for loopback audio.')}</p>`:''}
+          ${manual?`<div class="flag">${tr('仅手动输入','Text only')}${button('reset',tr('恢复音频','Restore audio'),'link')}</div>`:''}
         </div>
-        <div class="options">
-          ${sourceBlocked()?`<div class="flag">${ICON.alert()}${s.systemAudioMode==='disabled'?tr('应用内已关闭系统音频，目前只能听到麦克风。','System audio is off in OpenGlance. Only the microphone is enabled.'):tr('已选回环模式，请先选择音频设备。','Select a device for loopback audio.')}
-          ${s.systemAudioMode==='disabled'?tr('开始时可仅为本场开启。','Start with system audio for this meeting only.'):button('models',tr('选择设备','Select device'),'link')}
-          ${button('manual',tr('改手动输入','Switch to typing'),'link')}</div>`:manual?`<div class="flag">${tr('仅手动输入','Text only')}${button('reset',tr('恢复原规则','Reset'),'link')}</div>`:''}
+        <details class="meeting-extra" ${expanded?'open':''}><summary>${tr('本场 AI 与会后设置','AI and meeting options')}</summary>
+          <div class="grid">
+            ${card(ICON.cpu(),tr('怎么回答','Assistance'),outputs[rule.id],rule.instruction)}
+            ${card(ICON.fileText(),tr('纪要结构','Recap format'),ephemeral?tr('仅会中使用','Live only'):series?.format?tr('项目纪要','Project recap'):tr('本场纪要','Meeting notes'),ephemeral?tr('不保存本场内容','No local record'):(series?.format?.headings ?? rule.sections).join(' · '))}
+          </div>
+          <div class="options">
+          <div class="row"><label class="chip"><input type="checkbox" id="meeting-auto" ${automaticAnswers?'checked':''} ${manual?'disabled':''}>${tr('本场自动回答','Automatic answers for this meeting')}</label>
+            <span class="sub">${tr('也可在悬浮窗随时切换。','You can also change this in the overlay.')}</span></div>
+          ${!manual?button('manual',tr('改手动输入','Switch to typing'),'link'):''}
           <div class="row"><span>${mode}</span>${group(mode,[['local',tr('本地','Local')],['cloud',tr('云端','Cloud')]],cloud?'cloud':'local')}
           <span class="sub">${modelBlocked()?'':esc(destination().model)+' · '}${hint}</span></div>
           ${modelBlocked()?`<div class="flag">${cloud?tr('需先配置云端模型并确认数据去向。','Configure cloud access first.'):tr('请先选择本地回答模型，或切换到云端。','Select a local model or switch to cloud.') }${button('models',tr('模型与音频','Audio & AI'),'link')}</div>`:''}
@@ -181,16 +194,12 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
           <div class="row"><span>${seriesLabel}</span><span class="sub">${ephemeral?tr('仅会中模式不关联系列','Unavailable in live-only mode'):
             series?esc(series.name)+' · '+(series.brief?(series.agenda?tr('会前议程','Agenda'):series.focusId?tr('跟进单场','Follow-up'):tr('已确认的简报','Approved brief'))+' · '+tokens()+' tokens':series.linkOnly?linkOnly:tr('暂无简报','No brief'))+(series.vocabularyVersion?tr(' · 术语纠错',' · Glossary'):''):tr('独立会议','Standalone meeting')}</span>
             ${button('series',series?tr('查看或更改','Review or change'):tr('选择系列','Choose series'),'link',ephemeral)}</div>
-          <div class="row"><span>${storage}</span>${group(storage,[['private',tr('仅会中','Live only')],['notes',s.saveAnswers?tr('生成纪要','Notes'):tr('仅留档','Archive')]],ephemeral?'private':'notes')}
+          <div class="row"><span>${storage}</span>${group(storage,[['private',tr('仅会中','Live only')],['notes',tr('保存记录','Save record')]],ephemeral?'private':'notes')}
           <span class="sub">${ephemeral?tr('结束后清空，不写入本地归档','Cleared on end. No local archive.'):archiveNote}</span></div>
-          <div class="row"><span>${tr('录音','Recording')}</span>
-            <label class="chip"><input type="checkbox" id="keep-audio" ${keepAudio?'checked':''} ${audioAllowed()?'':'disabled'}>${tr('仅本场保留录音','Keep audio for this meeting')}</label>
-            <span class="sub">${audioAllowed()?tr('仅存本机，可单独删除。请先征得参会者同意。','Local only. Delete separately. Get consent before recording.'):
-              manual||ephemeral?tr('仅会中或手动输入时不可用。','Unavailable in live-only or typing mode.'):tr('需开启保存转写和 JSON 归档。','Requires saved transcripts and JSON archives.')}</span></div>
           ${!ephemeral && (!s.saveAnswers||!s.saveTranscripts)?`<div class="flag">${tr('按隐私设置保存，部分内容不会留档。','Some content is excluded by your privacy settings.') }${button('archive',tr('查看设置','Review'),'link')}</div>`:''}
-        </div>
+        </div></details>
       </div>
-      <div class="bottom"><span class="line">${ICON.shield()}${manual?tr('无录音','No recording'):s.sttLanguage==='auto'?tr('中英自动识别 · 按语音片段','Auto language per utterance'):esc(s.sttLanguage)}</span>
+      <div class="bottom"><span class="line">${ICON.shield()}${esc(name(rule))} · ${activeTrigger()}</span>
       <div class="actions">${button('try',ICON.play(13)+tr('浮窗试用','Try overlay'),'outline') + primaryAction()}</div></div>
     </section>`;
   }
@@ -606,7 +615,7 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
     const [text,reply]=samples[rule.id];
     const label=show?tr('再次试用','Again'):tr('模拟提问','Simulate question');
     sheet(tr('浮窗试用','Try overlay'),`<p>${tr('示例内容 · 无录音，不调用模型。','Sample only. No audio or AI requests.')}</p>
-      <div class="preview"><strong>${esc(rule.name)} · ${automatic()?triggerNames[rule.trigger]:triggerNames.manual}</strong>
+      <div class="preview"><strong>${esc(rule.name)} · ${activeTrigger()}</strong>
       <p>${show?text:tr('等待提问…','Waiting for a question…')}</p><hr><p id="response" aria-live="polite">${show&&automatic()?tr('正在生成建议…','Preparing a suggestion…'):tr('按需提问','Ask when ready')}</p></div>`,
       show&&!automatic()?'suggest':'simulate',show&&!automatic()?tr('手动提问','Ask now'):label);
     const node=pop.querySelector('#response')!;
@@ -617,7 +626,7 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
   }
   function request(useSystemAudio: boolean):MeetingStart {
     const {instruction,...fields}=rule;
-    return {template:{...fields,manual,cloud,ephemeral},instruction:rule.id==='custom'?instruction:'',
+    return {template:{...fields,manual,cloud,ephemeral},instruction:rule.id==='custom'?instruction:'',audioSource,automaticAnswers,
       series: series && !ephemeral ? {id:series.id,title:series.title,version:series.brief?.version??null,
         focusId:series.focusId,agendaKeys:series.agenda?.keys,vocabularyVersion:series.vocabularyVersion,
         formatVersion:series.format?.version,cloudConfirmed:cloud&&savedCloud} : undefined,
@@ -726,9 +735,8 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
           <p>${esc(snap.llmDestination.label)} · ${s.autoAnswer?triggerNames.question:triggerNames.manual}</p>
           <p>${esc(snap.mountedContext?.title??'')}</p>`,'quick',tr('开始会议','Start meeting'));return;
       case 'quick':await begin(null);return;
-      case 'start-with-audio':
       case 'start': {
-        const useSystemAudio = key === 'start-with-audio' && canEnableAndStart();
+        const useSystemAudio = canEnableAndStart();
         if ((sourceBlocked()&&!useSystemAudio)||modelBlocked()||(!ephemeral&&!s.saveAnswers&&!s.saveTranscripts)) return;
         if(materialSize(docs,series?.brief?.text).over)throw new Error('materials');
         await begin(request(useSystemAudio));return;
@@ -745,8 +753,17 @@ export async function chooseMeeting(settingsTab: (tab: Tab) => void, reuse?: Mee
     render();
   }
   root.addEventListener('change',e=>{
-    if (e.target instanceof HTMLInputElement && e.target.id === 'keep-audio') {
-      keepAudio = audioAllowed() && e.target.checked;
+    const control = e.target;
+    if (control instanceof HTMLInputElement && control.id === 'keep-audio') {
+      keepAudio = audioAllowed() && control.checked;
+    } else if (control instanceof HTMLInputElement && control.id === 'meeting-auto') {
+      automaticAnswers = control.checked;
+      render();
+      root.querySelector<HTMLElement>('#meeting-auto')?.focus();
+    } else if (control instanceof HTMLSelectElement && control.id === 'meeting-source') {
+      audioSource = control.value as Rule['source'];
+      render();
+      root.querySelector<HTMLElement>('#meeting-source')?.focus();
     }
   });
   root.addEventListener('click',e=>{
