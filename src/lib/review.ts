@@ -11,7 +11,7 @@ const messages = {
     scope: '依据', summary: '仅纪要', transcript: '仅转写', all: '转写、问答与截图观察', local: '本机', cloud: '云端',
     info: '纪要与追问仅保存在本机，不写入镜像目录。', send: '本次发送', confirm: '确认发送', replace: '将替换当前纪要，保留原始记录和追问。',
     privacy: '只发送以下文字和本次问题，不包含图片、音频或其他会议。服务商可能计费。', overwrite: '确认重新生成',
-    noAuto: '云端不会自动生成纪要。每次发送前都需要确认。', wait: '正在生成纪要…', asking: '正在查阅本场会议…', saving: '正在保存修改…',
+    noAuto: '云端不会自动生成纪要，点击后才会发送。', wait: '正在生成纪要…', asking: '正在查阅本场会议…', saving: '正在保存修改…',
     errors: {
       config: '请先到「模型与音频」配置可用的模型并保存。', key: '请检查当前模型的 API 密钥与访问权限。',
       network: '模型连接失败，请检查服务后重试。原记录已保留。', incomplete: '模型未返回完整内容，原记录已保留。请重试。',
@@ -28,7 +28,7 @@ const messages = {
     scope: 'Use', summary: 'Notes only', transcript: 'Transcript only', all: 'Transcript, Q&A and observations', local: 'Local', cloud: 'Cloud',
     info: 'Notes and follow-ups stay in the local archive, outside the mirror folder.', send: 'Send once', confirm: 'Confirm and send', replace: 'This replaces the notes and keeps the original record and follow-ups.',
     privacy: 'Only the selected text and current question will be sent. No images, audio or other meetings. Provider charges may apply.', overwrite: 'Confirm regeneration',
-    noAuto: 'Cloud generation is manual. Confirm each request before sending.', wait: 'Generating notes…', asking: 'Reviewing this meeting…', saving: 'Saving edits…',
+    noAuto: 'Cloud notes are manual and only send when you click.', wait: 'Generating notes…', asking: 'Reviewing this meeting…', saving: 'Saving edits…',
     errors: {
       config: 'Configure and save a model in Audio & AI first.', key: 'Check your API key and model access.',
       network: 'Model unavailable. Check the connection and retry. Your record is safe.', incomplete: 'Incomplete response. Try again. Original record retained.',
@@ -101,9 +101,10 @@ export class ReviewPanel {
   private async run(action: ReviewAction, confirmed: boolean): Promise<void> {
     const review = this.detail.review;
     if (!review || this.job) return;
-    const dest = this.snapshot().llmDestination;
+    const { llmDestination: dest, settings } = this.snapshot();
+    const needsCloudConfirm = dest.isCloud && !settings.cloudDisclosureAccepted;
     this.error = '';
-    if (action.kind !== 'edit' && !confirmed && (dest.isCloud || (action.kind === 'summarize' && review.summary))) {
+    if (action.kind !== 'edit' && !confirmed && (needsCloudConfirm || (action.kind === 'summarize' && review.summary))) {
       if (action.kind === 'summarize' && action.automatic) return;
       this.pending = { action, key: dest.key };
       this.refresh();
@@ -117,7 +118,7 @@ export class ReviewPanel {
     try {
       const result = await api.updateReview({
         sessionId: this.id, requestId: id, fingerprint: this.detail.fingerprint, revision: review.revision,
-        destinationKey: dest.key, cloudConfirmed: dest.isCloud && confirmed, action,
+        destinationKey: dest.key, cloudConfirmed: dest.isCloud && (confirmed || settings.cloudDisclosureAccepted), action,
       });
       if (result.sessionId !== this.id) throw 'stale';
       this.detail.review = result;
@@ -180,11 +181,12 @@ export class ReviewPanel {
     const scope = pending?.action.kind === 'ask' ? pending.action.scope : this.detail.format === 'markdown' ? 'transcript' : 'all';
     const button = (id: string, label: string, primary = false, disabled = false) =>
       `<button type="button" class="btn btn-sm ${primary ? 'btn-primary' : ''}" id="review-${id}" data-action="review-${id}" ${disabled ? 'disabled' : ''}>${esc(label)}</button>`;
+    const needsCloudNotice = dest.isCloud && !settings.cloudDisclosureAccepted;
     const notice = pending ? `<div class="notice notice-amber review-notice" role="alert">
         ${pending.action.kind === 'summarize' && summary ? `<strong>${esc(m.replace)}</strong>` : ''}
-        ${dest.isCloud ? `<strong>${esc(m.send)} · ${esc(dest.model)} · ${esc(dest.endpoint)}</strong>
+        ${needsCloudNotice ? `<strong>${esc(m.send)} · ${esc(dest.model)} · ${esc(dest.endpoint)}</strong>
           <div>${esc(m.scope)} · ${esc(m[scope])}</div><div>${esc(m.privacy)}</div>` : ''}
-        <div class="review-tools">${button('cancel',d.ovCancel)}${button('confirm',dest.isCloud ? m.confirm : m.overwrite,true)}</div></div>`
+        <div class="review-tools">${button('cancel',d.ovCancel)}${button('confirm',needsCloudNotice ? m.confirm : m.overwrite,true)}</div></div>`
       : job ? `<div role="status"><div class="card-header">${esc(job.kind === 'ask' ? m.asking : job.kind === 'edit' ? m.saving : m.wait)}
         ${job.kind !== 'edit' ? button('cancel',d.ovCancel) : ''}</div><div class="shimmer-bar"></div></div>`
       : err ? `<div class="notice notice-rose" role="alert">${esc(error)}</div>` : '';

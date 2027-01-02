@@ -60,12 +60,11 @@ export async function editMaterials(start: AppSnapshot, latest: () => AppSnapsho
       <h3>${tr('可选临时资料','Optional materials')}</h3>
       ${packs.map(card).join('') || tr('暂无资料，请先在主窗口的「上下文包」中添加。','Add a context pack in Preferences first.')}
       ${dest.isCloud ? `<section class="lm-cloud"><strong>${esc(dest.label)}</strong><div>${esc(dest.endpoint)}</div>
-        <label><input type="checkbox" id="lm-consent">${tr('同意将以上所选内容发送至此模型，用于','Send this selection to this model for ')}${scope}</label></section>` : ''}
+        <div>${esc(dest.model)}</div></section>` : ''}
     </div>
     <footer><span role="status"></span><button class="btn btn-xs" data-cancel>${tr('取消','Cancel')}</button>
     <button class="btn btn-xs btn-primary" id="lm-apply">${tr('确认更新','Apply')}</button></footer>`;
   const choices = Array.from(dlg.querySelectorAll<HTMLInputElement>('[data-index]'));
-  const consent = dlg.querySelector<HTMLInputElement>('#lm-consent');
   const apply = dlg.querySelector<HTMLButtonElement>('#lm-apply')!;
   const status = dlg.querySelector<HTMLElement>('[role="status"]')!;
   const picked = () => choices.flatMap((input, i) => input.checked ? [packs[i]] : []);
@@ -75,19 +74,15 @@ export async function editMaterials(start: AppSnapshot, latest: () => AppSnapsho
     const size = tokens(parts);
     const over = size > 4000 || parts.length > 12;
     const changed = data.needsConsent || docs.length !== selected.length || docs.some(p => !selected.includes(p.id));
-    const required = dest.isCloud && parts.length > 0;
+    const blocked = dest.isCloud && parts.length > 0 && (!dest.configured || !latest()?.settings.cloudDisclosureAccepted);
     dlg.querySelector('output')!.textContent = `${size} / 4000 tokens`;
     dlg.querySelector('progress')!.value = size;
     dlg.classList.toggle('over', over);
-    if (consent) consent.disabled = !required;
     status.textContent = over ? tr('最多 12 份，合计 4,000 tokens。','Up to 12 items and 4,000 tokens.')
-      : changed && required && !consent?.checked ? tr('请在列表底部确认云端授权 ↓','Confirm cloud access at the end of the list ↓') : scope;
-    apply.disabled = !changed || over || (required && !consent?.checked);
+      : blocked ? tr('请先在模型与音频中配置模型并确认数据去向。','Configure the model and confirm the cloud data-flow notice in Audio & AI first.') : scope;
+    apply.disabled = !changed || over || blocked;
   }
-  dlg.onchange = e => {
-    if (consent && e.target !== consent) consent.checked = false;
-    refresh();
-  };
+  dlg.onchange = refresh;
   for (const btn of dlg.querySelectorAll<HTMLButtonElement>('[data-cancel]')) btn.onclick = () => dlg.close();
   let saved = false;
   let saving = false;
@@ -96,7 +91,7 @@ export async function editMaterials(start: AppSnapshot, latest: () => AppSnapsho
     if (saving || apply.disabled || !current(latest(), sessionId)) return;
     saving = true;
     const selected = picked().map(({id, updatedAt}) => ({id, updatedAt}));
-    const update = {revision:data.revision, selected, destinationKey:dest.key, confirmCloud:!!consent?.checked};
+    const update = {revision:data.revision, selected, destinationKey:dest.key};
     dlg.inert = true;
     try {
       await invoke('meeting_materials', {sessionId, update});

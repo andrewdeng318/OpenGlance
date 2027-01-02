@@ -47,8 +47,6 @@ export interface Settings {
   appearance: Appearance;
   modelMode: ModelMode;
   cloudDisclosureAccepted: boolean;
-  rememberManualMount: boolean;
-  manualApproval?: {packId:string; updatedAt:string; destinationKey:string} | null;
 
   sttUrl: string;
   sttModel: string;

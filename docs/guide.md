@@ -64,15 +64,13 @@ Select local processing or explicitly confirm a cloud answer destination for thi
 
 Live only disables meeting archives and snapshot persistence. It cannot revoke any text already sent to a confirmed service. Otherwise, meeting records follow the saved content and format preferences and stay out of the mirror folder. Local automatic notes require saved answers and automatic local summaries. Cloud recaps require separate confirmation. Reusing a template from a JSON record starts a fresh selection.
 
-While a meeting is active or paused, select **+ Materials** in the overlay to review, add or remove packs. The approved series brief stays attached. The combined limit is 12 items and 4,000 estimated tokens, including the brief. Confirm changes for future answers in this meeting only. For a cloud destination, review the endpoint and model and confirm again when changing the selection. Removing everything requires no cloud access. Cancel to keep the previous selection.
+While a meeting is active or paused, select **+ Materials** in the overlay to review, add or remove packs. The approved series brief stays attached. The combined limit is 12 items and 4,000 estimated tokens, including the brief. Confirm changes for future answers in this meeting only. The sheet shows the cloud endpoint and model when applicable and uses the saved cloud data-flow acknowledgement. Removing everything requires no cloud access. Cancel to keep the previous selection.
 
-## Manual cloud approval
+## Mounting context packs
 
-In **Models & Audio**, choose a cloud model, review its destination and save. To avoid approving the same material on each manual mount, enable the option to remember approval and save again. This option starts off. In **Context Packs**, review the pack text, endpoint and model, confirm and mount. Mounting alone sends no data.
+In **Models & Audio**, review and save the cloud data-flow acknowledgement during setup or the first time you configure a cloud destination. Then use **Context Packs** to review the pack and the current destination and choose **Mount Pack**. Mounting alone sends no data. Automatic answers may include a manually mounted pack only if you enable that option when mounting.
 
-OpenGlance remembers one pack revision and destination on this device. You must still choose the pack and mount it each time. Edits, another pack or a different destination require new approval. Automatic answers and materials for a template meeting have separate controls. To revoke reuse, turn the option off and save. You can also choose local processing.
-
-During a meeting, turning off remembered approval takes effect immediately. It detaches the manual cloud pack and cancels pending work using it. This cannot retract text a provider has already received. Other settings remain locked.
+An edited pack or a changed destination requires reviewing and mounting the pack again. The saved cloud acknowledgement still applies. Screenshots continue to show a preview and require an explicit send action.
 
 ## Dictate a question
 
@@ -160,7 +158,7 @@ Confirm one write. The first line identifies the meeting. Keep it intact and res
 
 First-run setup opens at `740 × 540` logical pixels (clamped to smaller displays with a 40px margin when space permits). Step 3 (**Audio & AI**) splits into four focused substeps: run mode, audio devices, model services, and data-flow confirmation. Progress dots and stepper buttons let you revisit substeps, and finishing in cloud or hybrid mode always returns to the data-flow confirmation checkbox until accepted.
 
-Daily Settings opens at `880 × 590` logical pixels and stays resizable down to `700 × 500` (or smaller on compact screens). **Models & Audio** uses three segmented tabs — **Mode & Privacy**, **Audio Devices**, and **Speech & Models** — with arrow-key, Home, and End navigation. The **Save** footer stays visible while scrolling. Call reminders live in **Settings → Audio Devices** rather than first-run setup. When saving cloud or hybrid mode without confirmed consent, settings are saved with cloud consent unset and the view navigates to **Mode & Privacy** with the confirmation checkbox focused.
+Daily Settings opens at `880 × 590` logical pixels and stays resizable down to `700 × 500` (or smaller on compact screens). **Models & Audio** uses three segmented tabs — **Mode & Privacy**, **Audio Devices**, and **Speech & Models** — with arrow-key, Home, and End navigation. The **Save** footer stays visible while scrolling. Call reminders live in **Settings → Audio Devices** rather than first-run setup. When saving cloud or hybrid mode without confirmed consent, settings are saved with cloud consent unset and the view navigates to **Mode & Privacy** with the confirmation checkbox focused. Once accepted, the cloud data-flow notice stays accepted across provider switches, endpoint edits, and manual meeting review requests; regenerating existing notes still confirms overwrite, and automatic cloud summaries stay off.
 
 ## Select a model
 

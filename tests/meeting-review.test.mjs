@@ -37,7 +37,7 @@ test('provider changes keep custom IDs separate and project lookup never selects
   const drafts = new Map();
   switchProvider(s, 'openai', drafts);
   assert.equal(s.cloudModel, '');
-  assert.equal(s.cloudDisclosureAccepted, false);
+  assert.equal(s.cloudDisclosureAccepted, true);
   s.cloudModel = 'explicit-choice';
   switchProvider(s, 'custom', drafts);
   assert.equal(s.cloudModel, 'team/version-9');
@@ -261,6 +261,32 @@ test('leaving a review preserves the draft only for that revision and drops clou
   assert.equal(open().question, '');
 });
 
+test('accepted cloud disclosure skips repeat confirmation prompts while preserving overwrite confirmation', async () => {
+  const { open, sent, settings, detail } = fixture();
+  settings.cloudDisclosureAccepted = true;
+  const panel = open();
+  panel.auto();
+  assert.equal(sent.length, 0);
+  await panel.click('review-make');
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].action.kind, 'summarize');
+  assert.equal(sent[0].cloudConfirmed, true);
+  assert.doesNotMatch(panel.html('zh'), /id="review-confirm"/);
+  panel.question = 'What needs follow-up?';
+  await panel.click('review-ask');
+  assert.equal(sent.length, 2);
+  assert.equal(sent[1].cloudConfirmed, true);
+  detail.review.summary = 'Existing summary';
+  await panel.click('review-make');
+  const confirmHtml = panel.html('zh');
+  assert.match(confirmHtml, /id="review-confirm"/);
+  assert.match(confirmHtml, /确认重新生成/);
+  assert.doesNotMatch(confirmHtml, /本次发送/);
+  await panel.click('review-confirm');
+  assert.equal(sent.length, 3);
+  assert.equal(sent[2].cloudConfirmed, true);
+});
+
 test('only nonempty rows from the matching transcript can become evidence links', () => {
   const { open, detail, settings } = fixture();
   detail.review.summary = '<img src=x> [T1] [T2] [T0] [T999]';
@@ -346,7 +372,7 @@ test('joint search numbers approved excerpts after notes and preserves exact fil
   assert.doesNotMatch(JSON.stringify(req), /😀|other|r2/);
 });
 
-test('hosted text presets do not inherit model IDs, speech settings or consent', () => {
+test('hosted text presets do not inherit model IDs or speech settings and keep accepted disclosure', () => {
   const { PROVIDER_CATALOG: catalog } = load('types');
   const { switchProvider } = load('model-selection');
   const settings = { cloudProvider: 'openai', cloudModel: 'first', cloudSttProvider: 'custom' };
@@ -357,7 +383,7 @@ test('hosted text presets do not inherit model IDs, speech settings or consent',
   ]) {
     settings.cloudDisclosureAccepted = true;
     switchProvider(settings, id, drafts);
-    assert.equal(settings.cloudDisclosureAccepted, false);
+    assert.equal(settings.cloudDisclosureAccepted, true);
     assert.equal(settings.cloudSttProvider, 'custom');
     assert.equal(settings.cloudModel, '');
     assert.equal(catalog[id].defaultUrl, url);

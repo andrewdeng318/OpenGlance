@@ -169,14 +169,6 @@ impl Default for ShortcutConfig {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ManualApproval {
-    pub pack_id: String,
-    pub updated_at: String,
-    pub destination_key: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub struct Settings {
     pub schema_version: u32,
     pub onboarding_completed: bool,
@@ -184,10 +176,6 @@ pub struct Settings {
     pub appearance: Appearance,
     pub model_mode: ModelMode,
     pub cloud_disclosure_accepted: bool,
-    #[serde(default)]
-    pub remember_manual_mount: bool,
-    #[serde(default)]
-    pub manual_approval: Option<ManualApproval>,
 
     // Speech-to-text (local or cloud)
     pub stt_url: String,
@@ -252,8 +240,6 @@ impl Default for Settings {
             // Local-first default per architecture review (never default to Hybrid)
             model_mode: ModelMode::Local,
             cloud_disclosure_accepted: false,
-            remember_manual_mount: false,
-            manual_approval: None,
 
             stt_url: "http://127.0.0.1:8178/v1".into(),
             stt_model: "whisper-large-v3-turbo".into(),

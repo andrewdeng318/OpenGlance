@@ -77,7 +77,6 @@ export const api = {
     invoke<{ id:string; title:string; calendar:string; start:number; end:number; host:string|null; attendees:string[]; attendeeCount:number }[]>('calendar_events',{openId}),
   saveSettings: (settings: Settings) => invoke<AppSnapshot>('save_settings', { settings }),
   setScreenShareExclusion: (exclude: boolean) => invoke<AppSnapshot>('set_screen_share_exclusion', { exclude }),
-  revokeManualApproval: () => invoke<AppSnapshot>('revoke_manual_approval'),
   checkPermissions: () => invoke<PermissionReport>('check_permissions'),
   requestScreenPermission: () => invoke<PermissionReport>('request_screen_permission'),
   requestMicPermission: () => invoke<PermissionReport>('request_mic_permission'),
@@ -152,8 +151,7 @@ export const api = {
     packId: string;
     expectedUpdatedAt: string;
     allowAutoAnswer: boolean;
-    confirmCloudDestinationKey: string | null;
-    reuseManualDestinationKey: string | null;
+    expectedDestinationKey: string;
   }) => invoke<MountedContextMeta>('mount_context_pack', params),
   detachContextPack: () => invoke<void>('detach_context_pack'),
   pickFolder: async (): Promise<string | null> => {

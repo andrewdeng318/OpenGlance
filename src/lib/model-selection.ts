@@ -5,7 +5,6 @@ export function switchProvider(s: Settings, provider: CloudProvider, drafts: Map
   drafts.set(s.cloudProvider, s.cloudModel);
   s.cloudProvider = provider;
   s.cloudModel = drafts.get(provider) ?? '';
-  s.cloudDisclosureAccepted = false;
 }
 
 export function searchReason(local: LlmDestination | undefined, tr: (zh: string, en: string) => string) {
