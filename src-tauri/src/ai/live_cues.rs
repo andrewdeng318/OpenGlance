@@ -322,9 +322,94 @@ fn month_num(word: &str) -> Option<u32> {
     }
 }
 
+// Keep the vocabulary small and reject partial quantities such as the end of a range.
+fn quantity(prefix: &str) -> Option<u32> {
+    let prefix = prefix.trim_end();
+    let value = prefix.rsplit(|ch: char| {
+        !ch.is_ascii_alphanumeric() && !"零一二两三四五六七八九十百千万.-~–/".contains(ch)
+    }).next()?;
+    let context = prefix.strip_suffix(value)?;
+    if context.strip_suffix('点').is_some_and(|s| s.ends_with(|c: char| c.is_ascii_digit() || "零一二三四五六七八九十".contains(c)))
+        || matches!(context.split_whitespace().next_back(), Some("twenty" | "thirty" | "forty"
+            | "fifty" | "sixty" | "seventy" | "eighty" | "ninety" | "hundred" | "thousand"))
+    {
+        return None;
+    }
+    if let Ok(n) = value.parse() {
+        return Some(n);
+    }
+    let digit = |word| match word {
+        "one" | "一" => Some(1),
+        "two" | "二" | "两" => Some(2),
+        "three" | "三" => Some(3),
+        "four" | "四" => Some(4),
+        "five" | "五" => Some(5),
+        "six" | "六" => Some(6),
+        "seven" | "七" => Some(7),
+        "eight" | "八" => Some(8),
+        "nine" | "九" => Some(9),
+        _ => None,
+    };
+    match value {
+        "ten" => Some(10),
+        "twenty" => Some(20),
+        "thirty" => Some(30),
+        "forty" => Some(40),
+        "fifty" => Some(50),
+        "sixty" => Some(60),
+        "seventy" => Some(70),
+        "eighty" => Some(80),
+        "ninety" => Some(90),
+        _ => {
+            if let Some((tens, ones)) = value.split_once('十') {
+                let tens = if tens.is_empty() { 1 } else { digit(tens)? };
+                let ones = if ones.is_empty() { 0 } else { digit(ones)? };
+                Some(10 * tens + ones)
+            } else {
+                digit(value)
+            }
+        }
+    }
+}
+
+fn is_retention(text: &str) -> bool {
+    ["retention", "retain", "保留", "留存", "保存期"].iter().any(|word| text.contains(word))
+}
+
+fn scope_markers(text: &str, retention: bool, out: &mut BTreeSet<String>) {
+    for (unit, family) in [("team", "teams"), ("团队", "teams"), ("day", "retention"), ("天", "retention")] {
+        if family == "retention" && !retention {
+            continue;
+        }
+        for (index, _) in text.match_indices(unit) {
+            let before = text[..index].trim_end();
+            let prefix = match unit {
+                "团队" => before.strip_suffix('个').unwrap_or(before),
+                "天" => before,
+                _ => {
+                    let after = &text[index + unit.len()..];
+                    if after.strip_prefix('s').unwrap_or(after).starts_with(|c: char| c.is_ascii_alphanumeric()) {
+                        continue;
+                    }
+                    before.strip_suffix('-').unwrap_or(before)
+                }
+            };
+            if let Some(n) = quantity(prefix) {
+                out.insert(format!("{family}:{n}"));
+            }
+        }
+    }
+}
+
+mod amounts;
+mod clock;
+
 fn extract_markers(text: &str) -> BTreeSet<String> {
     let lower = text.to_lowercase();
     let mut out = BTreeSet::new();
+
+    clock::collect(&lower, &mut out);
+    amounts::collect(&lower, &mut out);
 
     // Canonicalize weekday and relative date phrases across English and Chinese.
     for (code, needles) in [
@@ -372,7 +457,7 @@ fn extract_markers(text: &str) -> BTreeSet<String> {
         }
     }
 
-    // Strip thousands commas inside numbers so values like $50,000 stay intact.
+    // Keep thousands together when looking for team and retention counts.
     let mut normalized = String::with_capacity(lower.len());
     for i in 0..chars.len() {
         if chars[i] == ','
@@ -386,7 +471,9 @@ fn extract_markers(text: &str) -> BTreeSet<String> {
         normalized.push(chars[i]);
     }
 
-    // Extract ISO dates, slash dates, English month+day, and numeric budgets/durations.
+    scope_markers(&normalized, is_retention(&normalized), &mut out);
+
+    // Extract ISO dates, slash dates and English month+day.
     let tokens: Vec<&str> = normalized
         .split(|ch: char| !(ch.is_ascii_alphanumeric() || matches!(ch, '-' | '/' | '$' | '%')))
         .filter(|t| !t.is_empty())
@@ -433,17 +520,112 @@ fn extract_markers(text: &str) -> BTreeSet<String> {
             {
                 out.insert(format!("date:{m}-{d}"));
             }
-        } else if let Some(percent) = tok.strip_suffix('%').and_then(|value| value.parse::<u64>().ok()) {
-            out.insert(format!("pct:{percent}"));
-        } else if tok.starts_with('$') || tok.ends_with('k') {
-            let amount = tok.strip_prefix('$').unwrap_or(tok);
-            let (digits, scale) = amount.strip_suffix('k').map_or((amount, 1), |n| (n, 1000));
-            if let Some(value) = digits.parse::<u64>().ok().and_then(|n| n.checked_mul(scale)) {
-                out.insert(format!("num:${value}"));
-            }
         }
     }
     out
+}
+
+// Only the hint sees a joined caption. Keep the first timestamp for expiry.
+fn split_proposal(
+    session: &crate::state::SessionRecord,
+    first: &crate::state::TranscriptSegment,
+    last: &crate::state::TranscriptSegment,
+) -> Option<crate::state::TranscriptSegment> {
+    let a = &first.segment_id;
+    let b = &last.segment_id;
+    let speakers = &session.live_speakers;
+    if first.channel != last.channel
+        || last.timestamp - first.timestamp > Duration::seconds(6)
+        || first.timestamp >= last.timestamp
+        || session.speaker_names.get(a) != session.speaker_names.get(b)
+        || speakers.hints.get(a) != speakers.hints.get(b)
+        || speakers.overlaps.contains(a) || speakers.overlaps.contains(b)
+    {
+        return None;
+    }
+
+    let left = first.text.trim();
+    let right = last.text.trim();
+    // Require a continuous sentence that fits in the displayed quote.
+    if left.ends_with(['.', '!', '?', '。', '！', '？'])
+        || left.chars().count() + right.chars().count() >= 220
+    {
+        return None;
+    }
+    let lower = left.to_lowercase();
+    let english = lower.ends_with(" to") || right.to_lowercase().starts_with("to ");
+    let chinese = CHANGE_TO.iter().any(|verb| left.ends_with(verb) || right.starts_with(verb));
+    if !english && !chinese {
+        return None;
+    }
+    let text = format!("{left} {right}");
+    // Without a stated old value, require the change verb before the pause
+    // and a single destination. A date range alone is not a proposal.
+    if lower.contains(" from ") || left.contains(['从', '由']) {
+        proposed_change(&text)?;
+    } else {
+        let explicit = (english && proposes_move(&lower)) || (chinese && !negated_change(left));
+        if !explicit || !extract_markers(left).is_empty() || extract_markers(&text).len() != 1 {
+            return None;
+        }
+    }
+    Some(crate::state::TranscriptSegment { text, ..first.clone() })
+}
+
+const CHANGE_TO: &[&str] = &[
+    "改到", "改为", "改成", "推迟到", "推到", "提前到", "调整为", "调整到", "延至",
+    "延期至", "提高到", "降到", "扩大到", "扩到", "增加到", "延长到", "缩短到",
+];
+
+fn proposes_move(subject: &str) -> bool {
+    let mut words = subject.split_whitespace();
+    words.clone().any(|word| matches!(word,
+        "move" | "moved" | "moving" | "shift" | "shifted" | "change" | "changed"
+        | "push" | "pushed" | "reschedule" | "rescheduled" | "delay" | "delayed"
+        | "raise" | "increase" | "reduce" | "cut" | "expand" | "extend" | "shorten"))
+        && !words.any(|word| word == "not" || word.ends_with("n't") || word.ends_with("n’t"))
+}
+
+fn negated_change(subject: &str) -> bool {
+    ["不要", "不能", "不会", "不想", "不打算"].iter().any(|s| subject.contains(s))
+}
+
+// A proposed change often repeats the approved value. Compare the destination
+// without making the old value a shared topic. Keep the original quotes for review.
+fn proposed_change(text: &str) -> Option<String> {
+    let lower = text.to_lowercase();
+    let (subject, old, new) = if let Some((subject, rest)) = lower.split_once(" from ") {
+        if !proposes_move(subject) {
+            return None;
+        }
+        let (old, new) = rest.split_once(" to ")?;
+        (subject, old, new)
+    } else {
+        let (subject, rest) = lower.split_once(['从', '由'])?;
+        if negated_change(subject) {
+            return None;
+        }
+        let (old, new) = CHANGE_TO.iter().find_map(|sep| rest.split_once(sep))?;
+        (subject, old, new)
+    };
+    let mut before = extract_markers(old);
+    let mut after = extract_markers(new);
+    // Day counts in a change can share a single retention qualifier in the subject.
+    if is_retention(subject) {
+        scope_markers(old, true, &mut before);
+        scope_markers(new, true, &mut after);
+    }
+    // “下周一” is a single destination even though it includes a week qualifier.
+    for markers in [&mut before, &mut after] {
+        if markers.iter().any(|m| m.starts_with("wd:")) {
+            markers.remove("rel:next_week");
+        }
+    }
+    // Leave ranges, alternatives and mixed units to the normal conservative comparison.
+    if before.len() != 1 || after.len() != 1 || !marker_conflict(&before, &after) {
+        return None;
+    }
+    Some(format!("{subject} {new}"))
 }
 
 fn is_objection(text: &str) -> bool {
@@ -619,10 +801,13 @@ fn marker_conflict(call: &BTreeSet<String>, src: &BTreeSet<String>) -> bool {
     if call.is_empty() || src.is_empty() {
         return false;
     }
-    // Compare only within matching marker families (date/wd/rel/num) to avoid spurious mismatches.
-    for family in ["date:", "wd:", "rel:", "num:", "pct:"] {
+    // Compare only like units. Different currencies do not imply a conflict.
+    for family in ["date:", "wd:", "rel:", "usd:", "cny:", "pct:", "teams:", "retention:", "clock:"] {
         let c_fam: BTreeSet<_> = call.iter().filter(|m| m.starts_with(family)).collect();
         let s_fam: BTreeSet<_> = src.iter().filter(|m| m.starts_with(family)).collect();
+        if !matches!(family, "date:" | "wd:" | "rel:") && (c_fam.len() != 1 || s_fam.len() != 1) {
+            continue;
+        }
         if !c_fam.is_empty() && !s_fam.is_empty() && c_fam.is_disjoint(&s_fam) {
             return true;
         }
@@ -687,12 +872,29 @@ pub(crate) fn suggestions(
         recent.sort_by_key(|s| std::cmp::Reverse(s.timestamp));
         recent.truncate(30);
 
-        for row in &recent {
+        let mut turns = recent.iter().copied().peekable();
+        while let Some(last) = turns.next() {
+            let first = turns.peek().copied();
+            let joined = first.and_then(|earlier| split_proposal(session, earlier, last));
+            let row = joined.as_ref().unwrap_or(last);
             let call_quote = clip(&row.text);
             let elapsed = (row.timestamp - session.started_at).num_seconds().max(0);
-            let call_ref = format!("{:02}:{:02}", elapsed / 60, elapsed % 60);
-            let call_terms = topic_terms(&row.text);
-            let call_markers = extract_markers(&row.text);
+            let mut call_ref = format!("{:02}:{:02}", elapsed / 60, elapsed % 60);
+            if joined.is_some() {
+                turns.next();
+                let end = (last.timestamp - session.started_at).num_seconds();
+                call_ref.push_str(&format!("–{:02}:{:02}", end / 60, end % 60));
+            }
+            let change = proposed_change(&row.text);
+            let claim = change.as_deref().unwrap_or(&row.text);
+            let call_terms = topic_terms(&clock::subject(claim));
+            let mut call_markers = extract_markers(claim);
+            // A time mentioned in passing is not a proposal to reschedule.
+            if change.is_none() && !proposes_move(&claim.to_lowercase())
+                && (negated_change(claim) || !CHANGE_TO.iter().any(|word| claim.contains(word)))
+            {
+                call_markers.retain(|m| !m.starts_with("clock:"));
+            }
 
             // 1. Possible contradiction against an approved decision line only.
             if !call_markers.is_empty() {
@@ -700,7 +902,12 @@ pub(crate) fn suggestions(
                     .iter()
                     .filter(|p| p.decision)
                     .filter_map(|p| {
-                        let score = overlap_score(&call_terms, &p.terms);
+                        // The unit alone cannot establish that the two statements concern the same work.
+                        let score = call_terms.intersection(&p.terms)
+                            .filter(|term| !matches!(term.as_str(), "teams" | "days" | "day" | "团队" | "个团"
+                                | "usd" | "dollar" | "dollars" | "thousand" | "million" | "percent"
+                                | "美元" | "万元" | "百分" | "分之"))
+                            .count();
                         if score == 0 || !marker_conflict(&call_markers, &p.markers) {
                             return None;
                         }
@@ -724,6 +931,11 @@ pub(crate) fn suggestions(
                         },
                     ) {
                         flagged_quotes.insert(call_quote.to_lowercase());
+                    }
+                    // A dismissed proposal must not return as a separate question fragment.
+                    if joined.is_some() && let Some(earlier) = first {
+                        flagged_quotes.insert(clip(&earlier.text).to_lowercase());
+                        flagged_quotes.insert(clip(&last.text).to_lowercase());
                     }
                 }
             }
@@ -965,6 +1177,16 @@ mod tests {
             .collect();
         assert_eq!(open_items.len(), 2);
 
+        // Mentioning the old date as well as the proposed one must not hide the change.
+        let proposal = "Can we move the launch from January 12 to January 25?";
+        let captions = &mut guard.current_session.as_mut().unwrap().segments;
+        captions.truncate(1);
+        captions[0].text = proposal.into();
+        let moved = suggestions(&guard, &scope, true, &HashSet::new(), now).unwrap();
+        assert!(moved.iter().any(|item| item.kind == SuggestionKind::Contradiction
+            && item.uncertain && item.call_quote.as_deref() == Some(proposal)
+            && item.source_quote.as_deref().unwrap_or("").contains("[M1]")));
+
         // Disabling transcript keeps only approved project open items.
         let project_only = suggestions(&guard, &scope, false, &HashSet::new(), now).unwrap();
         assert_eq!(suggestions(&guard, &scope, true, &HashSet::new(), now + Duration::minutes(5)).unwrap(), project_only);
@@ -986,6 +1208,151 @@ mod tests {
         assert!(suggestions(&guard, &ended_scope, true, &hidden, now).is_err());
     }
 
+    #[tokio::test]
+    async fn compares_a_change_across_adjacent_captions_without_rewriting_the_call() {
+        let state = AppState::new(Settings::default());
+        let mut guard = state.inner.lock().await;
+        let mut session = SessionRecord::new(ModelMode::Local);
+        let now = session.started_at + Duration::minutes(2);
+        for (id, age) in [("a", 9), ("b", 6)] {
+            session.segments.push(TranscriptSegment {
+                timestamp: now - Duration::seconds(age),
+                channel: "system_audio".into(),
+                text: String::new(),
+                segment_id: id.into(),
+            });
+        }
+        guard.session_phase = SessionPhase::Active;
+        guard.current_session = Some(session);
+        guard.mounted_context = Some(MountedContext {
+            parts: vec![],
+            source_ids: vec![],
+            in_flight: Default::default(),
+            pack_id: "changes".into(),
+            pack_updated_at: "v1".into(),
+            title: "Brief".into(),
+            source_label: "text".into(),
+            content: "## Decisions\n- Launch on Friday [M1]\n- Demo on Friday at 14:00 [M3]\n- 评审定在下午两点 [M4]\n- 数据保留30天 [M2]\n- Pilot budget $50,500 [M5]\n- 折扣为12.5% [M6]".into(),
+            estimated_tokens: 20,
+            redacted_count: 0,
+            allow_auto_answer: false,
+            cloud_consent_destination: None,
+        });
+        let scope = QuestionScope::current(&guard);
+        let hints = |g: &RuntimeInner| suggestions(g, &scope, true, &HashSet::new(), now).unwrap();
+        for (first, second, source) in [
+            ("Move the launch from Friday", "to Monday", "[M1]"),
+            ("Move the launch from Friday to", "Monday", "[M1]"),
+            ("Move the launch to", "Monday", "[M1]"),
+            ("Can we move the launch from Friday", "to Monday morning?", "[M1]"),
+            ("Move the demo from 2 pm", "to 3 pm", "[M3]"),
+            ("评审从下午两点", "改到下午三点半", "[M4]"),
+            ("Raise the pilot budget from $50.5k", "to $51.5k", "[M5]"),
+            ("折扣从12.5%", "调整为15.5%", "[M6]"),
+            ("数据保留从30天", "延长到90天", "[M2]"),
+        ] {
+            let rows = &mut guard.current_session.as_mut().unwrap().segments;
+            rows[0].text = first.into();
+            rows[1].text = second.into();
+            let items = hints(&guard);
+            assert_eq!(items.len(), 1, "{first} / {second}");
+            let hint = &items[0];
+            assert_eq!(hint.kind, SuggestionKind::Contradiction);
+            assert!(hint.uncertain && hint.source_quote.as_ref().unwrap().contains(source));
+            let quote = hint.call_quote.as_ref().unwrap();
+            assert!(quote.contains(first) && quote.contains(second));
+            assert_eq!(hint.call_ref.as_deref(), Some("01:51–01:54"));
+            assert_eq!(hint.expires_at, Some((now + Duration::seconds(291)).timestamp_millis()));
+            let hidden = HashSet::from([hint.id.clone()]);
+            assert!(suggestions(&guard, &scope, true, &hidden, now).unwrap().is_empty());
+            let rows = &guard.current_session.as_ref().unwrap().segments;
+            assert_eq!((&*rows[0].text, &*rows[1].text), (first, second));
+        }
+        assert!(suggestions(&guard, &scope, false, &HashSet::new(), now).unwrap().is_empty());
+        guard.current_session.as_mut().unwrap().live_speakers.overlaps.insert("b".into());
+        assert!(hints(&guard).is_empty());
+        let session = guard.current_session.as_mut().unwrap();
+        session.live_speakers.overlaps.clear();
+        session.speaker_names.insert("a".into(), "Lin".into());
+        session.speaker_names.insert("b".into(), "Sam".into());
+        assert!(hints(&guard).is_empty());
+        let session = guard.current_session.as_mut().unwrap();
+        session.speaker_names.clear();
+        session.segments[1].channel = "microphone".into();
+        assert!(hints(&guard).is_empty());
+        let rows = &mut guard.current_session.as_mut().unwrap().segments;
+        rows[1].channel = "system_audio".into();
+        rows[0].timestamp -= Duration::seconds(15);
+        assert!(hints(&guard).is_empty());
+        let rows = &mut guard.current_session.as_mut().unwrap().segments;
+        rows[0].timestamp += Duration::seconds(15);
+        rows[0].text = "Launch runs from Friday".into();
+        rows[1].text = "to Monday".into();
+        assert!(hints(&guard).is_empty());
+        for call in ["Move the demo to 2 pm", "Demo runs from 15:00 to 16:00",
+            "Move the demo to 3 pm or 4 pm", "培训改到下午三点", "The demo ended at 16:00",
+            "Move the training on Friday to 3 pm"] {
+            let rows = &mut guard.current_session.as_mut().unwrap().segments;
+            rows[0].text.clear();
+            rows[1].text = call.into();
+            assert!(hints(&guard).is_empty(), "{call}");
+        }
+    }
+
+    #[test]
+    fn explicit_changes_compare_the_proposal_without_reinterpreting_ranges() {
+        for (line, old, new) in [
+            ("上线日期从1月12日改到1月25日", "1月12日", "1月25日"),
+            ("Move the launch from Friday to Monday", "周五", "周一"),
+            ("上线从周五推迟到下周一", "Friday", "Monday"),
+            ("预算从5万元调整为5.5万元", "50,000元", "55,000元"),
+            ("Raise the budget from $40k to $50k", "$40,000", "$50,000"),
+        ] {
+            let proposal = proposed_change(line).unwrap();
+            let markers = extract_markers(&proposal);
+            assert!(marker_conflict(&markers, &extract_markers(old)));
+            assert!(!marker_conflict(&markers, &extract_markers(new)));
+        }
+        for line in ["Review runs from Monday to Friday", "Don't move the launch from Friday to Monday",
+            "上线窗口从1月12日到1月25日", "Change the slot from Friday to Monday or Tuesday"] {
+            assert!(proposed_change(line).is_none());
+        }
+    }
+
+    #[test]
+    fn compare_amounts_without_losing_fractional_values_or_guessing_units() {
+        for (old, equivalent, changed) in [
+            ("$50.5k", "$50,500.", "$51.5k"),
+            ("USD 1.25 million", "$1,250,000", "$1.26m"),
+            ("$49.95 monthly", "49.95 dollars", "$49.99"),
+            ("12.5%", "12.50 percent", "15.5%"),
+            ("百分之12.5", "12.5％", "12.6%"),
+            ("5.5万元", "55,000 元", "5.55万元"),
+        ] {
+            let approved = extract_markers(old);
+            assert_eq!(approved.len(), 1, "{old}");
+            assert_eq!(approved, extract_markers(equivalent), "{equivalent}");
+            assert!(marker_conflict(&approved, &extract_markers(changed)), "{changed}");
+        }
+        for alternative in ["50k users", "5.5万元", "CA$60k", "$51k or $52k", "$52.5k to $55k"] {
+            assert!(!marker_conflict(&extract_markers("$50.5k"), &extract_markers(alternative)), "{alternative}");
+        }
+    }
+
+    #[test]
+    fn compare_clock_changes_without_guessing_ranges_or_missing_periods() {
+        let approved = extract_markers("Demo on Friday at 14:00");
+        for time in ["3pm", "15:30", "上午九点", "下午三点半"] {
+            assert!(marker_conflict(&extract_markers(time), &approved), "{time}");
+        }
+        for time in ["2 pm", "下午两点", "14：00", "two", "2 pm to 4 pm", "上午九点或下午三点"] {
+            assert!(!marker_conflict(&extract_markers(time), &approved), "{time}");
+        }
+        assert_eq!(extract_markers("12:30 pm"), extract_markers("12:30"));
+        assert_eq!(extract_markers("12 am"), extract_markers("00:00"));
+        assert!(proposed_change("Move the demo from 2 pm to 3 pm or 4 pm").is_none());
+    }
+
     #[test]
     fn equivalent_bilingual_weekdays_do_not_trigger_false_contradiction() {
         let en = extract_markers("Launch stays on Friday");
@@ -999,8 +1366,10 @@ mod tests {
     fn filters_false_dates_casual_questions_and_non_decision_conflicts() {
         assert!(!extract_markers("Delivery usually takes 3-4 days.").iter().any(|m| m.starts_with("date:")));
         assert!(!extract_markers("Compare phase 1/2 rollout.").iter().any(|m| m.starts_with("date:")));
-        assert!(extract_markers("Budget cap is $50,000.").contains("num:$50000"));
+        assert!(extract_markers("Budget cap is $50,000.").contains("usd:5000000"));
         assert_eq!(extract_markers("$50k"), extract_markers("$50,000"));
+        assert_eq!(extract_markers("5.5万元"), extract_markers("55,000 元"));
+        assert!(!marker_conflict(&extract_markers("5万元"), &extract_markers("$50k")));
         assert!(!marker_conflict(&extract_markers("$50k"), &extract_markers("20%")));
         assert!(extract_markers("改为 1月25日 发布").contains("date:1-25"));
         assert!(!is_open_question("Can you hear me?", &topic_terms("Can you hear me?")));
@@ -1010,6 +1379,60 @@ mod tests {
             "Who owns vendor onboarding after rollout?",
             &topic_terms("Who owns vendor onboarding after rollout?")
         ));
+    }
+
+    #[tokio::test]
+    async fn compares_pilot_size_and_retention_against_the_matching_decision() {
+        let state = AppState::new(Settings::default());
+        let mut guard = state.inner.lock().await;
+        let mut session = SessionRecord::new(ModelMode::Local);
+        let now = session.started_at + Duration::minutes(2);
+        session.segments.push(TranscriptSegment {
+            timestamp: now - Duration::seconds(5),
+            channel: "system_audio".into(),
+            text: String::new(),
+            segment_id: "proposal".into(),
+        });
+        guard.session_phase = SessionPhase::Active;
+        guard.current_session = Some(session);
+        guard.mounted_context = Some(MountedContext {
+            parts: vec![],
+            source_ids: vec![],
+            in_flight: Default::default(),
+            pack_id: "pilot".into(),
+            pack_updated_at: "r1".into(),
+            title: "Approved brief".into(),
+            source_label: "text".into(),
+            content: "## Decisions\n- Pilot covers two teams [M1]\n- Data retention is 30 days [M2]\n- 试点两个团队 [M3]\n- 数据保留三十天 [M4]".into(),
+            estimated_tokens: 40,
+            redacted_count: 0,
+            allow_auto_answer: false,
+            cloud_consent_destination: None,
+        });
+        let scope = QuestionScope::current(&guard);
+        for (line, source) in [
+            ("Expand the pilot from two teams to three teams", "[M1]"),
+            ("Extend data retention from 30 days to 90 days", "[M2]"),
+            ("试点从两个团队扩大到三个团队", "[M3]"),
+            ("数据保留从30天延长到90天", "[M4]"),
+            ("Pilot covers 2 teams", ""),
+            ("Data retention has a 30-day limit", ""),
+            ("数据保留30天", ""),
+            ("Data migration takes 90 days", ""),
+            ("Support needs three teams", ""),
+            ("试点需要 90 天", ""),
+        ] {
+            guard.current_session.as_mut().unwrap().segments[0].text = line.into();
+            let hints = suggestions(&guard, &scope, true, &HashSet::new(), now).unwrap();
+            let mut conflicts = hints.iter().filter(|h| h.kind == SuggestionKind::Contradiction);
+            if !source.is_empty() {
+                let hint = conflicts.next().unwrap_or_else(|| panic!("Missing hint for {line}"));
+                assert!(hint.uncertain);
+                assert_eq!(hint.call_quote.as_deref(), Some(line));
+                assert!(hint.source_quote.as_deref().unwrap().contains(source), "{line}");
+            }
+            assert!(conflicts.next().is_none(), "{line}");
+        }
     }
 
     #[tokio::test]

@@ -19,6 +19,18 @@ Because matching uses bounded local rules (last 5 minutes, up to 30 turns, and c
 
 Only the first two unhidden hints of each kind appear. Material matches use consecutive dash bullets under recognized decision or open-work headings, not general notes. A snoozed remark outside the five-minute window does not return unless it comes up again. A matching weekday or equivalent amount (for example, $50k and $50,000) alone is not a conflict.
 
+When someone proposes moving the launch from January 12 to January 25, the hint compares January 25 with the approved launch date. It keeps the original quote and the matching decision for review. Clear English and Chinese change phrases work for dates, weekdays, percentages and budgets. Explicit yuan amounts such as 5.5万元 and 55,000元 are equivalent. Dollar and yuan values are compared separately.
+
+For budgets, say the currency with each amount. For example, “Raise the pilot budget from $50.5k to $51.5k” compares the proposal with an approved $50,500. The matcher also reads USD, dollars, thousand, million and explicit yuan amounts. It treats $1.25m and $1,250,000 as equal. A bare count such as 50k users has no currency. Discounts work with decimal percentages such as 12.5%, 12.5 percent and 百分之12.5. The hint skips a comparison when either side offers several different prices in the same currency or multiple rates. Check both quotes before acting.
+
+The same check covers pilot size and data retention. If the brief approves two teams, “expand the pilot from two teams to three teams” asks you to verify the change. “数据保留从30天延长到90天” checks the proposed 90 days against the approved retention period. Day counts need a retention cue on both sides, so a delivery estimate alone does not count. Use digits for complex quantities. The matcher also recognizes common English and Chinese number words.
+
+If the approved demo is at 14:00, “move the demo from 2 pm to 3 pm” can flag the new start time even on the same day. For Chinese, try “评审从下午两点改到下午三点半”. Use a 24-hour clock or make the morning or afternoon explicit for both times. A single time can be compared with one scheduled time. Multiple alternatives and ranges need manual review. Times use the clock as spoken, without time zone conversion. Check both quotes before updating a calendar.
+
+For a short pause, “Move the launch from Friday” followed by “to Monday” can produce one hint. The same applies to “数据保留从30天” followed by “延长到90天”. Check both captions and the time range against the quoted decision. The transcript still contains two separate turns.
+
+Only adjacent captions on the same channel up to six seconds apart qualify. The app skips pairs with mismatched speaker labels or detected overlap. A shared channel alone cannot establish who spoke. The hint expires five minutes after the first caption. A time range alone does not select a new date. Ambiguous alternatives, longer interruptions and unsupported units can still hide a change.
+
 ## Catch-up command
 
 In the overlay, leave **Transcript** enabled and enter `/catchup 5` in the question field. Use a whole number from 1 to 30. The shorter `/catchup` and “Catch me up” both request five minutes. The Chinese equivalents include “快速回顾” and “回顾最近 5 分钟”.
