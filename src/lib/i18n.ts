@@ -759,6 +759,11 @@ export function formatArchiveOutcome(outcome: ArchiveOutcome, lang: Language): s
         ? '保存失败：请先在「归档与隐私」中至少启用一种保存格式（JSON 或 Markdown）。'
         : 'Save failed: enable at least one format (JSON or Markdown) in Archive & Privacy.';
     }
+    if (outcome.localWriteError === 'archive_conflict') {
+      return isZh
+        ? '本地会议或笔记可能已更新。已保留草稿，请先对照已保存的会议。'
+        : 'The saved meeting or notes may have changed. Your draft was kept. Compare it with the saved meeting.';
+    }
     if (outcome.localWriteError === 'private_notes') {
       return lang === 'zh' ? '会议正文已写入，私人笔记未保存。请重试保存。' : 'Meeting text saved. Retry to save private notes.';
     }

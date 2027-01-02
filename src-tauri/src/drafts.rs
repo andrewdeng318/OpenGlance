@@ -1,7 +1,7 @@
 use crate::{
     annotations, archive, context, series,
     state::{
-        AnswerRecord, AppState, ArchiveOutcome, ArchiveStatus, SessionPhase, SessionRecord,
+        AnswerRecord, AppState, ArchiveOutcome, ArchiveStatus, RuntimeInner, SessionPhase, SessionRecord,
         Settings, SnapshotArchiveMode, SnapshotRecord, TranscriptSegment, TranscriptionIssue,
     },
 };
@@ -166,14 +166,8 @@ fn snapshot_mode_rank(mode: &SnapshotArchiveMode) -> u8 {
     }
 }
 
-fn checkpoint_key(
-    session: &SessionRecord,
-    settings: &Settings,
-    series_link: Option<&(Uuid, String)>,
-    mounted_title: Option<&str>,
-    mounted_source_ids: &[String],
-    has_audio: bool,
-) -> String {
+pub(crate) fn checkpoint_key(session: &SessionRecord, guard: &RuntimeInner) -> String {
+    let settings = guard.live();
     let mut hasher = DefaultHasher::new();
     session.session_id.hash(&mut hasher);
     session.segments.len().hash(&mut hasher);
@@ -187,7 +181,13 @@ fn checkpoint_key(
         last.content.len().hash(&mut hasher);
         format!("{:?}", last.status).hash(&mut hasher);
     }
+    for answer in &session.answers {
+        answer.pinned.hash(&mut hasher);
+    }
     session.snapshots.len().hash(&mut hasher);
+    for snapshot in &session.snapshots {
+        std::mem::discriminant(&snapshot.status).hash(&mut hasher);
+    }
     session.annotations.len().hash(&mut hasher);
     session.speaker_names.len().hash(&mut hasher);
     session.speaker_names.iter().for_each(|(k, v)| {
@@ -200,10 +200,13 @@ fn checkpoint_key(
     format!("{:?}", settings.snapshot_archive_mode).hash(&mut hasher);
     settings.export_json.hash(&mut hasher);
     settings.export_markdown.hash(&mut hasher);
-    series_link.map(|(id, title)| (*id, title.as_str())).hash(&mut hasher);
-    mounted_title.hash(&mut hasher);
-    mounted_source_ids.hash(&mut hasher);
-    has_audio.hash(&mut hasher);
+    guard.series_link.hash(&mut hasher);
+    if let Some(mounted) = &guard.mounted_context {
+        mounted.title.hash(&mut hasher);
+        mounted.pack_id.hash(&mut hasher);
+        mounted.source_ids.hash(&mut hasher);
+    }
+    guard.playback.is_some().hash(&mut hasher);
     format!("{}:{:016x}", session.session_id, hasher.finish())
 }
 
@@ -230,7 +233,7 @@ pub fn checkpoint_in_dir(
         return Err("Invalid session ID.".into());
     }
     if !should_checkpoint(session, settings) {
-        let _ = remove_in_dir(dir, &session.session_id);
+        remove_in_dir(dir, &session.session_id)?;
         return Ok(false);
     }
 
@@ -294,7 +297,7 @@ pub fn checkpoint_in_dir(
         || !filtered.snapshots.is_empty()
         || !notes.is_empty();
     if !has_content {
-        let _ = remove_in_dir(dir, &session.session_id);
+        remove_in_dir(dir, &session.session_id)?;
         return Ok(false);
     }
 
@@ -324,7 +327,11 @@ fn read_draft_file(path: &Path) -> Result<DraftFile, String> {
     let raw = fs::read_to_string(path).map_err(|err| format!("Failed to read draft: {err}"))?;
     let draft: DraftFile =
         serde_json::from_str(&raw).map_err(|err| format!("Invalid draft file: {err}"))?;
-    if !archive::valid_id(&draft.session_id) || draft.session.session_id != draft.session_id {
+    if !archive::valid_id(&draft.session_id)
+        || draft.session.session_id != draft.session_id
+        || path.file_stem().and_then(|s| s.to_str()) != Some(draft.session_id.as_str())
+        || draft.started_at != draft.session.started_at
+    {
         return Err("Invalid draft session ID.".into());
     }
     Ok(draft)
@@ -400,10 +407,34 @@ pub fn recover_in_dir(
     let mut record = draft.session;
     record.ended_at = Some(draft.checkpointed_at);
     record.annotations = draft.annotations;
+    // Preserve the checkpoint warnings even after the draft file is removed.
+    let mut gaps = draft.gaps;
+    if effective.snapshot_archive_mode == SnapshotArchiveMode::Disabled {
+        gaps.retain(|gap| *gap != DraftGap::SnapshotImagesOmitted);
+    }
+    for (gap, omitted) in [
+        (DraftGap::Interrupted, true),
+        (DraftGap::TranscriptsOmitted, !effective.save_transcripts && !record.segments.is_empty()),
+        (DraftGap::AnswersOmitted, !effective.save_answers && !record.answers.is_empty()),
+        (DraftGap::SnapshotsOmitted, mode_rank == 0 && !record.snapshots.is_empty()),
+    ] {
+        if omitted && !gaps.contains(&gap) {
+            gaps.push(gap);
+        }
+    }
+    record.recovery_gaps = gaps;
 
-    let empty_blobs = std::collections::HashMap::new();
-    let (mut outcome, _) =
-        archive::persist_session_in_dir(sessions_dir, &record, &effective, &empty_blobs);
+    // Interrupted requests cannot resume. Keep partial text under the original retention rules.
+    use crate::state::AiRequestStatus;
+    for status in record.answers.iter_mut().map(|a| &mut a.status)
+        .chain(record.snapshots.iter_mut().map(|s| &mut s.status))
+    {
+        if matches!(status, AiRequestStatus::Queued | AiRequestStatus::Streaming) {
+            *status = AiRequestStatus::Cancelled;
+        }
+    }
+
+    let mut outcome = archive::persist_checkpoint(sessions_dir, &record, &effective, draft.checkpointed_at);
     if outcome.status != ArchiveStatus::Failed {
         if let Some((series_id, title)) = &draft.series_link {
             let linked = series::link_saved(sessions_dir, *series_id, &record.session_id, title);
@@ -416,15 +447,23 @@ pub fn recover_in_dir(
 }
 
 pub async fn maybe_checkpoint(app: &AppHandle, state: &Arc<AppState>) {
+    checkpoint_current(state, || drafts_dir(app)).await;
+}
+
+async fn checkpoint_current(state: &AppState, directory: impl FnOnce() -> Result<PathBuf, String>) {
     let _draft_guard = state.draft_lock.lock().await;
     let payload = {
         let guard = state.inner.lock().await;
         if !matches!(guard.session_phase, SessionPhase::Active | SessionPhase::Paused) {
             return;
         }
-        let Some(session) = guard.current_session.clone() else {
+        let Some(session) = guard.current_session.as_ref() else {
             return;
         };
+        let key = checkpoint_key(session, &guard);
+        if guard.last_draft_key.as_deref() == Some(key.as_str()) {
+            return;
+        }
         let settings = guard.live().clone();
         let series_link = guard.series_link.clone();
         let mounted_title = guard.mounted_context.as_ref().map(|m| m.title.clone());
@@ -440,20 +479,9 @@ pub async fn maybe_checkpoint(app: &AppHandle, state: &Arc<AppState>) {
             })
             .unwrap_or_default();
         let has_audio = guard.playback.is_some();
-        let key = checkpoint_key(
-            &session,
-            &settings,
-            series_link.as_ref(),
-            mounted_title.as_deref(),
-            &mounted_source_ids,
-            has_audio,
-        );
-        if guard.last_draft_key.as_deref() == Some(key.as_str()) {
-            return;
-        }
         (
             key,
-            session,
+            session.clone(),
             settings,
             series_link,
             mounted_title,
@@ -463,7 +491,7 @@ pub async fn maybe_checkpoint(app: &AppHandle, state: &Arc<AppState>) {
     };
     let (key, session, settings, series_link, mounted_title, mounted_source_ids, has_audio) =
         payload;
-    let Ok(dir) = drafts_dir(app) else {
+    let Ok(dir) = directory() else {
         return;
     };
     if checkpoint_in_dir(
@@ -717,6 +745,66 @@ mod tests {
         let _ = fs::remove_dir_all(root);
     }
 
+    #[tokio::test]
+    async fn active_checkpoint_survives_exit_without_a_pause_or_end() {
+        const CHILD: &str = "OPENGLANCE_TEST_DRAFT_CHILD";
+        if let Some(root) = std::env::var_os(CHILD) {
+            let drafts = PathBuf::from(root).join("drafts");
+            let state = AppState::new(Settings::default());
+            let mut session = synthetic_session();
+            let answer = session.answers.pop().unwrap();
+            let id = session.session_id.clone();
+            {
+                let mut guard = state.inner.lock().await;
+                guard.session_phase = SessionPhase::Active;
+                guard.current_session = Some(session);
+            }
+            let directory = || Ok(drafts.clone());
+            checkpoint_current(&state, directory).await;
+            assert_eq!(preview_in_dir(&drafts, &id, None).unwrap().segments.len(), 1);
+
+            // A manual save removes the checkpoint. An unchanged refresh must leave it gone.
+            remove_in_dir(&drafts, &id).unwrap();
+            checkpoint_current(&state, directory).await;
+            assert!(list_in_dir(&drafts, None).is_empty());
+            state.inner.lock().await.current_session.as_mut().unwrap().answers.push(answer);
+            checkpoint_current(&state, directory).await;
+            state.inner.lock().await.current_session.as_mut().unwrap().answers[0].pinned = true;
+            checkpoint_current(&state, directory).await;
+            assert!(preview_in_dir(&drafts, &id, None).unwrap().answers[0].pinned);
+
+            state.inner.lock().await.settings.save_transcripts = false;
+            checkpoint_current(&state, directory).await;
+            // Exit the isolated test process without unwinding or ending the meeting.
+            std::process::exit(73);
+        }
+
+        let root = temp_root("process");
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "drafts::tests::active_checkpoint_survives_exit_without_a_pause_or_end"])
+            .env(CHILD, &root)
+            .status().unwrap();
+        assert_eq!(status.code(), Some(73));
+        let drafts = root.join("drafts");
+        let sessions = root.join("sessions");
+        fs::create_dir_all(&sessions).unwrap();
+        let found = list_in_dir(&drafts, None);
+        assert_eq!(found.len(), 1);
+        let id = &found[0].session_id;
+        let preview = preview_in_dir(&drafts, id, None).unwrap();
+        assert!(preview.segments.is_empty());
+        assert!(preview.summary.gaps.contains(&DraftGap::TranscriptsOmitted));
+        assert!(preview.answers[0].pinned);
+        let saved = recover_in_dir(&sessions, &drafts, id, &Settings::default(), None).unwrap();
+        assert_eq!(saved.status, ArchiveStatus::Saved);
+        let archive::SavedDetail::Json(record) = archive::read_session_in_dir(&sessions, id).unwrap()
+            else { panic!("expected restored record") };
+        assert!(record.segments.is_empty());
+        assert!(record.answers[0].pinned);
+        assert!(list_in_dir(&drafts, None).is_empty());
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn forced_exit_recovery_preserves_identity_avoids_mirror_and_prevents_duplicates() {
         let root = temp_root("recover");
@@ -786,6 +874,114 @@ mod tests {
             }
             _ => panic!("expected json detail"),
         }
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn reopening_a_recovered_record_shows_the_checkpoint_and_retention_gaps() {
+        let root = temp_root("recovery-gaps");
+        let sessions = root.join("sessions");
+        let drafts = root.join("drafts");
+        fs::create_dir_all(&sessions).unwrap();
+        let mut rec = synthetic_session();
+        let id = &rec.session_id;
+        let at = Utc::now();
+        rec.answers[0].status = AiRequestStatus::Streaming;
+        let settings = Settings {
+            export_json: true, export_markdown: true, ..Settings::default()
+        };
+        assert!(checkpoint_in_dir(&drafts, &rec, &settings, None, None, &[], true, at).unwrap());
+        let stricter = Settings { save_transcripts: false, ..settings };
+        let saved = recover_in_dir(&sessions, &drafts, id, &stricter, None).unwrap();
+        assert_eq!(saved.status, ArchiveStatus::Saved);
+        let archive::SavedDetail::Json(record) = archive::read_session_in_dir(&sessions, id).unwrap()
+            else { panic!("expected restored record") };
+        assert_eq!(record.ended_at, Some(at));
+        let json = serde_json::to_value(&record).unwrap();
+        assert_eq!(json["recoveryGaps"], serde_json::json!([
+            "interrupted", "audio_not_retained", "transcripts_omitted"
+        ]));
+        assert!(record.segments.is_empty());
+        assert_eq!(record.answers[0].status, AiRequestStatus::Cancelled);
+        assert_eq!(record.answers[0].content, rec.answers[0].content);
+        let md = fs::read_to_string(Path::new(saved.local_path.as_ref().unwrap()).with_extension("md")).unwrap();
+        assert!(md.contains("Recovered from the last checkpoint") && md.contains(&at.to_rfc3339()));
+        assert!(md.contains("Audio was not retained") && md.contains("Transcript omitted"));
+        assert!(md.contains("Cancelled") && !md.contains("Synthetic review point"));
+        assert!(list_in_dir(&drafts, None).is_empty());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn recovery_protects_newer_saves_but_keeps_later_turns_after_a_manual_save() {
+        let root = temp_root("manual-save");
+        let sessions = root.join("sessions");
+        let drafts = root.join("drafts");
+        fs::create_dir_all(&sessions).unwrap();
+        let settings = Settings { export_json: true, export_markdown: true, ..Settings::default() };
+
+        for json in [true, false] {
+            let mut rec = synthetic_session();
+            let id = rec.session_id.clone();
+            let before = Utc::now() - chrono::Duration::seconds(2);
+            checkpoint_in_dir(&drafts, &rec, &settings, None, None, &[], false, before).unwrap();
+
+            // The app exits after writing a single format but before clearing the draft.
+            rec.answers[0].content = "Updated before saving.".into();
+            let single = Settings { export_json: json, export_markdown: !json, ..settings.clone() };
+            let (saved, _) = archive::persist_session_in_dir(&sessions, &rec, &single, &Default::default());
+            let file = saved.local_path.unwrap();
+            let original = fs::read(&file).unwrap();
+            let result = recover_in_dir(&sessions, &drafts, &id, &settings, None).unwrap();
+            assert_eq!(result.status, ArchiveStatus::Failed);
+            assert_eq!(result.local_write_error.as_deref(), Some("archive_conflict"));
+            assert_eq!(fs::read(&file).unwrap(), original);
+            assert!(preview_in_dir(&drafts, &id, None).is_ok());
+
+            // A genuine later checkpoint can still update this same meeting.
+            rec.segments.push(TranscriptSegment {
+                segment_id: "seg-2".into(),
+                text: "Later turn.".into(),
+                ..rec.segments[0].clone()
+            });
+            let after = Utc::now() + chrono::Duration::seconds(2);
+            checkpoint_in_dir(&drafts, &rec, &settings, None, None, &[], false, after).unwrap();
+            let recovered = recover_in_dir(&sessions, &drafts, &id, &settings, None).unwrap();
+            assert_eq!(recovered.status, ArchiveStatus::Saved);
+            let archive::SavedDetail::Json(data) = archive::read_session_in_dir(&sessions, &id).unwrap()
+                else { panic!("expected structured meeting") };
+            assert_eq!(data.segments[1].text, "Later turn.");
+            assert_eq!(data.answers[0].content, rec.answers[0].content);
+            assert!(list_in_dir(&drafts, None).is_empty());
+        }
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn recovery_leaves_newer_private_notes_and_the_draft_intact() {
+        let root = temp_root("newer-notes");
+        let sessions = root.join("sessions");
+        let drafts = root.join("drafts");
+        fs::create_dir_all(&sessions).unwrap();
+        let mut rec = synthetic_session();
+        let id = rec.session_id.clone();
+        let settings = Settings::default();
+        let before = Utc::now() - chrono::Duration::seconds(2);
+        let mut note = serde_json::json!({
+            "id": Uuid::new_v4(), "at": before, "segmentId": "seg-1",
+            "text": "First note", "star": true, "included": false
+        });
+        rec.annotations.push(serde_json::from_value(note.clone()).unwrap());
+        checkpoint_in_dir(&drafts, &rec, &settings, None, None, &[], false, before).unwrap();
+        note["text"] = "Edited note".into();
+        annotations::save(&sessions, &id, &[serde_json::from_value(note).unwrap()]).unwrap();
+        let file = sessions.join(format!("{id}.annotations"));
+        let original = fs::read(&file).unwrap();
+        let result = recover_in_dir(&sessions, &drafts, &id, &settings, None).unwrap();
+        assert_eq!(result.local_write_error.as_deref(), Some("archive_conflict"));
+        assert_eq!(fs::read(file).unwrap(), original);
+        assert!(archive::read_session_in_dir(&sessions, &id).is_err());
+        assert_eq!(preview_in_dir(&drafts, &id, None).unwrap().annotations.len(), 1);
         let _ = fs::remove_dir_all(root);
     }
 

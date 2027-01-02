@@ -119,6 +119,19 @@ fn render_markdown(session: &SessionRecord, save_transcripts: bool, save_answers
     }
     out.push_str(&format!("- Mode: `{:?}`\n\n", session.mode));
 
+    for gap in &session.recovery_gaps {
+        use crate::drafts::DraftGap;
+        let warning = match gap {
+            DraftGap::Interrupted => "Recovered from the last checkpoint. Later content may be missing.",
+            DraftGap::AudioNotRetained => "Audio was not retained in the draft.",
+            DraftGap::TranscriptsOmitted => "Transcript omitted by retention settings.",
+            DraftGap::AnswersOmitted => "Answers omitted by retention settings.",
+            DraftGap::SnapshotsOmitted => "Snapshots omitted by retention settings.",
+            DraftGap::SnapshotImagesOmitted => "Snapshot images were not retained.",
+            DraftGap::TranscriptionTimeout => "Final transcription timed out.",
+        };
+        out.push_str(&format!("> {warning}\n\n"));
+    }
     if save_transcripts {
         match session.transcription_issue {
             Some(crate::state::TranscriptionIssue::Interrupted) =>
@@ -244,6 +257,59 @@ pub fn persist_session_in_dir(
     session: &SessionRecord,
     settings: &Settings,
     snapshot_blobs: &HashMap<String, Vec<u8>>,
+) -> (ArchiveOutcome, HashMap<String, (Option<String>, Option<String>)>) {
+    write_session(dir, session, settings, snapshot_blobs, None)
+}
+
+pub(crate) fn persist_checkpoint(
+    dir: &Path,
+    session: &SessionRecord,
+    settings: &Settings,
+    checkpoint: DateTime<Utc>,
+) -> ArchiveOutcome {
+    write_session(dir, session, settings, &HashMap::new(), Some(checkpoint)).0
+}
+
+// A save can finish before the app gets to remove its draft. Check both formats
+// before writing either, even if the user has since changed export formats.
+fn recovery_conflicts(
+    dir: &Path,
+    stem: &str,
+    record: &SessionRecord,
+    settings: &Settings,
+    checkpoint: DateTime<Utc>,
+) -> std::io::Result<bool> {
+    let changed = |path: &Path| match fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_file() => meta.modified().map(|t| DateTime::<Utc>::from(t) >= checkpoint),
+        Ok(_) => Err(std::io::Error::other("Expected a regular archive file.")),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+    };
+    let json = dir.join(format!("{stem}.json"));
+    let md = dir.join(format!("{stem}.md"));
+    // A failed private note write may have already saved this exact checkpoint.
+    // Compare structured data so speaker map ordering cannot prevent a retry.
+    if changed(&json)? {
+        let saved: serde_json::Value = serde_json::from_slice(&fs::read(&json)?)?;
+        if saved != serde_json::to_value(record)? {
+            return Ok(true);
+        }
+    }
+    if changed(&md)? && fs::read_to_string(&md)?
+        != render_markdown(record, settings.save_transcripts, settings.save_answers)
+    {
+        return Ok(true);
+    }
+    let notes = dir.join(format!("{}.annotations", record.session_id));
+    Ok(!record.annotations.is_empty() && changed(&notes)?)
+}
+
+fn write_session(
+    dir: &Path,
+    session: &SessionRecord,
+    settings: &Settings,
+    snapshot_blobs: &HashMap<String, Vec<u8>>,
+    checkpoint: Option<DateTime<Utc>>,
 ) -> (ArchiveOutcome, HashMap<String, (Option<String>, Option<String>)>) {
     let missing_format = !settings.export_json && !settings.export_markdown;
     let ephemeral = session.template.as_ref().is_some_and(|t| t.ephemeral);
@@ -378,6 +444,21 @@ pub fn persist_session_in_dir(
                 }
             }
         }
+    }
+
+    // Recovery never writes snapshot images, so the filtered record is ready
+    // for comparison here and no files have been changed yet.
+    if let Some(at) = checkpoint
+        && recovery_conflicts(dir, &stem, &filtered, settings, at).unwrap_or(true)
+    {
+        return (ArchiveOutcome {
+            series_id: None, series_link_failed: false, audio_failed: false,
+            transcription_issue: None, status: ArchiveStatus::Failed,
+            session_id: session.session_id.clone(), local_path: None, mirror_path: None,
+            message: "The local archive may have changed since this checkpoint.".into(),
+            mirror_copied: false, mirror_excluded_snapshots: false, mirror_error: None,
+            snapshot_error: None, missing_format: false, local_write_error: Some("archive_conflict".into()),
+        }, HashMap::new());
     }
 
     let mut local_saved: Option<PathBuf> = None;

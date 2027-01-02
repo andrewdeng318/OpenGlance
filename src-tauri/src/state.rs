@@ -531,6 +531,8 @@ pub struct SessionRecord {
     pub template: Option<crate::meeting::Template>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transcription_issue: Option<TranscriptionIssue>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub recovery_gaps: Vec<crate::drafts::DraftGap>,
     pub schema_version: u32,
     pub session_id: String,
     pub started_at: DateTime<Utc>,
@@ -553,6 +555,7 @@ impl SessionRecord {
             session_id: Uuid::new_v4().to_string(),
             template: None,
             transcription_issue: None,
+            recovery_gaps: Vec::new(),
             started_at: Utc::now(),
             ended_at: None,
             mode,

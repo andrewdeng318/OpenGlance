@@ -1245,6 +1245,9 @@ async fn execute_reserved(
         ReserveResult::ManualError(err) => return Err(err),
     };
 
+    if snapshot_id.is_some() && session_id.is_some() {
+        crate::drafts::maybe_checkpoint(&app, &state).await;
+    }
     let (base_url, model, provider, is_cloud, provider_label) = target;
     let http = state.http.for_endpoint(&base_url);
     let api_key = if is_cloud {
@@ -1674,6 +1677,9 @@ async fn reset_ai_failed(
             false
         }
     };
+    if session_id.is_some() {
+        crate::drafts::maybe_checkpoint(app, state).await;
+    }
     if should_emit {
         let _ = app.emit(
             "ai-state",
@@ -1725,6 +1731,9 @@ async fn commit_answer(
                 }
             }
         }
+    }
+    if origin_session_id.is_some() {
+        crate::drafts::maybe_checkpoint(app, state).await;
     }
     let _ = app.emit(
         "ai-state",

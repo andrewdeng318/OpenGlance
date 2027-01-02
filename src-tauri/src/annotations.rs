@@ -62,6 +62,7 @@ fn append(
 
 #[tauri::command]
 pub async fn annotate_meeting(
+    app: AppHandle,
     window: WebviewWindow,
     state: State<'_, Arc<AppState>>,
     session_id: String,
@@ -83,7 +84,10 @@ pub async fn annotate_meeting(
         .as_mut()
         .filter(|r| r.session_id == session_id)
         .ok_or("stale")?;
-    append(session, text, star, anchor)
+    let count = append(session, text, star, anchor)?;
+    drop(guard);
+    crate::drafts::maybe_checkpoint(&app, state.inner()).await;
+    Ok(count)
 }
 
 fn path(dir: &Path, id: &str) -> Result<PathBuf, String> {
