@@ -100,6 +100,16 @@ For v1.0, the aim is a stable installation and upgrade path, dependable capture 
 
 - **[Cross-source answers #35](https://github.com/andrewdeng318/OpenGlance/issues/35)** [Compare meeting notes and files](docs/meeting-series.md#compare-meeting-notes-and-files) using selected excerpts, dated meetings and approved file revisions. [Material overviews #30](https://github.com/andrewdeng318/OpenGlance/pull/30) also support general questions about files.
 
+## Interview practice
+
+[#178](https://github.com/andrewdeng318/OpenGlance/issues/178) · [Compare two drafts for one role](docs/meeting-series.md#practice-for-one-role) against selected meeting and job description excerpts. Both answers come from the current local request. Project Q&A keeps no draft history.
+
+[#170](https://github.com/andrewdeng318/OpenGlance/issues/170) · [Compare a revised answer](docs/guide.md#compare-a-revised-answer) with the latest draft for the same topic and evidence scope in a saved meeting. Only the local model can use a previous draft. Earlier coaching is excluded.
+
+[#135](https://github.com/andrewdeng318/OpenGlance/issues/135) · [Practice from a saved meeting](docs/guide.md#interview-practice) with role-specific questions and feedback on an explicit draft answer. Each review uses one meeting’s selected notes or transcript.
+
+[#139](https://github.com/andrewdeng318/OpenGlance/issues/139) · [Practice across meetings for one role](docs/meeting-series.md#practice-for-one-role) with selected notes and job description excerpts. Check cited coaching against the originals. Project exercises use only the configured local model.
+
 ## Contacts
 
 [#45](https://github.com/andrewdeng318/OpenGlance/issues/45) · [Review project aliases](docs/meeting-series.md#project-contacts) against approved references. Links stay local to one project and can be removed without modifying meeting records.

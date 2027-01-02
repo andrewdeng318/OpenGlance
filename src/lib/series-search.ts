@@ -230,6 +230,7 @@ export function mountSearch(root: HTMLElement, { id, data, local, tr, names, hea
         chosen.clear();
       }
       const errors: Record<string,string> = {
+        projectDraft:tr('请按此格式输入两版回答：/复练 主题｜初稿｜修改稿','Enter both drafts as /rehearse topic | first answer | revision.'),
         citation:tr('回答缺少有效引用，请重试。','No valid citations. Try again.'),
         large:tr('所选内容过长，请减少摘录。','Choose fewer excerpts.'),
         stale:tr('纪要或资料版本有变化，请重新打开系列。','Notes or files changed. Reopen this series.'),
