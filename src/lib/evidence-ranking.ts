@@ -28,6 +28,11 @@ function tokens(s: string) {
   return result;
 }
 
+type MeetingPassage = { number: number; sources: string[]; label?: string };
+
+const historyCue = /\b(?:changes?|changed|evolution|evolved?|timeline|history|rescheduled|moved|postponed|delayed)\b|变化|改变|变更|变动|变了|怎么变|如何变|调整|演变|历程|时间线|推迟|延期|改到/giu;
+const questionWords = /\b(?:when|since|original|later|now|then|over time|decision|date|across meetings)\b|这个|后来|之前|最初|现在|原来|何时|什么时候|怎么|如何|决定|日期|有什么|发生了/giu;
+
 export function rankPassages<T extends Passage>(rows: T[], question: string, glossary: SeriesTerm[]) {
   const q = norm(question);
   const query = tokens(q);
@@ -35,8 +40,13 @@ export function rankPassages<T extends Passage>(rows: T[], question: string, glo
     /^[\p{L}\p{N}]+$/u.test(term) && !/\p{Script=Han}/u.test(term) ? words.has(term) : !!term && text.includes(term);
   const groups = [...concepts, ...glossary.map(t => [t.name,...t.aliases].map(norm))]
     .filter(group => group.some(term => contains(q,query,term)));
+  // For a history question, compare like subjects across dates. "Changed" alone
+  // cannot make an unrelated launch the last update to the pilot budget.
+  const subject = q.replace(historyCue, ' ');
+  const topics = subject === q ? [] : [...tokens(subject.replace(questionWords, ' '))]
+    .map(term => [term, ...groups.filter(group => group.includes(term)).flat()]);
   return rows.map(row => {
-    if (!q) return {row,score:0};
+    if (!q) return {row,score:0,coverage:0};
     const text = norm(row.heading+' '+row.text);
     const words = tokens(text);
     const phrase = /\p{Script=Han}/u.test(q) ? text.includes(q) :
@@ -44,8 +54,47 @@ export function rankPassages<T extends Passage>(rows: T[], question: string, glo
     let score = q.length > 1 && query.size && phrase ? 8 : 0;
     for (const term of query) if (words.has(term)) score += 2;
     for (const group of groups) if (group.some(t => contains(text,words,t))) score += 4;
-    return {row, score};
-  }).sort((a,b) => b.score-a.score || a.row.number-b.row.number);
+    const coverage = topics.filter(group => group.some(t => contains(text,words,t))).length;
+    return {row, score: topics.length && !coverage ? 0 : score, coverage};
+  }).sort((a,b) => b.coverage-a.coverage || b.score-a.score || a.row.number-b.row.number);
+}
+
+// The native source list is chronological. Each E number can span several meetings.
+export function suggestPassages(
+  ranked: {row: MeetingPassage; score: number; coverage: number}[],
+  sources: {sessionId: string; status: string}[], excluded: Set<number>, chosen: Set<number>,
+) {
+  if (chosen.size >= 4) return;
+  const best = ranked[0]?.coverage;
+  const matches = ranked.filter(({row, score, coverage}) =>
+    score > 0 && coverage === best && !excluded.has(row.number));
+  const add = (row?: MeetingPassage) => {
+    if (row && chosen.size < 4) chosen.add(row.number);
+  };
+  if (best) {
+    const order = new Map(sources.flatMap((s, i) => s.status === 'ready' ? [[s.sessionId, i] as const] : []));
+    const notes = matches.filter(m => m.row.sources.some(id => order.has(id)));
+    let first: MeetingPassage | undefined, last: MeetingPassage | undefined;
+    let start = Infinity, end = -1;
+    for (const {row} of notes) {
+      for (const id of row.sources) {
+        const index = order.get(id);
+        if (index === undefined) continue;
+        if (index < start) { start = index; first = row; }
+        if (index > end) { end = index; last = row; }
+      }
+    }
+    if (start < end) {
+      add(last);
+      add(first);
+      add(notes.find(m => m.row.label === 'current')?.row);
+      add(notes.find(m => m.row.label === 'conflicting')?.row);
+    }
+  }
+  for (const {row} of matches) {
+    if (chosen.size >= 4) break;
+    add(row);
+  }
 }
 
 export function multipleDates(passages: string[]) {

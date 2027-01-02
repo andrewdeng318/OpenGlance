@@ -1,12 +1,15 @@
-import { multipleDates, rankPassages } from './evidence-ranking';
+import { multipleDates, rankPassages, suggestPassages } from './evidence-ranking';
 import { questionVoice } from './dictation';
 import { api } from './api';
 import { searchReason } from './model-selection';
 import { esc } from './dom';
-import { searchNotes, seriesApi, type Evidence, type Label, type SeriesAnswer, type SeriesTerm } from './series-api';
+import { scopedSearch } from './meeting-scope';
+import { seriesApi, type Evidence, type Label, type SeriesAnswer, type SeriesTerm } from './series-api';
 import type { LlmDestination } from './types';
+import type { ActionBoard } from './series-actions';
 
 interface Options {
+  tasks?: ActionBoard;
   id: string;
   data: Evidence;
   glossary: SeriesTerm[];
@@ -17,7 +20,7 @@ interface Options {
   date: (value: string) => string;
 }
 
-export function mountSearch(root: HTMLElement, { id, data, local, tr, names, heading, date, glossary }: Options) {
+export function mountSearch(root: HTMLElement, { id, data, tasks, local, tr, names, heading, date, glossary }: Options) {
   const chosen = new Set<number>();
   const pins = new Set<number>();
   const excluded = new Set<number>();
@@ -62,10 +65,12 @@ export function mountSearch(root: HTMLElement, { id, data, local, tr, names, hea
   const chip = (n: number) => `<button type="button" class="es-tag" data-ref="${n}">E${n}</button>`;
   const notes = root.querySelector<HTMLInputElement>('[data-notes]')!;
   const files = root.querySelector<HTMLInputElement>('[data-files]')!;
+  let scope: ReturnType<typeof scopedSearch>;
+  let visibleSources = new Map<number, string[]>();
   const sources = (n: number) => {
-    const { file, heading: title, sources } = data.items[n - 1];
+    const { file, heading: title } = data.items[n - 1];
     if (file) return `<span title="${esc(file.updatedAt)}">${esc(title)} · ${esc(date(file.updatedAt))}</span>`;
-    return sources.map(s => {
+    return (visibleSources.get(n) ?? []).map(s => {
       const i = data.sources.findIndex(item => item.sessionId === s);
       const start = data.sources[i]?.startedAt;
       const version = data.sources[i]?.digest?.slice(0,8);
@@ -91,20 +96,18 @@ export function mountSearch(root: HTMLElement, { id, data, local, tr, names, hea
   function list() {
     answer = undefined;
     if (stale) return;
-    const matches = searchNotes(data, query.value).filter(item => item.file ? files.checked : notes.checked);
-    const ranked = rankPassages(matches, auto.checked ? question.value : '', glossary);
+    scope = scopedSearch(data, query.value, auto.checked ? question.value : '', new Date(), tasks);
+    visibleSources = new Map(scope.matches.map(row => [row.number, row.sources]));
+    const matches = scope.matches.filter(item => item.file ? files.checked : notes.checked);
+    const ranked = rankPassages(matches, scope.question, glossary);
+    if (scope.summary) for (const match of ranked) match.score = 1;
     const visible = new Set(matches.map(m => m.number));
     chosen.clear();
     for (const n of pins) if (visible.has(n)) chosen.add(n);
-    if (auto.checked) {
-      for (const {row,score} of ranked) {
-        if (!score || chosen.size >= 4) break;
-        if (!excluded.has(row.number)) chosen.add(row.number);
-      }
-    }
+    if (auto.checked) suggestPassages(ranked, data.sources, excluded, chosen);
     ranked.sort((a,b) => Number(pins.has(b.row.number))-Number(pins.has(a.row.number))
       || Number(chosen.has(b.row.number))-Number(chosen.has(a.row.number)));
-    const terms = query.value.trim().split(/\s+/).filter(Boolean).map(s => s.replace(/[.*+?^\x24{}()|[\]\\]/g, '\\$&'));
+    const terms = scope.filter.trim().split(/\s+/).filter(Boolean).map(s => s.replace(/[.*+?^\x24{}()|[\]\\]/g, '\\$&'));
     const mark = (text: string) => terms.length
       ? text.split(new RegExp('('+terms.join('|')+')','ig')).map((s,i) => i%2 ? `<mark>${esc(s)}</mark>` : esc(s)).join('') : esc(text);
     tools.innerHTML = `<span>${tr('匹配','Matches')} ${matches.length}</span><div>
@@ -112,7 +115,7 @@ export function mountSearch(root: HTMLElement, { id, data, local, tr, names, hea
       <button class="es-link" data-all>${tr('选取匹配项（最多 8 条）','Select matches (up to 8)')}</button></div>`;
     results.innerHTML = ranked.map(({row:item}) => `<article data-number="${item.number}">
       <label><input type="checkbox" value="${item.number}"><strong>E${item.number}</strong><span>${mark(item.text)}</span></label>
-      <div class="es-source">${sources(item.number)} ${item.label ? `<span>${names[item.label]}</span>` : ''}
+      <div class="es-source">${sources(item.number)} ${item.label ? `<span>${scope.completed ? tr('已完成','Done') : names[item.label]}</span>` : ''}
       <button type="button" data-pin="${item.number}" class="es-link"></button>
       <button type="button" data-exclude="${item.number}" class="es-link"></button></div>
       </article>`).join('') || `<p class="quiet">${tr('没有匹配的内容，请核对范围或换个关键词。','Check the selected sources or try other keywords.')}</p>`;
@@ -171,7 +174,7 @@ export function mountSearch(root: HTMLElement, { id, data, local, tr, names, hea
     if (button.dataset.ref) {
       const ref = Number(button.dataset.ref);
       if (!Number.isInteger(ref) || !chosen.has(ref)) return;
-      if (!results.querySelector(`[data-number="${ref}"]`)) { query.value = ''; list(); }
+      if (answer) list();
       const box = results.querySelector<HTMLInputElement>(`[data-number="${ref}"] input`);
       box?.scrollIntoView({block:'center'});
       box?.focus();
@@ -216,7 +219,12 @@ export function mountSearch(root: HTMLElement, { id, data, local, tr, names, hea
       const selected = [...chosen].map(n => data.items[n-1]);
       const result = await seriesApi.ask(id, data, request, local.key,
         selected.flatMap(item => item.file ? [] : [item.key]), prompt,
-        selected.flatMap(item => item.file ? [item.file] : []));
+        selected.flatMap(item => item.file ? [item.file] : []), scope.meetings, scope.status,
+        scope.actionRevision ? {
+          revision:scope.actionRevision,
+          completed:scope.completed,
+          sources:Object.fromEntries([...chosen].map(n => [data.items[n-1].key, visibleSources.get(n) ?? []])),
+        } : undefined);
       if (pending !== request || stopping) return;
       showAnswer(result, prompt);
       status.textContent = tr('回答已生成，点击编号核对原文。','Answer ready. Select a citation to check its source.');

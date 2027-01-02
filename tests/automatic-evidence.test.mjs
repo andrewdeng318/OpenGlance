@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {rankPassages, multipleDates} from '../src/lib/evidence-ranking.ts';
+import {rankPassages, multipleDates, suggestPassages} from '../src/lib/evidence-ranking.ts';
 import {projectEvidence, searchNotes} from '../src/lib/series-api.ts';
 
 test('project aliases and timeline paraphrases work without turning every row into a match', () => {
@@ -30,4 +30,35 @@ test('only current, approved documents receive evidence numbers, even on near-id
   assert.equal(search([{current:other,approved:current}]).length,0);
   assert.equal(search([{current,approved:null}]).length,0);
   assert.equal(search([]).length,0);
+});
+
+test('history questions cover both ends of the topic and preserve review labels and manual choices', () => {
+  const sources = Array.from({length:9}, (_,i) => ({sessionId:'m'+(i+1), status:'ready'}));
+  const items = [
+    ...Array.from({length:4}, (_,i) => ({heading:'Pilot', text:'Pilot changed to one team. Revision '+i, sources:['m1']})),
+    {heading:'Decision', text:'Trial agreed for two teams', sources:['m3','m5'], key:'agreed'},
+    {heading:'Proposal', text:'Pilot could expand to three teams', sources:['m6'], key:'disputed'},
+    {heading:'Proposal', text:'Pilot budget still open', sources:['m7']},
+    {heading:'Proposal', text:'Orbit may include four teams', sources:['m8']},
+    {heading:'Shipping', text:'Launch changed to May', sources:['m9']},
+  ];
+  const glossary = [{name:'Orbit',aliases:['pilot','试点']}];
+  const current = {title:'Pilot',content:'Pilot changed recently',id:'a',updatedAt:'2026-12-30'};
+  const approved = {labels:{agreed:'current',disputed:'conflicting'}};
+  const data = projectEvidence({items,sources,approved}, [{current,approved:current}]);
+  const pick = (question, {project=data, filter='', pins=[], excluded=[]}={}) => {
+    const chosen = new Set(pins);
+    const ranked = rankPassages(searchNotes(project,filter),question,glossary);
+    suggestPassages(ranked,project.sources,new Set(excluded),chosen);
+    return [...chosen];
+  };
+  const history = 'How has the pilot changed?';
+  assert.deepEqual(pick(history), [8,1,5,6]);
+  assert.deepEqual(pick('试点后来有什么变化？'), [8,1,5,6]);
+  assert.deepEqual(pick('试点预算怎么变的？'), [7]);
+  assert.deepEqual(pick('When did the pilot budget change?'), [7]);
+  assert.deepEqual(pick(history,{pins:[2],excluded:[8]}), [2,7,1,5]);
+  assert.deepEqual(pick(history,{filter:'teams'}), [8,5,6]);
+  assert.deepEqual(pick(history,{project:{items:[items[8]],sources:[sources[8]]}}), []);
+  assert.deepEqual(pick('pilot',{project:{items,sources}}), [1,2,3,4]);
 });

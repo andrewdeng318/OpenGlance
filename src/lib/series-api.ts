@@ -37,6 +37,11 @@ export interface Evidence {
   items: {key: string; heading: string; text: string; sources: string[]; file?: FileExcerpt}[];
   approved: Edition | null; previous: Edition | null;
 }
+export interface ActionScope {
+  revision: string;
+  completed?: boolean;
+  sources: Record<string, string[]>;
+}
 export interface SeriesAnswer {
   model: string;
   text: string;
@@ -99,10 +104,10 @@ export const seriesApi = {
   preparation: (seriesId:string, focusId?:string, agendaKeys?:string[], inspect?:string) =>
     invoke<Evidence>('series_evidence', {seriesId, focusId:focusId ?? null, agendaKeys:agendaKeys ?? null,
       preparation:true, inspect:inspect ?? null}),
-  ask: (seriesId: string, data: Evidence, requestId: string, destinationKey: string, keys: string[], question: string, files: FileExcerpt[] = []) =>
+  ask: (seriesId: string, data: Evidence, requestId: string, destinationKey: string, keys: string[], question: string, files: FileExcerpt[] = [], meetings?: number[], status?: Label, actions?: ActionScope) =>
     invoke<SeriesAnswer>('ask_series', {request: {
       target: {seriesId, revision: data.revision, requestId, destinationKey},
-      version: data.approved?.version ?? null, keys, files, question,
+      version: data.approved?.version ?? null, keys, files, question, ...(meetings && {meetings}), ...(status && {status}), ...(actions && {actions}),
     }}),
   suggest: (seriesId: string, revision: string, requestId: string, destinationKey: string) =>
     invoke<{labels: Label[]; batchCount: number; similar: number[][]}>('draft_series_brief', {request: {seriesId, revision, requestId, destinationKey}}),

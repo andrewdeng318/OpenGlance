@@ -1,6 +1,6 @@
 import { esc } from './dom';
 import type { Evidence } from './series-api';
-import { actionDraft, actionRows, seriesActions, type ActionBoard, type ActionFields, type SeriesAction } from './series-actions';
+import { actionDraft, actionEvidence, actionRows, seriesActions, type ActionBoard, type ActionFields, type SeriesAction } from './series-actions';
 
 interface Options {
   id: string; title: string; zh: boolean; data: Evidence;
@@ -53,7 +53,7 @@ export function mountActions(root: HTMLElement, board: ActionBoard, opts: Option
   function edit(row?:SeriesAction) {
     selected = row;
     draw();
-    const items = data.items.map((item,i)=>({ ...item, number:i+1 })).sort((a,b)=>
+    const items = actionEvidence(data, board, row).sort((a,b)=>
       Number(row?.keys.includes(b.key)??false)-Number(row?.keys.includes(a.key)??false));
     detail.innerHTML=`<form><div class="es-row"><strong>${row?tr('待办详情','Action'):tr('从笔记新建','New action')}</strong>
       ${row?button('complete',row.status==='closed'?tr('重新打开','Reopen'):tr('标记完成','Mark done')):''}</div>
@@ -74,6 +74,10 @@ export function mountActions(root: HTMLElement, board: ActionBoard, opts: Option
     const form = detail.querySelector('form')!;
     const status = form.querySelector<HTMLSelectElement>('select')!;
     const notice = form.querySelector<HTMLElement>('[role=status]')!;
+    if (!items.length) {
+      notice.textContent=tr('暂无未关联的纪要来源。','No unlinked notes available.');
+      form.querySelector<HTMLButtonElement>('footer button')!.disabled=true;
+    }
     const owner = form.querySelector<HTMLInputElement>('[name=owner]')!;
     const confirmed = form.querySelector<HTMLInputElement>('[name=confirmed]')!;
     owner.oninput=()=>{confirmed.checked=false;};

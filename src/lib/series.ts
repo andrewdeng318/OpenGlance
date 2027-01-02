@@ -89,8 +89,7 @@ ${voiceStyles}</style><div id="board"></div><dialog id="popup" aria-labelledby="
     id=key;
     references=[];
     data=loaded;
-    ({ labels, items: draftItems } = data ? reviewDraft(data) : { labels: {}, items: [] });
-    comparisons = {...data?.approved?.comparisons};
+    ({ labels, items: draftItems, comparisons } = data ? reviewDraft(data) : { labels: {}, items: [], comparisons: {} });
     pruneComparisons();
     pairs = data ? decisionPairs(data, labels, comparisons) : [];
     page='brief';
@@ -325,7 +324,7 @@ ${voiceStyles}</style><div id="board"></div><dialog id="popup" aria-labelledby="
       </div></main>`;
     if (page === 'search' && data) {
       disposePanel = mountSearch(board.querySelector<HTMLElement>('.ws-body')!, {
-        id, data: projectEvidence(data, references), local, tr, names, heading, date, glossary: vocabulary.terms,
+        id, data: projectEvidence(data, references), tasks, local, tr, names, heading, date, glossary: vocabulary.terms,
       });
     }
     if (page === 'agenda' && data?.approved && tasks) {
@@ -651,7 +650,11 @@ ${voiceStyles}</style><div id="board"></div><dialog id="popup" aria-labelledby="
       case 'open':close();options.open(key);return;
       case 'series':if(id===key)return;await load(key);break;
       case 'search':
-        [references, vocabulary] = await Promise.all([seriesApi.materials(id), seriesApi.vocabulary(id)]);
+        [references, vocabulary, tasks] = await Promise.all([
+          seriesApi.materials(id), seriesApi.vocabulary(id),
+          data?.approved ? seriesActions(id, data.revision) : undefined,
+        ]);
+        if (data && tasks) data.approved = tasks.approved;
         page = action;
         break;
       case 'brief':case 'records':page=action;break;
@@ -731,7 +734,7 @@ ${voiceStyles}</style><div id="board"></div><dialog id="popup" aria-labelledby="
         stop.textContent=tr('停止','Stop');stop.dataset.do='stop';
         const result=await seriesApi.suggest(id,data.revision,requestId,local.key);
         if(result.labels.length!==data.items.length)throw new Error('stale');
-        ({ labels, items: draftItems } = reviewDraft(data, result.labels));
+        ({ labels, items: draftItems, comparisons } = reviewDraft(data, result.labels, comparisons));
         pruneComparisons();
         pairs=decisionPairs(data, labels, comparisons, result.similar);
         message=tr('已生成分类建议。请核对后预览更新。','Suggestions ready. Review them before approval.');

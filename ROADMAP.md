@@ -96,6 +96,24 @@ For v1.0, the aim is a stable installation and upgrade path, dependable capture 
 
 ## Project questions
 
+- **[Untracked commitments #186](https://github.com/andrewdeng318/OpenGlance/issues/186)** [Find work without a task or owner](docs/meeting-series.md#compare-meeting-notes-and-files) and [track a repeated request separately](docs/meeting-series.md#track-commitments) without changing the earlier action.
+
+- **[Completed work #175](https://github.com/andrewdeng318/OpenGlance/issues/175)** [Find the original meetings behind completed commitments](docs/meeting-series.md#compare-meeting-notes-and-files) by owner and topic. Filter the local completion date recorded by [project reports #123](https://github.com/andrewdeng318/OpenGlance/pull/123) separately from the source meeting date.
+
+- **[Upcoming commitments #171](https://github.com/andrewdeng318/OpenGlance/issues/171)** [Find the notes behind tasks due today, tomorrow, this week, next week or on a specific date](docs/meeting-series.md#compare-meeting-notes-and-files). Filter the action deadline separately from the meeting date.
+
+- **[Action evidence #164](https://github.com/andrewdeng318/OpenGlance/issues/164)** [Find the meetings behind a tracked action](docs/meeting-series.md#compare-meeting-notes-and-files) by owner, blocker or overdue status. Links stay within approved open mentions.
+
+- **[Project status #161](https://github.com/andrewdeng318/OpenGlance/issues/161)** [Find open work, current decisions and unresolved disagreements](docs/meeting-series.md#compare-meeting-notes-and-files) with the approved meeting citations for each item.
+
+- **[Meeting filters #156](https://github.com/andrewdeng318/OpenGlance/issues/156)** [Find evidence by meeting date](docs/meeting-series.md#compare-meeting-notes-and-files) for the last meeting, last week or a specific day. Keep repeated excerpts linked to the selected meetings.
+
+- **[Schedule changes #195](https://github.com/andrewdeng318/OpenGlance/issues/195)** [Check alternative delivery dates together](docs/meeting-series.md#review-a-saved-recap). Leave the change unchecked to keep the approved decision, or confirm the dispute with both sources.
+
+- **[Revised decisions #159](https://github.com/andrewdeng318/OpenGlance/issues/159)** [Review changes across cited recaps](docs/meeting-series.md#review-a-saved-recap) when team counts, dates, durations or budgets change. Keep each original quotation and source.
+
+- **[Decision history #148](https://github.com/andrewdeng318/OpenGlance/issues/148)** [Compare early and recent evidence](docs/meeting-series.md#compare-meeting-notes-and-files) alongside current and disputed statements in project questions.
+
 - **[Automatic evidence #84](https://github.com/andrewdeng318/OpenGlance/issues/84)** [Find and verify passages](docs/meeting-series.md#compare-meeting-notes-and-files) with project terms, pinned selections, exclusions and revision-linked citations.
 
 - **[Cross-source answers #35](https://github.com/andrewdeng318/OpenGlance/issues/35)** [Compare meeting notes and files](docs/meeting-series.md#compare-meeting-notes-and-files) using selected excerpts, dated meetings and approved file revisions. [Material overviews #30](https://github.com/andrewdeng318/OpenGlance/pull/30) also support general questions about files.

@@ -175,19 +175,25 @@ pub(super) fn board(dir: &Path, req: Request) -> Result<Board, String> {
             for key in keys {
                 let ids = current.get(&key).ok_or("stale")?;
                 // Changing a status must never bind a later meeting by accident.
-                let bound = original.and_then(|t| t.sources.get(&key)).unwrap_or(ids);
-                if bound.is_disjoint(ids) {
-                    return Err("stale".into());
+                if let Some(bound) = original.and_then(|t| t.sources.get(&key)) {
+                    if bound.is_disjoint(ids) {
+                        return Err("stale".into());
+                    }
+                    sources.insert(key, bound.clone());
+                    continue;
                 }
-                if tasks.iter().any(|(other, t)| {
-                    Some(*other) != id
-                        && t.sources.get(&key).is_some_and(|prior| {
-                            prior.intersection(bound).any(|source| ids.contains(source))
-                        })
-                }) {
+                // The same note can recur after a task was saved. A new link
+                // covers only mentions not reserved by any existing task.
+                let mut available = ids.clone();
+                for task in tasks.values() {
+                    if let Some(prior) = task.sources.get(&key) {
+                        available.retain(|session| !prior.contains(session));
+                    }
+                }
+                if available.is_empty() {
                     return Err("duplicate".into());
                 }
-                sources.insert(key, bound.clone());
+                sources.insert(key, available);
             }
             fields.title = checked(Some(fields.title), 240)?.ok_or("invalid")?;
             fields.owner = checked(fields.owner, 100)?;
@@ -398,6 +404,23 @@ mod tests {
         assert_eq!(repaired.actions[&id].sessions, BTreeSet::from([b]));
         let edited = query(first, Some(put(Some(id), Status::Closed))).unwrap();
         assert_eq!(edited.actions[&id].sessions, BTreeSet::from([b]));
+        // Both meetings are still available. Only the later mention needs a task.
+        let repeat = query(first, Some(put(None, Status::Open))).unwrap();
+        let next = *repeat.actions.keys().find(|key| **key != id).unwrap();
+        assert_eq!(repeat.actions[&next].sessions, BTreeSet::from([later]));
+        assert_eq!(repeat.actions[&id].sessions, BTreeSet::from([b]));
+        assert_eq!(repeat.closed_sources[&key], BTreeSet::from([b]));
+        assert!(matches!(query(first, Some(put(None, Status::Open))), Err(e) if e == "duplicate"));
+        let mut assign = put(Some(next), Status::Closed);
+        if let Change::Put { fields, .. } = &mut assign {
+            fields.owner = Some("Sam".into());
+        }
+        let done = query(first, Some(assign)).unwrap();
+        assert!(done.actions[&id].fields.owner.is_none());
+        assert_eq!(done.actions[&next].fields.owner.as_deref(), Some("Sam"));
+        assert_eq!(done.closed_sources[&key], BTreeSet::from([b, later]));
+        let removed = query(first, Some(Change::Remove { id: next })).unwrap();
+        assert_eq!(removed.closed_sources[&key], BTreeSet::from([b]));
         fs::rename(dir.join(format!("{b}.review")), dir.join("away")).unwrap();
         assert!(query(first, None).unwrap().actions.is_empty());
         let new = query(first, Some(put(None, Status::Open))).unwrap();
