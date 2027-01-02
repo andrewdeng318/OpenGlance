@@ -2,7 +2,7 @@
 import common from '../styles/series.css?inline';
 import styles from '../styles/audio-workspace.css?inline';
 import { api } from './api';
-import { type AudioSource, type Candidate, type AudioApproval, audioImport, assignSpeaker } from './audio-import';
+import { type AudioSource, type Candidate, type AudioApproval, audioImport, assignSpeaker, localMinute, meetingStart } from './audio-import';
 import { esc } from './dom';
 import { formatArchiveOutcome } from './i18n';
 import { logoSvg } from './icons';
@@ -23,7 +23,7 @@ export async function openAudioImport(saved: (outcome: ArchiveOutcome) => void, 
   const s = snapshot.settings;
   const tr = (zh: string, en: string) => s.language === 'zh' ? zh : en;
   const canSave = s.saveTranscripts && s.exportJson;
-  const title = tr('录音导入与重转写','Import and retranscribe');
+  const title = tr('导入录音或转写稿','Import audio or transcript');
   const dialog = document.createElement('dialog');
   dialog.className = 'meeting-picker';
   dialog.setAttribute('aria-label', title);
@@ -33,27 +33,27 @@ export async function openAudioImport(saved: (outcome: ArchiveOutcome) => void, 
   root.innerHTML = `<style>${common}${styles}</style><div id="board">
     <aside class="sidebar">
       <div class="brand"><button class="brand-name" id="back">‹ ${logoSvg(18)} OpenGlance</button>
-        <div class="brand-sub">${tr('本地录音','Local recording')}</div></div>
+        <div class="brand-sub">${tr('本地文件','Local file')}</div></div>
       <div class="nav-group" id="source"></div>
       <div class="sidebar-footer"><button class="btn" id="return">${tr('返回归档','Back to archive')}</button></div>
     </aside>
     <main class="workspace">
       <header class="ws-header">
         <div class="header-top"><div class="title-block"><h1 class="ws-title">${title}</h1>
-          <div class="ws-status">${tr('仅保存已核对的文字，原始录音和历史记录保持不变。','Save reviewed text only. The recording and earlier notes stay intact.')}</div></div>
+          <div class="ws-status">${tr('仅保存已核对的文字，原文件和历史记录保持不变。','Save reviewed text only. The source file and earlier notes stay intact.')}</div></div>
           <div class="header-actions"><button id="view" class="btn" hidden>${tr('打开记录','View saved')}</button>
           <button id="save" class="btn btn-primary" disabled>${tr('保存为新记录','Save as new')}</button></div></div>
       </header>
       <div class="ws-body">
-        <div class="actions"><button class="btn" id="pick">＋ ${tr('导入本地录音','Choose audio')}</button>
+        <div class="actions"><button class="btn" id="pick">＋ ${tr('选择本地文件','Choose file')}</button>
           <input class="text-input" maxlength="180" aria-label="${tr('本地转写模型','Local speech model')}" placeholder="${tr('本地转写模型','Local speech model')}" id="model" value="${esc(s.sttModel)}">
           <button class="btn btn-primary" id="run" disabled>${tr('开始转写','Transcribe')}</button>
           <button class="btn" id="cancel" hidden>${tr('取消','Cancel')}</button></div>
-        <div class="notice-bar">
+        <div class="notice-bar" id="speech-service">
           <div class="destination">${tr('本地语音服务','Local speech service')} · <bdi id="endpoint"></bdi></div>
           <label><input type="checkbox" id="separate"> ${tr('区分说话人（需服务支持）','Group speakers if supported')}</label>
         </div>
-        <p class="quiet">${tr('点击开始后，录音才会发往以上地址。不会使用云端备用服务。','Only Transcribe sends audio to this address. No cloud fallback.')}</p>
+        <p class="quiet" id="speech-hint">${tr('点击开始后，录音才会发往以上地址。不会使用云端备用服务。','Only Transcribe sends audio to this address. No cloud fallback.')}</p>
         <progress id="progress" max="100" aria-label="${tr('转写进度','Transcription progress')}" hidden></progress>
         <p role="status" id="status"></p>
         <div id="approval" hidden>
@@ -90,12 +90,14 @@ export async function openAudioImport(saved: (outcome: ArchiveOutcome) => void, 
         && !url.username && !url.password && !url.search && !url.hash) endpoint=s.sttUrl;
   } catch { /* Invalid settings stay blocked. */ }
   get('endpoint').textContent = endpoint || tr('请在模型与音频中设置本机地址','Set a loopback address in Models & Audio');
-  const initial = tr('支持 WAV、M4A、MP3、AIFF、CAF 和 FLAC，最长 2 小时，最大 1 GB。','WAV, M4A, MP3, AIFF, CAF or FLAC. Up to 2 hours and 1 GB.');
+  const initial = tr('录音支持 WAV、M4A、MP3、AIFF、CAF、FLAC，最大 1 GB。支持 UTF-8 字幕、带时间戳的 TXT 或分段 JSON，最大 4 MB。均限 2 小时。','Up to 2 hours. WAV, M4A, MP3, AIFF, CAF or FLAC up to 1 GB. UTF-8 SRT, VTT, timed TXT or segmented JSON up to 4 MB.');
   const disabled = tr('请先启用保存转写和导出 JSON。','Enable transcript saving and JSON export first.');
   function controls() {
     button('save').disabled = busy || !revision || !canSave;
     button('view').hidden = !previous?.sessionId;
-    button('run').disabled = busy || !endpoint || !source || !input('model').value.trim();
+    const captions = !!source?.captions;
+    for (const id of ['model','run','speech-service','speech-hint']) get(id).hidden = captions;
+    button('run').disabled = busy || captions || !endpoint || !source || !input('model').value.trim();
     button('cancel').hidden = !running;
     button('cancel').disabled = cancelling;
     progress.hidden = !running;
@@ -113,7 +115,7 @@ export async function openAudioImport(saved: (outcome: ArchiveOutcome) => void, 
   async function play(index:number, target:HTMLButtonElement) {
     const same = target === playing;
     stop();
-    if (!source || !revision || same) return;
+    if (!source || source.captions || !revision || same) return;
     const serial = playback;
     playing = target;
     target.textContent = tr('停止','Stop');
@@ -147,13 +149,13 @@ export async function openAudioImport(saved: (outcome: ArchiveOutcome) => void, 
       ${item.candidate.turns.map((turn,i)=>`<article><div class="turn">
         <time>${time(turn.startMs)}</time>
         ${turn.cluster!==null?`<span class="badge">${tr('组','Group ')}${turn.cluster+1}</span>`:''}
-        ${editable?`<button class="btn compact" data-play="${i}">${tr('试听','Play')}</button>
+        ${editable?`${source?.captions ? '' : `<button class="btn compact" data-play="${i}">${tr('试听','Play')}</button>`}
         <input class="text-input" data-speaker="${i}" maxlength="120" placeholder="${tr('未知说话人','Unknown')}"
           aria-label="${tr('说话人','Speaker')} ${i+1}" value="${esc(item.names[i]??'')}">
         ${turn.cluster!==null?`<button class="btn compact" data-group="${i}">${tr('应用到本组','Apply to group')}</button>`:''}`:
         `<b>${esc(item.names[i]||tr('未知说话人','Unknown'))}</b>`}</div>
         <p>${esc(turn.text)}</p></article>`).join('')}</section>`;
-    compare.innerHTML = (revision?`<p class="quiet">${tr('每段最多试听 15 秒。请核对分组，只有手动填写的姓名会保存。','Play up to 15 seconds per segment. Check grouping. Only names you enter are saved.')}</p>`:'') +
+    compare.innerHTML = (revision && !source?.captions ?`<p class="quiet">${tr('每段最多试听 15 秒。请核对分组，只有手动填写的姓名会保存。','Play up to 15 seconds per segment. Check grouping. Only names you enter are saved.')}</p>`:'') +
       `<div class="versions">${previous?column(previous,false):''}${revision?column(revision,true):''}</div>`;
     controls();
   }
@@ -175,6 +177,10 @@ export async function openAudioImport(saved: (outcome: ArchiveOutcome) => void, 
     catch(e) {
       const errors: Record<string,string> = {
         large:tr('录音超过 2 小时或识别结果过大，请拆分后再试。','Split long recordings or oversized responses into smaller files.'),
+        sessionJson:tr('请检查会议是否已结束，转写是否完整，时间是否在两小时以内。','Check that the meeting ended, has a complete transcript and lasted up to two hours.'),
+        timedJson:tr('请选择已结束的 OpenGlance 会议 JSON，或含 start、end（秒）和 text 的分段 JSON。','Choose a completed OpenGlance JSON meeting or segments with start and end in seconds and nonempty text.'),
+        timedText:tr('请为每段加上时间戳，例如 [00:05] 试点开始。最多 5000 段，限 2 小时。','Use one timed turn per line, e.g. [00:05] Start the pilot. Limit 5,000 turns and 2 hours.'),
+        captions:tr('请检查时间和格式，使用 UTF-8 的 SRT、VTT、带时间戳的 TXT 或分段 JSON，最多 4 MB、2 小时、5000 段。','Check timestamps and format. Use UTF-8 SRT, VTT, timed TXT or segmented JSON up to 4 MB, 2 hours and 5,000 turns.'),
         decode:tr('读取失败，请选择不超过 1 GB 的受支持录音文件。','Choose a supported recording up to 1 GB.'),
         file:tr('请选择支持的本地文件，最大 1 GB。','Choose a supported file up to 1 GB.'),
         destination:tr('本地地址已改变或模型无效，请检查设置后重新打开。','Check the local address and model, then reopen.'),
@@ -192,7 +198,7 @@ export async function openAudioImport(saved: (outcome: ArchiveOutcome) => void, 
     } finally { running = cancelling = busy = false; controls(); }
   }
   async function leave(view:boolean) {
-    if (!await confirmLoss(tr('离开录音导入？','Leave audio import?'))) return;
+    if (!await confirmLoss(tr('离开导入？','Leave import?'))) return;
     if (source) await audioImport.discard(source.id);
     source = null;
     dialog.close();
@@ -200,7 +206,7 @@ export async function openAudioImport(saved: (outcome: ArchiveOutcome) => void, 
     if (view && previous?.sessionId) open(previous.sessionId);
   }
   button('pick').onclick = () => void process(async()=>{
-    if (!await confirmLoss(tr('换一份录音？','Change recording?'))) return;
+    if (!await confirmLoss(tr('更换文件？','Change file?'))) return;
     if (source) {
       await audioImport.discard(source.id);
       source = null;
@@ -209,14 +215,25 @@ export async function openAudioImport(saved: (outcome: ArchiveOutcome) => void, 
     }
     input('title').value = input('date').value = series.value = '';
     get('title-label').hidden = true;
-    status.textContent = tr('正在读取本地录音…','Reading local audio…');
+    status.textContent = tr('正在读取本地文件…','Reading local file…');
     source = await audioImport.choose();
     if (source && !dialog.isConnected) { await audioImport.discard(source.id); return; }
-    status.textContent = source ? tr('录音已就绪，请核对模型和服务地址。','Ready. Check the model and destination.') : initial;
+    if (source?.captions) {
+      const {candidate, names, startedAt} = source.captions;
+      if (startedAt) input('date').value = localMinute(startedAt);
+      const model = /\.txt$/i.test(source.name) ? tr('本机 TXT · 时长估算','Local TXT · estimated duration')
+        : /\.json$/i.test(source.name) ? tr('本机 JSON','Local JSON') : tr('本地字幕','Local subtitles');
+      revision = {candidate, names, model};
+      status.textContent = canSave
+        ? tr('仅在本机读取。请核对文字、姓名和会议开始时间后保存。','Read locally. Review the text, names and meeting start before saving.')
+        : disabled;
+    } else {
+      status.textContent = source ? tr('录音已就绪，请核对模型和服务地址。','Ready. Check the model and destination.') : initial;
+    }
     show();
   });
   button('run').onclick = () => void process(async()=>{
-    if (!source || !endpoint || !await confirmLoss(tr('重新转写？','Transcribe again?'))) return;
+    if (!source || source.captions || !endpoint || !await confirmLoss(tr('重新转写？','Transcribe again?'))) return;
     const id = source.id, model = input('model').value.trim(), separateSpeakers = input('separate').checked;
     progress.removeAttribute('value');
     status.textContent = tr('正在本地转写…','Transcribing locally…');
@@ -268,7 +285,7 @@ export async function openAudioImport(saved: (outcome: ArchiveOutcome) => void, 
     if (!date.reportValidity()) return;
     const outcome = await audioImport.save({id:source.id,revision:revision.candidate.id,
       seriesId:series.value||null, title:series.value?input('title').value.trim():'',
-      startedAt:new Date(date.value).toISOString(), names:revision.names});
+      startedAt:meetingStart(date.value, source.captions?.startedAt), names:revision.names});
     status.textContent = formatArchiveOutcome(outcome,s.language);
     if (outcome.status==='failed') return;
     if (outcome.seriesLinkFailed) status.textContent+=tr(' 未能归入系列，请从归档手动添加。',' Could not link the series. Add it from the archive.');

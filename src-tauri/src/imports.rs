@@ -1,4 +1,5 @@
-//! One user-selected recording in memory. Saving a revision never overwrites prior notes.
+//! One user-selected recording or timed transcript in memory. Saving a revision never overwrites prior notes.
+mod captions;
 pub(crate) mod speech;
 use crate::{
     archive, audio, context, platform, series,
@@ -14,7 +15,9 @@ use tauri::{AppHandle, Emitter, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 use uuid::Uuid;
 
-const FORMATS: &[&str] = &["wav", "m4a", "mp3", "aiff", "caf", "flac"];
+const FORMATS: &[&str] = &[
+    "wav", "m4a", "mp3", "aiff", "caf", "flac", "srt", "vtt", "txt", "json",
+];
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -28,6 +31,14 @@ pub struct Source {
 pub struct Candidate {
     id: Uuid,
     turns: Vec<speech::Turn>,
+}
+
+#[derive(Serialize)]
+pub struct Selection {
+    #[serde(flatten)]
+    source: Source,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    captions: Option<captions::Draft>,
 }
 
 pub(crate) struct Recording {
@@ -56,7 +67,7 @@ pub async fn choose_audio(
     app: AppHandle,
     window: WebviewWindow,
     state: State<'_, Arc<AppState>>,
-) -> Result<Option<Source>, String> {
+) -> Result<Option<Selection>, String> {
     crate::require_main_window(&window)?;
     let mut slot = state.audio_import.try_lock().map_err(|_| "busy")?;
     if slot.is_some() {
@@ -65,7 +76,7 @@ pub async fn choose_audio(
     let Some(file) = app
         .dialog()
         .file()
-        .add_filter("Audio", FORMATS)
+        .add_filter("Audio / Timed transcript", FORMATS)
         .blocking_pick_file()
     else {
         return Ok(None);
@@ -84,23 +95,28 @@ pub async fn choose_audio(
         .and_then(|n| n.to_str())
         .ok_or("file")?
         .to_string();
-    let pcm = tauri::async_runtime::spawn_blocking(move || {
-        platform::decode_audio(&path, &CancelHandle::new())
+    let (pcm, captions) = tauri::async_runtime::spawn_blocking(move || {
+        if matches!(ext.as_str(), "srt" | "vtt" | "txt" | "json") {
+            return captions::read(&path, &ext).map(|draft| (Vec::new(), Some(draft)));
+        }
+        platform::decode_audio(&path, &CancelHandle::new()).map(|pcm| (pcm, None))
     })
     .await
     .map_err(|_| "decode")??;
     let source = Source {
         id: Uuid::new_v4(),
         name,
-        duration_ms: pcm.len().div_ceil(16),
+        duration_ms: captions
+            .as_ref()
+            .map_or_else(|| pcm.len().div_ceil(16), captions::Draft::duration),
     };
     *slot = Some(Recording {
         source: source.clone(),
         samples: Arc::new(pcm),
         job: None,
-        candidate: None,
+        candidate: captions.as_ref().map(|draft| draft.candidate.clone()),
     });
-    Ok(Some(source))
+    Ok(Some(Selection { source, captions }))
 }
 
 #[tauri::command]
@@ -137,6 +153,9 @@ pub async fn transcribe_audio(
         let recording = current(&mut slot, id)?;
         if recording.job.is_some() {
             return Err("busy".into());
+        }
+        if recording.samples.is_empty() {
+            return Err("file".into());
         }
         // A confirmed retry invalidates the unsaved revision even if the new job fails.
         recording.candidate = None;
@@ -177,6 +196,9 @@ pub async fn preview_turn(
     crate::require_main_window(&window)?;
     let mut slot = state.audio_import.lock().await;
     let recording = current(&mut slot, id)?;
+    if recording.samples.is_empty() {
+        return Err("file".into());
+    }
     let turn = recording
         .candidate
         .as_ref()

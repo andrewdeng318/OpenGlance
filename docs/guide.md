@@ -170,6 +170,54 @@ The local field uses a loopback service. Cloud and hybrid language model request
 
 Project questions use a local model only. Without a valid local model you can search excerpts instead. Turning off **Save answers** disables briefs and meeting note search. You can still search the original text of linked materials. Neither case sends a cloud request.
 
+## Import subtitles
+
+In **Archive & Privacy**, choose **Import audio / transcript** while no meeting is running. Choose a local UTF-8 SubRip (`.srt`) or WebVTT (`.vtt`) file. The review opens immediately without a recording or speech service. Nothing is archived until you choose **Save as new**.
+
+Check the speech, set the meeting start and optionally pick a series. A single WebVTT `<v Name>` label on a cue suggests an editable name. Check it before applying changes to the group or saving. Plain speaker prefixes stay in the text. The archive uses cue starts relative to the meeting time and the latest cue end for the meeting duration. It joins lines within a cue and skips presentation instructions and WebVTT notes. Keep the original for exact cue ends and styling.
+
+Both **Save transcripts** and **Export JSON** are required. The new meeting is searchable like an imported recording. The original file, previous meetings and mirror folder stay unchanged. Use a file up to 4 MB, two hours and 5,000 cues with blank lines between cues. Use `HH:MM:SS,mmm` for SRT or `HH:MM:SS.mmm` for VTT. WebVTT also accepts `MM:SS.mmm`. Correct invalid times before importing.
+
+## Import a timed text transcript
+
+In **Archive & Privacy → Import audio / transcript**, pick a UTF-8 `.txt` file. The same local review, size limits and save settings as [subtitle import](#import-subtitles) apply. No audio is required. Check the meeting start, speaker names and optional project before choosing **Save as new**.
+
+Use elapsed times, with optional brackets and optional milliseconds. Put the text on the same line as the time, or put a speaker and time on a line of their own followed by one line of speech.
+
+```text
+[00:02.050] What changed?
+Sam Lee 0:08
+We moved the pilot to Friday.
+00:00:12 Thank you.
+```
+
+Three columns separated by tabs (time, speaker, speech) also work. Repeated names form editable groups. A colon in a sentence never assigns a speaker. The import keeps literal text and start offsets. It estimates meeting duration from the last start plus three seconds, capped at two hours. Untimed notes and invalid rows cannot be imported. Keep the original file.
+
+## Import a timed JSON transcript
+
+In **Archive & Privacy → Import audio / transcript**, select a local UTF-8 `.json` file containing a `segments` array. Each row needs numeric `start` and `end` offsets in seconds and nonempty `text`. The optional `speaker` string groups turns within this file. Check each group and enter names in the review before saving.
+
+```json
+{
+  "segments": [
+    { "start": 2.05, "end": 4, "speaker": "S1", "text": "When is the pilot?" },
+    { "start": 4.5, "end": 6, "speaker": "S2", "text": "Next Friday." }
+  ]
+}
+```
+
+Choose the meeting start and optional project, then choose **Save as new**. The review sorts turns by start time. The archive keeps the speech and reviewed names with millisecond start offsets. The latest segment end sets the duration. Keep the source for word timings and other metadata. The import does not read audio, run transcription or restore an OpenGlance archive.
+
+The [subtitle limits and save settings](#import-subtitles) apply. Use up to 128 speaker groups. Invalid segments stop the entire import.
+
+## Bring a saved OpenGlance transcript to another computer
+
+In **Archive & Privacy → Import audio / transcript**, select one completed OpenGlance session JSON file. Check the original meeting start in your local time zone and edit the speaker names if needed. Leaving the displayed minute unchanged keeps the exact original start, including seconds. Changing the start shifts all turns together. Choose a project if needed and select **Save as new**.
+
+The new meeting keeps the speech, reviewed names, millisecond offsets and duration. It has new IDs and no connection to the original project. Answers, notes, recordings, attachments, settings and links stay out of the import. The original file may still contain sensitive material. Keep it private. Importing it again makes another copy.
+
+The [subtitle limits and save settings](#import-subtitles) apply. Choose a version 1 session with saved speech. Files with unfinished meetings, transcription warnings, recovery gaps or inconsistent timings cannot be imported as complete meetings.
+
 ## Import a recording
 
 In **Archive & Privacy**, choose **Import audio** while no meeting is running. Select a WAV, M4A, MP3, AIFF, CAF or FLAC file up to two hours and 1 GB. The app decodes audio in memory. Check the displayed local service and speech model before choosing **Transcribe**. The service must accept OpenAI-compatible audio requests. Check its own forwarding and retention settings.
