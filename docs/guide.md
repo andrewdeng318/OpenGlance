@@ -88,9 +88,13 @@ Search by title or transcript. Saved notes remain after the app restarts. Play, 
 
 ## Automatic answers
 
+In a template meeting, **Start meeting with system audio** enables it for this meeting and starts in one step. macOS can still ask for capture permission. Cloud answers reuse the cloud data-flow acknowledgment saved in setup. The meeting picker still requires an available model and the backend rejects a model that changes before start.
+
+The meeting answer language is separate from local caption translation. The session preference applies to new manual and automatic answers, with English followed by Simplified Chinese in bilingual mode. It does not change what is sent, local captions, screenshot previews, or meeting recaps. Choose **Answer language** in the overlay. **Caption translation** only changes the subtitles. The caption menu and completed translations stay visible when a meeting is paused. On resume, the selected mode translates new speech. If a local model is missing, follow the setup path shown in the caption menu after the meeting ends. Captions remain local and temporary. Manual questions leave **Include recent transcript** off by default. Its help explains that enabling it sends up to 18 recent turns to the current model.
+
 With automatic answers enabled, the selected input can trigger a question. If another question arrives during an automatic reply or its 2.5-second cooldown, only the newest distinct follow-up waits. It expires after ten seconds. Repeated questions across inputs are suppressed for ten seconds, including changes in case, spacing and trailing punctuation. A manual request, pause, cancellation, failure, settings change or meeting end clears the waiting question.
 
-Automatic requests include the detected question and only explicitly permitted context packs. They omit previous transcript lines and snapshots.
+Use **Automatic answers** in the overlay to turn automatic detection on or off for the current non-text meeting without changing the template default or saved settings. Turning it off clears waiting questions and cancels an active automatic answer while keeping manual answers intact. Automatic requests include the detected question and only explicitly permitted context packs. They omit snapshots and keep recent transcript lines off unless you also check **Include recent transcript automatically** (up to 18 recent turns). Pausing and resuming keeps your session choices; ending or discarding resets them.
 
 Template sessions ignore common greetings and audio checks. A likely unfinished question can be joined with the next fragment on the same input within six seconds. A hesitation such as “um” or “嗯” does not restart the timer. Pause, capture changes and manual questions prevent reuse across turns.
 
@@ -111,6 +115,10 @@ After an unexpected exit, the next launch shows a recovery banner and a **Recove
 **Pause** stops both inputs immediately. With transcript saving enabled, audio already collected can finish transcription using the configured speech service. You can resume without waiting. Late text stays in the original meeting in speech order and does not trigger a new automatic answer. Saving while paused waits up to eight seconds for pending speech. If a paused save times out, its copy is marked incomplete and a later save can include the remaining text.
 
 If an input disconnects, the other input keeps running. OpenGlance transcribes the last buffered speech from the stopped input without generating a new automatic answer. When transcript saving is enabled, the archive flags the interruption and skips automatic notes. Check the selected device, then pause and resume to reconnect. Silence alone does not mark a recording as incomplete.
+
+Before starting, select the audio source and whether to keep the recording. Optional AI, materials and archive controls are under **AI and meeting options**. Changes apply only to this meeting.
+
+Choose **End meeting**, then **Save only** or **Save and generate recap**. A recap starts after the archive opens and uses the displayed model. If the destination changed or the cloud acknowledgment is missing, the saved meeting stays available for manual review. **Return to meeting** closes the dialog without ending the call. **Discard** requires a separate confirmation. A failed save leaves the meeting paused and can be retried. The dialog shows whether recording was kept during the meeting. It cannot make a recording retroactively.
 
 When you save and end a meeting with transcript saving enabled, capture stops immediately. OpenGlance waits up to eight seconds for the last speech requests. A timeout or transcription failure marks the archive as incomplete and skips automatic notes. You can still inspect the available text and request notes manually. Discarding a meeting cancels pending work.
 

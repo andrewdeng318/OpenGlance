@@ -171,7 +171,7 @@ fn record_cross_source_duplicate(
         return DedupOutcome::Keep;
     }
     let current_eligible =
-        inner.live().auto_answer && auto_source_matches(&inner.live().auto_answer_source, channel);
+        inner.automatic_answers_enabled() && auto_source_matches(&inner.live().auto_answer_source, channel);
     let latest_end = inner
         .recent_turns
         .iter()
@@ -1841,6 +1841,33 @@ mod tests {
         assert_eq!(record_cross_source_duplicate(
             &mut inner, &sid, "microphone", "How does caching work?", at(base, 10_150), at(base, 12_150)
         ), DedupOutcome::Suppress);
+    }
+
+    #[test]
+    fn cross_source_dedup_honors_mid_meeting_automatic_answer_override() {
+        let base = Utc::now();
+        let mut settings = crate::state::Settings::default();
+        settings.auto_answer = false;
+        settings.auto_answer_source = AutoAnswerSource::SystemAudio;
+        let state = AppState::new(settings);
+        let mut inner = state.inner.blocking_lock();
+        let session = crate::state::SessionRecord::new(ModelMode::Local);
+        let sid = session.session_id.clone();
+        inner.session_phase = SessionPhase::Active;
+        inner.current_session = Some(session);
+        inner
+            .set_meeting_automatic_answers(&sid, true, false)
+            .unwrap();
+
+        let q_text = "How should we roll out this release?";
+        assert_eq!(
+            record_cross_source_duplicate(&mut inner, &sid, "microphone", q_text, at(base, 100), at(base, 2_100)),
+            DedupOutcome::Keep
+        );
+        assert_eq!(
+            record_cross_source_duplicate(&mut inner, &sid, "system_audio", q_text, at(base, 0), at(base, 2_000)),
+            DedupOutcome::SuppressKeepAutoAnswer
+        );
     }
 
     #[test]

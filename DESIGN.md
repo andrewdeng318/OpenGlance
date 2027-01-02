@@ -12,7 +12,7 @@ OpenGlance helps people follow a conversation, ask a question, and revisit a sav
 
 - At 520×440, use a 42px status row and 34px action row. Preserve the 10px keyboard-operable splitter. Keep both panes visible down to 340px. Hide secondary labels before losing controls. Show elapsed active time and both channel indicators. Keep a visible restore action in the collapsed window.
 - Keep the last answer readable under a waiting indicator. Distinguish streaming, cancellation and failure. Preserve input, transcript inclusion choice and scroll position through updates. Keep the snapshot destination, scope and confirmation accessible in a short window.
-- Protect open meetings from accidental quit. Restore an interactive overlay, focus Cancel in the existing end row and let Escape dismiss it. Confirm discarding separately. Never present a second prompt while saving.
+- Protect open meetings from accidental quit. Restore an interactive overlay, focus Return to meeting in the end dialog and let Escape dismiss it. Put the archive and recap choices beside a read-only recording status. Confirm discarding separately. Preserve the choice when retrying a failed save.
 - Saving keeps the meeting open. Save and end opens the exact local record. An unsuccessful write preserves the paused session. Reading history and drafting a context pack must not invoke a model. Show a back action and require explicit confirmation before removing a saved session.
 - Keep the provider catalog separate from manually entered model IDs. Support keyboard selection, empty discovery, slow connections and stale responses.
 - Refresh permission indicators on focus without requesting access. Preserve the last known indicators on check failure and offer a retry. Keep microphone access separate from system audio and snapshots. Only show the request action when access is missing.
@@ -24,7 +24,7 @@ Place a 26px microphone between the question field and its existing controls. Us
 
 ## Meeting setup
 
-Use a two-column chooser with a preset rail, explicit interview role, four behavior cards and a persistent action row. Present the input source, trigger, reply style and recap sections before capture. Keep the meeting-only system audio control separate from the saved device setting. Synthetic trials never activate the microphone or send a prompt. A new selection resets materials and cloud permission. The overlay preserves the active trigger and live-only indicator at narrow widths.
+Use a two-column chooser with a preset rail, explicit interview role and a persistent start action. Keep the audio source and recording choice visible. Put the session’s automatic answers, AI destination, materials, series and archive choices under a disclosure. Present the input source, trigger, reply style and recap sections before capture. Keep the meeting-only system audio control separate from the saved device setting. Synthetic trials never activate the microphone or send a prompt. A new selection resets materials and cloud permission. In the overlay, keep session automatic answers and its default-off transcript option directly beneath answer language with a short status label. Preserve the active trigger and live-only indicator at narrow widths.
 
 ## Meeting series
 

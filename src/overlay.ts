@@ -13,6 +13,8 @@ import type {
   AnswerRecord,
   AppSnapshot,
   ArchiveOutcome,
+  MeetingAnswerLanguage,
+  EndProcessing,
   AudioLevels,
   AutoAnswerSource,
   ChannelStatus,
@@ -1269,13 +1271,16 @@ function renderAnswerContent(pane: HTMLElement): void {
   }
 }
 
+let pendingAutomatic: {sessionId: string; enabled: boolean; context: boolean} | null = null;
+let pendingAnswerLanguage: { sessionId: string; language: MeetingAnswerLanguage | null } | null = null;
+
 let captionStream: { id: string; mode: CaptionMode } | null = null;
 let captionPending = false;
 let captionSequence = 0;
 
 function showCaptionOptions(anchor: HTMLElement, snap: AppSnapshot) {
   const session = snap.sessionId;
-  if (!session || snap.sessionPhase !== 'active' || captionPending) return;
+  if (!session || !['active', 'paused'].includes(snap.sessionPhase) || captionPending) return;
   const destination = snap.localDestination;
   const available = destination?.configured && !destination.isCloud;
   const zh = snap.settings.language === 'zh';
@@ -1287,19 +1292,30 @@ function showCaptionOptions(anchor: HTMLElement, snap: AppSnapshot) {
   ] as const;
   const menu = document.createElement('dialog');
   menu.className = 'caption-menu';
-  menu.setAttribute('aria-label', zh ? '本地双语' : 'Local captions');
-  menu.innerHTML = `<strong>${zh ? '仅本地 · 本次会议临时启用' : 'Local only · This meeting'}</strong>
+  menu.setAttribute('aria-label', zh ? '字幕翻译' : 'Caption translation');
+  menu.innerHTML = `<strong>${zh ? '字幕翻译 · 仅本地' : 'Caption translation · Local only'}</strong>
+    <small>${zh ? '只影响字幕显示，不改变 AI 回答语言。' : 'Only affects captions. AI answer language is separate.'}</small>
     <small>${available ? esc(destination.model)+' · '+esc(destination.endpoint) :
-      zh ? '请先在设置中配置本地对话模型。' : 'Configure a local chat model in Settings.'}</small>
+      zh ? '结束本场后，打开「音频与 AI 模型」，在「模式与去向」选本地，再到「转写与模型」填写本地服务地址、选择模型并保存。之后可以切回原来的模式。' :
+      'After this meeting, open Audio & AI Models. Select Local under Mode & Privacy, then set the local service URL and model under Speech & Models and save. You can switch back to your previous mode afterward.'}</small>
+    ${!available ? `<button type="button" data-caption-settings>${zh ? '打开设置' : 'Open settings'}</button>` : ''}
     ${choices.map(([mode,label,hint]) => `<button type="button" data-mode="${mode}"
       aria-pressed="${mode === (captionStream?.mode ?? '')}" ${mode && !available ? 'disabled' : ''}>
       ${label}<small>${hint}</small></button>`).join('')}
-    <small>${zh ? '只翻译开启后的新发言。译文不写入纪要或 AI 问答，暂停或结束即清除。' :
-      'New speech only. Translations stay out of notes and answers. Pausing or ending clears them.'}</small>`;
+    <small>${zh ? '只翻译开启后的新发言。暂停时保留译文，恢复后继续翻译。译文不写入纪要或 AI 问答，结束会议后清除。' :
+      'New speech only. Pausing keeps translations, and resuming translates new speech. Translations stay out of notes and answers and clear when the meeting ends.'}</small>`;
   menu.onclose = () => menu.remove();
   menu.onclick = async event => {
     const choice = (event.target as HTMLElement).closest<HTMLButtonElement>('button');
     if (!choice) { if (event.target === menu) menu.close(); return; }
+    if (choice.hasAttribute('data-caption-settings')) {
+      menu.close();
+      try { await api.openPreferences(); } catch {
+        setNotice(zh ? '无法打开设置。' : 'Could not open settings.', 'amber');
+        render();
+      }
+      return;
+    }
     const mode = choice.dataset.mode as CaptionMode | '';
     menu.close();
     if (mode === (captionStream?.mode ?? '') || !anchor.isConnected || captionPending) return;
@@ -1463,6 +1479,48 @@ async function recordNote(star: boolean, text = '') {
 }
 
 let clockSync = 0;
+let endProcessing: EndProcessing = { kind: 'archive' };
+let endSubmitting = false;
+let discardBack: 'end' | 'quit' | 'retry' | null = null;
+
+function endDestination(snap: AppSnapshot) {
+  return snap.template?.cloud === false ? snap.localDestination : snap.llmDestination;
+}
+
+function renderEndDialog(snap: AppSnapshot): string {
+  const zh = snap.settings.language === 'zh';
+  const tr = (cn: string, en: string) => zh ? cn : en;
+  const discard = state.endPrompt === 'discard';
+  const retry = state.endPrompt === 'retry';
+  const recap = endProcessing.kind === 'recap';
+  const destination = endDestination(snap);
+  const canRecap = snap.settings.saveAnswers && destination?.configured &&
+    (!destination.isCloud || snap.settings.cloudDisclosureAccepted);
+  const recapHint = !canRecap ? tr('当前模型或归档设置不支持生成纪要。','The current model or archive settings do not support recaps.')
+    : destination.isCloud ? tr('本机归档后，用已授权的云端模型生成纪要。','After local archive, create a recap with your authorized cloud model.')
+    : tr('本机归档后，用本地模型生成纪要。','After local archive, create a recap using your local model.');
+  const title = discard ? tr('不保存就结束？','End without saving?') : tr('结束会议','End meeting');
+  const subtitle = discard ? tr('请确认是否丢弃本场未保存的内容','Confirm whether to discard unsaved content')
+    : state.endPrompt === 'quit' ? tr('退出前请选择会后处理方式','Choose what to do before quitting') : tr('选择会后处理方式','Choose what to do after the meeting');
+  const submit = discard ? tr('不保存并结束','Discard and end') : endSubmitting ? tr('正在保存…','Saving…')
+    : retry ? tr('重试保存','Retry save') : recap ? tr('保存并生成纪要','Save and generate recap') : tr('保存并结束','Save and end');
+  const disabled = endSubmitting ? 'disabled' : '';
+  return `<dialog id="meeting-end" class="ov-end-dialog" aria-labelledby="meeting-end-title" aria-describedby="meeting-end-description" data-session="${esc(snap.sessionId ?? '')}">
+    <div class="ov-end-body"><header><span class="ov-end-icon">${ICON.fileText(17)}</span><div><h2 id="meeting-end-title">${title}</h2><p id="meeting-end-description">${subtitle}</p></div></header>
+    ${discard ? `<p class="ov-end-callout notice-amber">${snap.template?.ephemeral ? tr('仅会中模式不会归档。结束后会清空本场内容。','Live-only meetings are not archived. Ending clears this meeting.') : tr('结束后不会保留本场未保存的内容。此操作无法撤销。','Unsaved content will be lost. This cannot be undone.')}</p>` : `
+      <fieldset class="ov-end-options" ${disabled} ${retry ? 'disabled' : ''}><legend>${tr('保存到本机','Save on this Mac')}</legend>
+        <label><input id="ov-end-archive" type="radio" name="ov-end-action" value="archive" ${recap ? '' : 'checked'}><span><strong>${tr('仅保存','Save only')}</strong><small>${tr('按当前隐私设置保留本场转写和问答。','Retain transcripts and answers according to your privacy settings.')}</small></span></label>
+        <label><input id="ov-end-recap" type="radio" name="ov-end-action" value="recap" ${recap ? 'checked' : ''} ${canRecap ? '' : 'disabled'}><span><strong>${tr('保存并生成纪要','Save and generate recap')}</strong><small>${recapHint}${canRecap ? ' · ' + esc(destination.model) : ''}</small></span></label>
+      </fieldset>
+      <p class="ov-end-callout">${snap.keepingAudio ? tr('录音：本场已保留，随会议保存到本机。','Recording: saved on this Mac with the meeting.') : tr('录音：本场未保留，只保存已有内容。','No recording was kept. Existing content will be saved.')}</p>
+      ${retry ? `<p class="ov-end-callout notice-rose" role="alert">${tr('保存失败。会议已暂停，内容仍在，可以重试。','Save failed. The meeting is paused and its content is available for retry.')}</p>` : ''}`}
+      ${noteDraft.trim() ? `<p class="ov-end-callout notice-amber">${tr('未点「记录」的笔记草稿将丢失。','Unsubmitted note draft will be lost.')}</p>` : ''}
+    </div><footer>
+      ${!discard ? `<button type="button" class="btn btn-xs btn-ghost ov-end-discard" data-action="end-discard" ${disabled}>${tr('不保存…','Discard…')}</button>` : ''}
+      <button type="button" class="btn btn-xs" data-action="end-cancel" ${disabled}>${discard && discardBack ? tr('返回保存选项','Back to save options') : tr('返回会议','Return to meeting')}</button>
+      <button type="button" class="btn btn-xs ${discard ? 'btn-danger' : 'btn-primary'}" data-action="${discard ? 'end-confirm-discard' : 'end-save'}" ${disabled}>${submit}</button>
+    </footer></dialog>`;
+}
 function elapsedTime(snap: AppSnapshot): string {
   const delta = snap.sessionPhase === 'active' ? performance.now() - clockSync : 0;
   const seconds = Math.floor(((snap.recordingElapsedMs ?? 0) + delta) / 1000);
@@ -1484,7 +1542,9 @@ function render(): void {
 
   const tpl = snap.template;
   const zh = snap.settings.language === 'zh';
-  const trigger = tpl && (tpl.manual || tpl.trigger === 'manual') ? (zh ? '手动' : 'Manual') : (zh ? '自动' : 'Auto');
+  const auto = pendingAutomatic?.sessionId === snap.sessionId ? pendingAutomatic : null;
+  const automatic = !tpl?.manual && (auto?.enabled ?? snap.automaticAnswers);
+  const trigger = automatic ? (zh ? '自动' : 'Auto') : (zh ? '手动' : 'Manual');
   const privacy = tpl?.ephemeral ? (zh ? '不留档' : 'Live only') :
     snap.keepingAudio ? (zh ? '保留录音' : 'Keeping audio') : '';
   const compactMode = [trigger,privacy].filter(Boolean).join(' · ');
@@ -1526,11 +1586,8 @@ function render(): void {
     return;
   }
 
-  const retry = state.endPrompt === 'retry';
-  const prompt = retry ? (zh ? '未能保存，会议已暂停' : 'Save failed. Meeting paused.')
-    : state.endPrompt === 'discard' ? d.ovConfirmDiscard
-    : state.endPrompt === 'quit' ? d.ovQuitPrompt : d.ovEndPrompt;
   const focused = document.activeElement;
+  const restoreAnswerControl = ['ov-answer-language', 'ov-transcript-help', 'ov-auto-answer', 'ov-auto-context'].includes(focused?.id ?? '');
   const voiceFocus = focused instanceof HTMLButtonElement && focused.closest('.voice-slot') ? focused.classList[1] : null;
   const promptFocus = focused instanceof HTMLButtonElement && focused.closest('#meeting-end')
     ? focused.dataset.action : null;
@@ -1623,9 +1680,9 @@ function render(): void {
           <div class="tx-heading"><span>${esc(d.ovTranscriptLabel)}</span>
           ${(isActive || isPaused) && snap.localSpeech && !tpl?.manual ? `<button type="button" class="btn btn-xs" id="ov-speakers"
             aria-pressed="${snap.speakerMode}">${zh ? '区分发言人' : 'Speakers'} · ${snap.speakerMode ? zh ? '开' : 'On' : zh ? '关' : 'Off'}</button>` : ''}
-          ${isActive && !tpl?.manual ? `<button type="button" class="btn btn-xs" id="ov-captions" aria-haspopup="dialog"
+          ${(isActive || isPaused) && !tpl?.manual ? `<button type="button" class="btn btn-xs" id="ov-captions" aria-haspopup="dialog"
             aria-pressed="${!!captionStream}" ${captionPending ? 'disabled' : ''}>
-            ${zh ? '本地双语' : 'Local captions'} · ${captionStream ? {auto:'中 ⇄ EN',chinese:'→ 中',english:'→ EN'}[captionStream.mode] : zh ? '关' : 'Off'} ▾</button>` : ''}</div>
+            ${zh ? '字幕翻译' : 'Caption translation'} · ${captionStream ? {auto:'中 ⇄ EN',chinese:'→ 中',english:'→ EN'}[captionStream.mode] : zh ? '关' : 'Off'} ▾</button>` : ''}</div>
           <div id="ov-transcript-rows" class="tx-rows"></div>
           <button type="button" id="ov-jump-latest" class="btn btn-xs btn-ghost tx-jump-latest" data-action="jump-latest"${state.txHiddenBelow && state.segments.length > 0 ? '' : ' hidden'}>${esc(d.ovJumpLatest)}</button>
         </section>
@@ -1641,24 +1698,20 @@ function render(): void {
           aria-valuemax="100"
           aria-valuenow="0"
         ></div>
-        <section id="ov-answer-body" class="answer-pane" aria-label="${esc(d.ovAnswerLabel)}" aria-live="polite"></section>
+        <div class="ov-answer-group">${isActive || isPaused ? `<div class="ov-answer-language-row"><span>${esc(d.ovAnswerLabel)}</span><label for="ov-answer-language">${zh ? '回答语言' : 'Answer language'}</label>
+          <select id="ov-answer-language" class="input" ${pendingAnswerLanguage?.sessionId === snap.sessionId ? 'disabled' : ''}>
+          ${([['',zh ? '自动' : 'Automatic'],['chinese',zh ? '中文' : 'Chinese'],['english',zh ? '英文' : 'English'],['bilingual',zh ? '中英双语' : 'English + Chinese']] as const).map(([value,label]) => `<option value="${value}" ${(pendingAnswerLanguage?.sessionId === snap.sessionId ? pendingAnswerLanguage?.language ?? '' : snap.answerLanguage ?? '') === value ? 'selected' : ''}>${label}</option>`).join('')}
+          </select></div>${tpl?.manual ? '' : `<div class="ov-auto-row">
+            <label><input type="checkbox" id="ov-auto-answer" ${automatic ? 'checked' : ''} ${auto ? 'disabled' : ''}>${zh ? '本场自动回答' : 'Automatic answers'}</label>
+            <span class="ov-auto-status" role="status">${automatic ? (zh ? '自动回答已开启' : 'Auto answers on') : (zh ? '手动提问' : 'Manual questions')}</span>
+            ${automatic ? `<label title="${zh ? '随自动提问发送最近最多 18 段转写。' : 'Send up to 18 recent transcript turns with automatic questions.'}"><input type="checkbox" id="ov-auto-context" ${(auto?.context ?? snap.automaticTranscript) ? 'checked' : ''} ${auto ? 'disabled' : ''}>${zh ? '自动回答附带最近转写' : 'Include recent transcript automatically'}</label>` : ''}
+          </div>`}` : ''}
+        <section id="ov-answer-body" class="answer-pane" aria-label="${esc(d.ovAnswerLabel)}" aria-live="polite"></section></div>
       </div>
 
       ${
-        state.endPrompt && !isSaving
-          ? `<div class="end-confirm-bar${retry ? ' is-rose' : ''}" id="meeting-end" role="group" aria-labelledby="meeting-end-title" data-session="${esc(snap.sessionId ?? '')}">
-              ${state.endPrompt === 'discard'
-                ? `<button class="btn btn-xs btn-danger" data-action="end-confirm-discard">${esc(d.ovDiscardEnd)}</button>`
-                : ''}
-              <span id="meeting-end-title" role="status">${noteDraft.trim() ? (zh ? '未点「记录」的笔记草稿将丢失。' : 'Unsubmitted note draft will be lost.') : esc(prompt)}</span>
-              <div class="row-wrap">
-                ${retry ? `<button class="btn btn-xs btn-primary" data-action="end-save">${zh ? '重试保存' : 'Retry save'}</button>`
-                  : state.endPrompt === 'discard' ? '' : `
-                  <button class="btn btn-xs btn-primary" data-action="end-save">${esc(d.ovSaveEnd)}</button>
-                  <button class="btn btn-xs btn-danger" data-action="end-discard">${esc(d.ovDiscardEnd)}</button>`}
-                <button class="btn btn-xs btn-ghost" data-action="end-cancel">${retry ? (zh ? '返回会议' : 'Return to meeting') : esc(d.ovCancel)}</button>
-              </div>
-            </div>`
+        state.endPrompt
+          ? renderEndDialog(snap)
           : snap.callEndId != null && (isActive || isPaused)
             ? `<div class="end-confirm-bar call-end" id="meeting-end" role="group" data-session="${esc(snap.sessionId ?? '')}" data-call="${snap.callEndId}">
                 <span role="status"><strong>${zh ? '通话可能已结束' : 'The call may have ended'}</strong>
@@ -1683,10 +1736,11 @@ function render(): void {
       <form class="ask-bar" id="ov-ask-form">
         ${isActive || isPaused ? `<button type="button" class="btn btn-xs" id="ov-write-note" title="${zh ? '私人笔记' : 'Private notes'} ⌘⌥N">${zh?'笔记':'Note'}${noteDraft?' •':''}</button>` : ''}
         <input id="ov-ask-input" class="input" type="text" ${isSaving ? 'disabled' : ''} autocomplete="off" value="${esc(state.questionDraft)}" aria-label="${esc(d.ovAskPlaceholder)}" placeholder="${esc(d.ovAskPlaceholder)}" />
-        <label class="checkbox-label" title="${esc(d.ovIncludeTx)}">
+        <span class="ov-transcript-option"><label class="checkbox-label">
           <input type="checkbox" id="ov-inc-tx" ${isSaving ? 'disabled' : ''} ${state.includeTranscript ? 'checked' : ''} />
-          ${esc(d.ovIncludeShort)}
-        </label>
+          ${zh ? '附带最近转写' : 'Include recent transcript'}
+        </label><span class="ov-transcript-help"><button type="button" id="ov-transcript-help" class="btn btn-xs" aria-label="${zh ? '了解附带最近转写' : 'About including recent transcript'}" aria-describedby="ov-transcript-tip" aria-expanded="false">?</button>
+          <span id="ov-transcript-tip" role="tooltip">${zh ? '手动提问时，把最近最多 18 段转写和问题一起发给当前模型。默认关闭。' : 'Send up to 18 recent transcript turns with a manual question to the current model. Off by default.'}</span></span></span>
         ${
           isBusy
             ? `<button class="btn btn-sm btn-danger" type="button" data-action="stop-gen">${ICON.stop(11)} ${esc(d.ovStopGen)}</button>`
@@ -1713,6 +1767,59 @@ function render(): void {
     if (snap.sessionId === state.snapshot?.sessionId) render();
   });
   document.getElementById('ov-captions')?.addEventListener('click', e => showCaptionOptions(e.currentTarget as HTMLElement, snap));
+  for (const id of ['ov-auto-answer','ov-auto-context']) {
+    document.getElementById(id)?.addEventListener('change', async () => {
+      if (!snap.sessionId || snap.sessionId !== state.snapshot?.sessionId || pendingAutomatic) return;
+      const enabled = document.querySelector<HTMLInputElement>('#ov-auto-answer')?.checked ?? false;
+      const context = enabled && (document.querySelector<HTMLInputElement>('#ov-auto-context')?.checked ?? false);
+      const request = { sessionId: snap.sessionId, enabled, context };
+      pendingAutomatic = request;
+      render();
+      try {
+        await api.setMeetingAutomaticAnswers(request.sessionId, enabled, context);
+        if (state.snapshot?.sessionId === request.sessionId) {
+          state.snapshot.automaticAnswers = enabled;
+          state.snapshot.automaticTranscript = context;
+        }
+      } catch {
+        if (state.snapshot?.sessionId === request.sessionId) setNotice(zh ? '未能更改自动回答，请重试。' : 'Could not change automatic answers. Try again.', 'amber');
+      } finally {
+        if (pendingAutomatic === request) pendingAutomatic = null;
+        if (state.snapshot?.sessionId === request.sessionId) {
+          const restore = document.activeElement === document.body;
+          render();
+          if (restore) document.getElementById(id)?.focus({preventScroll:true});
+        }
+      }
+    });
+  }
+  const answerLanguage = document.querySelector<HTMLSelectElement>('#ov-answer-language');
+  answerLanguage?.addEventListener('change', async () => {
+    if (!snap.sessionId || snap.sessionId !== state.snapshot?.sessionId || pendingAnswerLanguage) return;
+    const request = { sessionId: snap.sessionId, language: (answerLanguage.value || null) as MeetingAnswerLanguage | null };
+    pendingAnswerLanguage = request;
+    answerLanguage.disabled = true;
+    try {
+      await api.setMeetingAnswerLanguage(request.sessionId, request.language);
+      if (state.snapshot?.sessionId === request.sessionId) state.snapshot.answerLanguage = request.language;
+    } catch {
+      if (state.snapshot?.sessionId === request.sessionId) setNotice(zh ? '未能切换回答语言，请重试。' : 'Could not change answer language. Try again.', 'amber');
+    } finally {
+      if (pendingAnswerLanguage === request) pendingAnswerLanguage = null;
+      if (state.snapshot?.sessionId === request.sessionId) {
+        const restore = document.activeElement === document.body || document.activeElement === answerLanguage;
+        render();
+        if (restore) document.getElementById('ov-answer-language')?.focus({preventScroll:true});
+      }
+    }
+  });
+  const help = document.getElementById('ov-transcript-help');
+  help?.addEventListener('click', () => help.setAttribute('aria-expanded', String(help.getAttribute('aria-expanded') !== 'true')));
+  help?.addEventListener('blur', () => help.setAttribute('aria-expanded', 'false'));
+  help?.addEventListener('keydown', event => {
+    if (event.key === 'Escape') document.getElementById('ov-inc-tx')?.focus();
+  });
+  if (restoreAnswerControl && focused?.id) document.getElementById(focused.id)?.focus({preventScroll:true});
   const splitEl = root.querySelector('.overlay-split') as HTMLElement | null;
   const splitterEl = document.getElementById('ov-split');
   const txPane = document.getElementById('ov-transcript');
@@ -1723,8 +1830,18 @@ function render(): void {
   renderTranscriptRows(prevTxScrollTop);
   renderAnswerBody(prevAnsRestore);
   updateMetersInPlace();
-  if (promptFocus) {
-    root.querySelector<HTMLButtonElement>(`#meeting-end [data-action="${promptFocus}"]`)?.focus({ preventScroll: true });
+  const endDialog = document.querySelector<HTMLDialogElement>('.ov-end-dialog');
+  if (endDialog) {
+    endDialog.addEventListener('cancel', event => { event.preventDefault(); closeEndPrompt(); });
+    endDialog.addEventListener('change', event => {
+      const radio = event.target as HTMLInputElement;
+      if (radio.name !== 'ov-end-action') return;
+      endProcessing = radio.value === 'recap' ? { kind: 'recap', destinationKey: endDestination(snap).key } : { kind: 'archive' };
+      render();
+    });
+    endDialog.showModal();
+    const selector = promptFocus ? `[data-action="${promptFocus}"]` : editing?.id?.startsWith('ov-end-') ? `#${editing.id}` : '[data-action="end-cancel"]';
+    endDialog.querySelector<HTMLElement>(selector)?.focus({ preventScroll: true });
   }
   if (prevSplitFocused && splitterEl) {
     splitterEl.focus({ preventScroll: true });
@@ -1820,9 +1937,20 @@ function showEndPrompt(prompt: 'end' | 'quit' | 'discard', sessionId: string | n
   const snap = state.snapshot;
   if (!snap || !sessionId || sessionId !== snap.sessionId || !['active', 'paused'].includes(snap.sessionPhase)) return;
   document.querySelector<HTMLDialogElement>('.live-materials')?.close();
+  if (endSubmitting) return;
+  if (prompt === 'discard') discardBack = state.endPrompt === 'discard' ? null : state.endPrompt;
+  else { endProcessing = { kind: 'archive' }; discardBack = null; }
   state.endPrompt = snap.template?.ephemeral ? 'discard' : prompt;
   render();
-  root.querySelector<HTMLButtonElement>('[data-action="end-cancel"]')?.focus();
+  root.querySelector<HTMLButtonElement>('.ov-end-dialog [data-action="end-cancel"]')?.focus();
+}
+
+function closeEndPrompt(): void {
+  if (endSubmitting || !state.endPrompt) return;
+  state.endPrompt = state.endPrompt === 'discard' ? discardBack : null;
+  discardBack = null;
+  render();
+  root.querySelector<HTMLButtonElement>(state.endPrompt ? '[data-action="end-discard"]' : '[data-action="ask-end"]')?.focus();
 }
 
 document.addEventListener('keydown', (event) => {
@@ -1838,9 +1966,7 @@ document.addEventListener('keydown', (event) => {
   }
   if (event.key !== 'Escape' || event.isComposing || !state.endPrompt) return;
   event.preventDefault();
-  state.endPrompt = null;
-  render();
-  root.querySelector<HTMLButtonElement>('[data-action="ask-end"]')?.focus();
+  closeEndPrompt();
 });
 
 root.addEventListener('mousedown', (event) => {
@@ -1875,8 +2001,7 @@ root.addEventListener('click', async (event) => {
         showEndPrompt('end', sessionId);
         break;
       case 'end-cancel':
-        state.endPrompt = null;
-        render();
+        closeEndPrompt();
         break;
       case 'call-keep':
       case 'call-finish': {
@@ -1886,28 +2011,25 @@ root.addEventListener('click', async (event) => {
         break;
       }
       case 'end-save':
-        if (!promptSession || !state.endPrompt || state.endPrompt === 'discard') return;
-        state.endPrompt = null;
+      case 'end-confirm-discard': {
+        const save = action === 'end-save';
+        if (!promptSession || !state.endPrompt || endSubmitting || save === (state.endPrompt === 'discard')) return;
+        endSubmitting = true;
         render();
-        {
-          const outcome = await api.endSession(true, promptSession);
-          if (outcome) {
-            applyArchiveOutcomeNotice(outcome);
-            if (outcome.status === 'failed') {
-              if (state.snapshot?.sessionId === promptSession) state.endPrompt = 'retry';
-              render();
-            }
-          }
+        try {
+          const outcome = await api.endSession(save, promptSession, save ? endProcessing : null);
+          if (state.snapshot?.sessionId !== promptSession) return;
+          if (outcome) applyArchiveOutcomeNotice(outcome);
+          state.endPrompt = outcome?.status === 'failed' ? 'retry' : null;
+        } finally {
+          endSubmitting = false;
+          render();
+          if (state.endPrompt === 'retry') root.querySelector<HTMLButtonElement>('[data-action="end-save"]')?.focus();
         }
         break;
+      }
       case 'end-discard':
         showEndPrompt('discard', promptSession);
-        break;
-      case 'end-confirm-discard':
-        if (!promptSession || state.endPrompt !== 'discard') return;
-        state.endPrompt = null;
-        render();
-        await api.endSession(false, promptSession);
         break;
       case 'save-now': {
         const outcome = await api.saveCurrentSession();
@@ -2082,7 +2204,7 @@ async function boot(): Promise<void> {
   }, 1000);
   const snap = await api.getSnapshot();
   // The overlay may have reloaded while the native session stayed active.
-  if (snap.sessionId && snap.sessionPhase === 'active') {
+  if (snap.sessionId && ['active', 'paused'].includes(snap.sessionPhase)) {
     await api.setLiveCaptions(snap.sessionId, null, '', snap.captionEpoch).catch(() => {});
   }
   syncFromSnapshot(snap);
@@ -2233,11 +2355,10 @@ async function boot(): Promise<void> {
 }
 
 function transcriptChoice(previous: AppSnapshot | null, next: AppSnapshot, checked: boolean): boolean {
-  const cloud = next.template?.cloud ?? next.llmDestination.isCloud;
   if (!previous || previous.sessionId !== next.sessionId ||
       previous.llmDestination.key !== next.llmDestination.key ||
       previous.template?.cloud !== next.template?.cloud) {
-    return !cloud;
+    return false;
   }
   return checked;
 }
@@ -2250,6 +2371,7 @@ function syncFromSnapshot(snap: AppSnapshot): void {
   }
   clockSync = performance.now();
   const sessionChanged = state.snapshot?.sessionId !== snap.sessionId;
+  if (sessionChanged) { pendingAutomatic = null; pendingAnswerLanguage = null; endProcessing = { kind: 'archive' }; discardBack = null; }
   if (sessionChanged || snap.sessionPhase !== state.snapshot?.sessionPhase || !snap.overlayVisible) voice.reset();
   if (sessionChanged || !['active','paused'].includes(snap.sessionPhase)) document.querySelector<HTMLDialogElement>('.speaker-menu')?.close();
   if (!['active','paused'].includes(snap.sessionPhase) || sessionChanged || snap.pendingSnapshotId ||
@@ -2257,7 +2379,7 @@ function syncFromSnapshot(snap: AppSnapshot): void {
       JSON.stringify(state.snapshot?.questionScope)!==JSON.stringify(snap.questionScope)) clearCues();
   const prevScopeJson = JSON.stringify(state.snapshot?.questionScope);
   const prevIncludeTx = state.includeTranscript;
-  if (sessionChanged || snap.sessionPhase !== 'active' || snap.captionEpoch !== state.snapshot?.captionEpoch) {
+  if (sessionChanged || !['active', 'paused'].includes(snap.sessionPhase)) {
     ++captionSequence;
     captionPending = false;
     captionStream = null;
@@ -2281,7 +2403,7 @@ function syncFromSnapshot(snap: AppSnapshot): void {
     state.sysLevel = 0;
     state.micLevel = 0;
 
-    state.endPrompt = null;
+    if (!endSubmitting) state.endPrompt = null;
     state.activeRequestId = null;
     state.aiStatus = 'idle';
     state.streamingText = '';

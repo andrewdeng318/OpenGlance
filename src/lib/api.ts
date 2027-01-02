@@ -22,6 +22,8 @@ import type {
   SaveContextPackResult,
   SessionSummary,
   SavedDetail,
+  MeetingAnswerLanguage,
+  EndProcessing,
   MeetingReview,
   MeetingStart,
   ReviewAction,
@@ -73,6 +75,10 @@ export const api = {
   onLiveCaption: (cb: (caption: LiveCaption) => void) =>
     listen<LiveCaption>('live-caption', event => cb(event.payload)),
   getSnapshot: () => invoke<AppSnapshot>('get_snapshot'),
+  setMeetingAnswerLanguage: (sessionId: string, language: MeetingAnswerLanguage | null) =>
+    invoke<void>('set_meeting_answer_language', { sessionId, language }),
+  setMeetingAutomaticAnswers: (sessionId: string, enabled: boolean, includeTranscript: boolean) =>
+    invoke<void>('set_meeting_automatic_answers', { sessionId, enabled, includeTranscript }),
   calendarEvents: (openId: string | null) =>
     invoke<{ id:string; title:string; calendar:string; start:number; end:number; host:string|null; attendees:string[]; attendeeCount:number }[]>('calendar_events',{openId}),
   saveSettings: (settings: Settings) => invoke<AppSnapshot>('save_settings', { settings }),
@@ -107,7 +113,8 @@ export const api = {
   startSession: (request: MeetingStart | null) => invoke<void>('start_session', { request }),
   pauseSession: () => invoke<void>('pause_session'),
   resumeSession: () => invoke<void>('resume_session'),
-  endSession: (save: boolean, sessionId: string) => invoke<ArchiveOutcome | null>('end_session', { save, sessionId }),
+  endSession: (save: boolean, sessionId: string, processing: EndProcessing | null = null) =>
+    invoke<ArchiveOutcome | null>('end_session', { save, sessionId, processing }),
   askQuestion: (question: string, includeTranscript: boolean, scope: AppSnapshot['questionScope']) =>
     invoke<AnswerRecord>('ask_question', { question, includeTranscript, scope }),
   liveCues: (tasks:boolean, includeTranscript:boolean, scope:AppSnapshot['questionScope']) =>

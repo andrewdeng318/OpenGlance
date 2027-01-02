@@ -142,7 +142,11 @@ async fn build_snapshot(app: &AppHandle, state: &Arc<AppState>) -> AppSnapshot {
     let llm_destination = context::current_llm_destination(&guard.settings);
     let mut local = guard.settings.clone();
     local.model_mode = state::ModelMode::Local;
+    let session_open = matches!(guard.session_phase, SessionPhase::Active | SessionPhase::Paused);
     AppSnapshot {
+        answer_language: guard.answer_language.filter(|_| session_open),
+        automatic_answers: session_open && guard.automatic_answers_enabled(),
+        automatic_transcript: session_open && guard.automatic_transcript,
         local_speech: guard.live().model_mode != ModelMode::Cloud,
         speaker_mode: guard.current_session.as_ref().is_some_and(|s|s.live_speakers.enabled),
         speaker_helper_available: platform::speakers::available(),
@@ -449,6 +453,9 @@ async fn start_session_internal(app: &AppHandle, state: &Arc<AppState>, request:
         guard.series_link = series_link;
         guard.session_phase = SessionPhase::Active;
         guard.current_session = Some(rec);
+        guard.answer_language = None;
+        guard.meeting_auto_answer = None;
+        guard.automatic_transcript = false;
         guard.recording_clock = state::RecordingClock::default();
         guard.recording_clock.resume();
         guard.archive_status = ArchiveStatus::Unsaved;
@@ -486,8 +493,8 @@ async fn pause_readers(state: &AppState) {
         state.dictation.discard(None, None);
         audio::pause_capture(&mut guard);
         guard.recording_clock.pause();
-        guard.captions = None;
-        // A rapid resume can coalesce the paused and active snapshots.
+        if let Some(stream) = &mut guard.captions { stream.pause(); }
+        // Invalidate caption commands issued before this pause.
         guard.caption_epoch = guard.caption_epoch.wrapping_add(1);
         guard.device_readers.take()
     };
@@ -510,6 +517,7 @@ async fn resume_session_internal(app: &AppHandle, state: &Arc<AppState>) -> Resu
         };
         guard.session_phase = SessionPhase::Active;
         guard.recording_clock.resume();
+        if let Some(stream) = &mut guard.captions { stream.resume(); }
         sid
     };
     audio::start_session_capture(app.clone(), state.clone(), session_id);
@@ -522,6 +530,7 @@ async fn end_session_internal(
     state: &Arc<AppState>,
     save: bool,
     expected_id: Option<&str>,
+    end_processing: Option<state::EndProcessing>,
 ) -> Result<Option<ArchiveOutcome>, String> {
     let _archive_guard = state.archive_lock.lock().await;
     let (tasks, readers, ended_at, settings_clone, save) = {
@@ -595,6 +604,9 @@ async fn end_session_internal(
                 res.series_id = linked.ok().map(|_|*id);
             }
             let mut guard = state.inner.lock().await;
+            if res.status != ArchiveStatus::Failed {
+                res.end_processing = end_processing;
+            }
             guard.archive_status = res.status.clone();
             guard.archive_message = Some(res.message.clone());
             guard.archive_outcome = Some(res.clone());
@@ -613,6 +625,9 @@ async fn end_session_internal(
                 guard.pending_snapshot = None;
                 guard.snapshot_blobs.clear();
                 guard.meeting_settings = None;
+                guard.answer_language = None;
+                guard.meeting_auto_answer = None;
+                guard.automatic_transcript = false;
                 guard.vocabulary = Default::default();
                 guard.session_phase = SessionPhase::Ended;
                 navigate_after_save = true;
@@ -630,6 +645,9 @@ async fn end_session_internal(
             guard.snapshot_blobs.clear();
             guard.archive_outcome = None;
             guard.meeting_settings = None;
+            guard.answer_language = None;
+            guard.meeting_auto_answer = None;
+            guard.automatic_transcript = false;
             guard.vocabulary = Default::default();
             guard.session_phase = SessionPhase::Idle;
             None
@@ -643,6 +661,9 @@ async fn end_session_internal(
         guard.pending_snapshot = None;
         guard.snapshot_blobs.clear();
         guard.meeting_settings = None;
+        guard.answer_language = None;
+        guard.meeting_auto_answer = None;
+        guard.automatic_transcript = false;
         guard.vocabulary = Default::default();
         guard.session_phase = SessionPhase::Idle;
         drop(guard);
@@ -1011,6 +1032,35 @@ async fn start_session(app: AppHandle, window: WebviewWindow, state: State<'_, A
 }
 
 #[tauri::command]
+async fn set_meeting_answer_language(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: State<'_, Arc<AppState>>,
+    session_id: String,
+    language: Option<meeting::AnswerLanguage>,
+) -> Result<(), String> {
+    require_overlay_window(&window)?;
+    state.inner.lock().await.set_meeting_answer_language(&session_id, language)?;
+    broadcast_snapshot(&app, state.inner());
+    Ok(())
+}
+
+#[tauri::command]
+async fn set_meeting_automatic_answers(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: State<'_, Arc<AppState>>,
+    session_id: String,
+    enabled: bool,
+    include_transcript: bool,
+) -> Result<(), String> {
+    require_overlay_window(&window)?;
+    state.inner.lock().await.set_meeting_automatic_answers(&session_id, enabled, include_transcript)?;
+    broadcast_snapshot(&app, state.inner());
+    Ok(())
+}
+
+#[tauri::command]
 fn choose_meeting(app: AppHandle) -> Result<(), String> {
     present_main(&app);
     app.emit_to("main", "choose-meeting", ()).map_err(|e| e.to_string())
@@ -1032,8 +1082,9 @@ async fn end_session(
     state: State<'_, Arc<AppState>>,
     save: bool,
     session_id: String,
+    processing: Option<state::EndProcessing>,
 ) -> Result<Option<ArchiveOutcome>, String> {
-    end_session_internal(&app, state.inner(), save, Some(&session_id)).await
+    end_session_internal(&app, state.inner(), save, Some(&session_id), processing).await
 }
 
 #[tauri::command]
@@ -1599,7 +1650,7 @@ pub fn run() {
                         }
                         "stop_session" => {
                             tauri::async_runtime::spawn(async move {
-                                let _ = end_session_internal(&ah, &st, true, None).await;
+                                let _ = end_session_internal(&ah, &st, true, None, None).await;
                             });
                         }
                         "quit" => {
@@ -1682,6 +1733,8 @@ pub fn run() {
             open_preferences,
             set_main_window_mode,
             start_session,
+            set_meeting_answer_language,
+            set_meeting_automatic_answers,
             choose_meeting,
             calls::answer_call_reminder,
             platform::calendar::calendar_events,

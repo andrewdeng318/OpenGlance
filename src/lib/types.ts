@@ -1,4 +1,5 @@
 export type Language = 'en' | 'zh';
+export type MeetingAnswerLanguage = 'english' | 'chinese' | 'bilingual';
 export type Appearance = 'system' | 'dark' | 'light';
 export type ModelMode = 'local' | 'cloud' | 'hybrid';
 export type CloudProvider = 'openai' | 'anthropic' | 'gemini' | 'deepseek' | 'qwen' | 'custom';
@@ -25,6 +26,8 @@ export interface MeetingStart {
   series?: {id: string; title: string; version: string | null; focusId?: string; agendaKeys?: string[]; vocabularyVersion?: string; formatVersion?: string; cloudConfirmed: boolean};
   template: MeetingTemplate;
   instruction: string;
+  audioSource?: AutoAnswerSource;
+  automaticAnswers?: boolean;
   packs: Pick<ContextPack, 'id' | 'updatedAt'>[];
   recurringIds?: string[];
   destinationKey: string;
@@ -203,6 +206,9 @@ export interface ShortcutRegistration {
 }
 
 export interface AppSnapshot {
+  answerLanguage: MeetingAnswerLanguage | null;
+  automaticAnswers: boolean;
+  automaticTranscript: boolean;
   captionEpoch: number;
   localSpeech: boolean;
   speakerMode: boolean;
@@ -281,7 +287,10 @@ export interface ConnectionTestResult {
   models: string[];
 }
 
+export type EndProcessing = { kind: 'archive' } | { kind: 'recap'; destinationKey: string };
+
 export interface ArchiveOutcome {
+  endProcessing?: EndProcessing;
   seriesId?: string | null;
   seriesLinkFailed?: boolean;
   audioFailed?: boolean;

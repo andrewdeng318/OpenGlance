@@ -248,7 +248,7 @@ async fn respond(
         return crate::choose_meeting(app.clone());
     };
     if !ephemeral {
-        let outcome = crate::end_session_internal(app, state, true, Some(&session)).await?;
+        let outcome = crate::end_session_internal(app, state, true, Some(&session), None).await?;
         if !outcome.is_some_and(|o| o.status == crate::state::ArchiveStatus::Failed) {
             return Ok(());
         }

@@ -596,6 +596,9 @@ pub struct ShortcutRegistration {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSnapshot {
+    pub answer_language: Option<crate::meeting::AnswerLanguage>,
+    pub automatic_answers: bool,
+    pub automatic_transcript: bool,
     pub local_speech: bool,
     pub speaker_mode: bool,
     pub speaker_helper_available: bool,
@@ -681,8 +684,17 @@ pub enum TranscriptionIssue {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum EndProcessing {
+    Archive,
+    Recap { destination_key: String },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ArchiveOutcome {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_processing: Option<EndProcessing>,
     pub series_id: Option<uuid::Uuid>,
     #[serde(default)]
     pub series_link_failed: bool,
@@ -766,6 +778,9 @@ pub struct RuntimeInner {
     pub series_link: Option<(uuid::Uuid, String)>,
     pub vocabulary: crate::series::vocabulary::Rules,
     pub meeting_settings: Option<Settings>,
+    pub answer_language: Option<crate::meeting::AnswerLanguage>,
+    pub meeting_auto_answer: Option<bool>,
+    pub automatic_transcript: bool,
     pub settings: Settings,
     pub recording_clock: RecordingClock,
     pub playback: Option<crate::playback::Capture>,
@@ -887,6 +902,9 @@ impl AppState {
                 series_link: None,
                 vocabulary: Default::default(),
                 meeting_settings: None,
+                answer_language: None,
+                meeting_auto_answer: None,
+                automatic_transcript: false,
                 settings,
                 recording_clock: RecordingClock::default(),
                 playback: None,
