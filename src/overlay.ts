@@ -1271,6 +1271,7 @@ function renderAnswerContent(pane: HTMLElement): void {
   }
 }
 
+let pendingAutomatic: {sessionId: string; enabled: boolean; context: boolean} | null = null;
 let pendingAnswerLanguage: { sessionId: string; language: MeetingAnswerLanguage | null } | null = null;
 
 let captionStream: { id: string; mode: CaptionMode } | null = null;
@@ -1541,7 +1542,9 @@ function render(): void {
 
   const tpl = snap.template;
   const zh = snap.settings.language === 'zh';
-  const trigger = tpl && (tpl.manual || tpl.trigger === 'manual') ? (zh ? '手动' : 'Manual') : (zh ? '自动' : 'Auto');
+  const auto = pendingAutomatic?.sessionId === snap.sessionId ? pendingAutomatic : null;
+  const automatic = !tpl?.manual && (auto?.enabled ?? snap.automaticAnswers);
+  const trigger = automatic ? (zh ? '自动' : 'Auto') : (zh ? '手动' : 'Manual');
   const privacy = tpl?.ephemeral ? (zh ? '不留档' : 'Live only') :
     snap.keepingAudio ? (zh ? '保留录音' : 'Keeping audio') : '';
   const compactMode = [trigger,privacy].filter(Boolean).join(' · ');
@@ -1584,7 +1587,7 @@ function render(): void {
   }
 
   const focused = document.activeElement;
-  const restoreAnswerControl = focused?.id === 'ov-answer-language' || focused?.id === 'ov-transcript-help';
+  const restoreAnswerControl = ['ov-answer-language', 'ov-transcript-help', 'ov-auto-answer', 'ov-auto-context'].includes(focused?.id ?? '');
   const voiceFocus = focused instanceof HTMLButtonElement && focused.closest('.voice-slot') ? focused.classList[1] : null;
   const promptFocus = focused instanceof HTMLButtonElement && focused.closest('#meeting-end')
     ? focused.dataset.action : null;
@@ -1698,7 +1701,11 @@ function render(): void {
         <div class="ov-answer-group">${isActive || isPaused ? `<div class="ov-answer-language-row"><span>${esc(d.ovAnswerLabel)}</span><label for="ov-answer-language">${zh ? '回答语言' : 'Answer language'}</label>
           <select id="ov-answer-language" class="input" ${pendingAnswerLanguage?.sessionId === snap.sessionId ? 'disabled' : ''}>
           ${([['',zh ? '自动' : 'Automatic'],['chinese',zh ? '中文' : 'Chinese'],['english',zh ? '英文' : 'English'],['bilingual',zh ? '中英双语' : 'English + Chinese']] as const).map(([value,label]) => `<option value="${value}" ${(pendingAnswerLanguage?.sessionId === snap.sessionId ? pendingAnswerLanguage?.language ?? '' : snap.answerLanguage ?? '') === value ? 'selected' : ''}>${label}</option>`).join('')}
-          </select></div>` : ''}
+          </select></div>${tpl?.manual ? '' : `<div class="ov-auto-row">
+            <label><input type="checkbox" id="ov-auto-answer" ${automatic ? 'checked' : ''} ${auto ? 'disabled' : ''}>${zh ? '本场自动回答' : 'Automatic answers'}</label>
+            <span class="ov-auto-status" role="status">${automatic ? (zh ? '自动回答已开启' : 'Auto answers on') : (zh ? '手动提问' : 'Manual questions')}</span>
+            ${automatic ? `<label title="${zh ? '随自动提问发送最近最多 18 段转写。' : 'Send up to 18 recent transcript turns with automatic questions.'}"><input type="checkbox" id="ov-auto-context" ${(auto?.context ?? snap.automaticTranscript) ? 'checked' : ''} ${auto ? 'disabled' : ''}>${zh ? '自动回答附带最近转写' : 'Include recent transcript automatically'}</label>` : ''}
+          </div>`}` : ''}
         <section id="ov-answer-body" class="answer-pane" aria-label="${esc(d.ovAnswerLabel)}" aria-live="polite"></section></div>
       </div>
 
@@ -1760,6 +1767,32 @@ function render(): void {
     if (snap.sessionId === state.snapshot?.sessionId) render();
   });
   document.getElementById('ov-captions')?.addEventListener('click', e => showCaptionOptions(e.currentTarget as HTMLElement, snap));
+  for (const id of ['ov-auto-answer','ov-auto-context']) {
+    document.getElementById(id)?.addEventListener('change', async () => {
+      if (!snap.sessionId || snap.sessionId !== state.snapshot?.sessionId || pendingAutomatic) return;
+      const enabled = document.querySelector<HTMLInputElement>('#ov-auto-answer')?.checked ?? false;
+      const context = enabled && (document.querySelector<HTMLInputElement>('#ov-auto-context')?.checked ?? false);
+      const request = { sessionId: snap.sessionId, enabled, context };
+      pendingAutomatic = request;
+      render();
+      try {
+        await api.setMeetingAutomaticAnswers(request.sessionId, enabled, context);
+        if (state.snapshot?.sessionId === request.sessionId) {
+          state.snapshot.automaticAnswers = enabled;
+          state.snapshot.automaticTranscript = context;
+        }
+      } catch {
+        if (state.snapshot?.sessionId === request.sessionId) setNotice(zh ? '未能更改自动回答，请重试。' : 'Could not change automatic answers. Try again.', 'amber');
+      } finally {
+        if (pendingAutomatic === request) pendingAutomatic = null;
+        if (state.snapshot?.sessionId === request.sessionId) {
+          const restore = document.activeElement === document.body;
+          render();
+          if (restore) document.getElementById(id)?.focus({preventScroll:true});
+        }
+      }
+    });
+  }
   const answerLanguage = document.querySelector<HTMLSelectElement>('#ov-answer-language');
   answerLanguage?.addEventListener('change', async () => {
     if (!snap.sessionId || snap.sessionId !== state.snapshot?.sessionId || pendingAnswerLanguage) return;
@@ -2338,7 +2371,7 @@ function syncFromSnapshot(snap: AppSnapshot): void {
   }
   clockSync = performance.now();
   const sessionChanged = state.snapshot?.sessionId !== snap.sessionId;
-  if (sessionChanged) { pendingAnswerLanguage = null; endProcessing = { kind: 'archive' }; discardBack = null; }
+  if (sessionChanged) { pendingAutomatic = null; pendingAnswerLanguage = null; endProcessing = { kind: 'archive' }; discardBack = null; }
   if (sessionChanged || snap.sessionPhase !== state.snapshot?.sessionPhase || !snap.overlayVisible) voice.reset();
   if (sessionChanged || !['active','paused'].includes(snap.sessionPhase)) document.querySelector<HTMLDialogElement>('.speaker-menu')?.close();
   if (!['active','paused'].includes(snap.sessionPhase) || sessionChanged || snap.pendingSnapshotId ||

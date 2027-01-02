@@ -207,6 +207,8 @@ export interface ShortcutRegistration {
 
 export interface AppSnapshot {
   answerLanguage: MeetingAnswerLanguage | null;
+  automaticAnswers: boolean;
+  automaticTranscript: boolean;
   captionEpoch: number;
   localSpeech: boolean;
   speakerMode: boolean;

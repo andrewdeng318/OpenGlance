@@ -94,7 +94,7 @@ The meeting answer language is separate from local caption translation. The sess
 
 With automatic answers enabled, the selected input can trigger a question. If another question arrives during an automatic reply or its 2.5-second cooldown, only the newest distinct follow-up waits. It expires after ten seconds. Repeated questions across inputs are suppressed for ten seconds, including changes in case, spacing and trailing punctuation. A manual request, pause, cancellation, failure, settings change or meeting end clears the waiting question.
 
-Automatic requests include the detected question and only explicitly permitted context packs. They omit previous transcript lines and snapshots.
+Use **Automatic answers** in the overlay to turn automatic detection on or off for the current non-text meeting without changing the template default or saved settings. Turning it off clears waiting questions and cancels an active automatic answer while keeping manual answers intact. Automatic requests include the detected question and only explicitly permitted context packs. They omit snapshots and keep recent transcript lines off unless you also check **Include recent transcript automatically** (up to 18 recent turns). Pausing and resuming keeps your session choices; ending or discarding resets them.
 
 Template sessions ignore common greetings and audio checks. A likely unfinished question can be joined with the next fragment on the same input within six seconds. A hesitation such as “um” or “嗯” does not restart the timer. Pause, capture changes and manual questions prevent reuse across turns.
 

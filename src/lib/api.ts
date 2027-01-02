@@ -77,6 +77,8 @@ export const api = {
   getSnapshot: () => invoke<AppSnapshot>('get_snapshot'),
   setMeetingAnswerLanguage: (sessionId: string, language: MeetingAnswerLanguage | null) =>
     invoke<void>('set_meeting_answer_language', { sessionId, language }),
+  setMeetingAutomaticAnswers: (sessionId: string, enabled: boolean, includeTranscript: boolean) =>
+    invoke<void>('set_meeting_automatic_answers', { sessionId, enabled, includeTranscript }),
   calendarEvents: (openId: string | null) =>
     invoke<{ id:string; title:string; calendar:string; start:number; end:number; host:string|null; attendees:string[]; attendeeCount:number }[]>('calendar_events',{openId}),
   saveSettings: (settings: Settings) => invoke<AppSnapshot>('save_settings', { settings }),

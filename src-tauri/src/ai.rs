@@ -702,7 +702,7 @@ fn valid_auto_source(guard: &crate::state::RuntimeInner, ctx: &AutoAnswerContext
     if ctx.stop_flag.load(Ordering::Acquire)
         || guard.pending_snapshot.is_some()
         || guard.session_phase != SessionPhase::Active
-        || !guard.live().auto_answer
+        || !guard.automatic_answers_enabled()
     {
         return false;
     }
@@ -851,8 +851,7 @@ fn try_reserve_request_locked(
         }
     }
 
-    // Automatic requests only send the detected question, not prior transcript context.
-    let send_transcript = auto_ctx.is_none() && include_transcript;
+    let send_transcript = if auto_ctx.is_some() { guard.automatic_transcript } else { include_transcript };
     let recap = if auto_ctx.is_none() && snapshot_req.is_none() {
         match catch_up::prepare(trimmed_q, guard, include_transcript, Utc::now()) {
             Ok(recap) => recap,
@@ -955,7 +954,7 @@ fn try_reserve_request_locked(
         guard.clear_automatic();
         // A delayed caption can arrive after a fast manual reply. Only automatic
         // requests consult this window, so explicit retries remain available.
-        if snapshot_req.is_none() && recap_prompt.is_none() && !agenda && in_session && guard.live().auto_answer {
+        if snapshot_req.is_none() && recap_prompt.is_none() && !agenda && in_session && guard.automatic_answers_enabled() {
             let key = question_key(&guard.vocabulary.correct(trimmed_q.to_owned()));
             suppress_echo(guard, key, now);
         }
@@ -1095,6 +1094,9 @@ pub(crate) fn queue_auto_answer(
             && Arc::ptr_eq(&first.ctx.stop_flag, &ctx.stop_flag)
     });
     if let Some(template) = guard.template() {
+        let should_answer = |text| if template.trigger == crate::meeting::Trigger::Manual {
+            template.should_answer_with(text, crate::meeting::Trigger::Question)
+        } else { template.should_answer(text) };
         let key = question_key(text);
         if matches!(key.as_str(), "um" | "uh" | "嗯" | "呃") {
             // A hesitation is not a new turn. Never extend the original deadline.
@@ -1106,7 +1108,7 @@ pub(crate) fn queue_auto_answer(
         }
         if incomplete_turn(text, &key) {
             let prefix = text.trim_end_matches([',', '，', '、', ':', '：', '…', '.']);
-            if text.len() <= 1024 && (template.should_answer(prefix)
+            if text.len() <= 1024 && (should_answer(prefix)
                 || incomplete_turn(prefix, &question_key(prefix))) {
                 guard.latest_auto_at = Some(seg.timestamp);
                 guard.partial_turn = Some(PendingAuto { ctx, question, received: now });
@@ -1114,7 +1116,7 @@ pub(crate) fn queue_auto_answer(
             return false;
         }
         if let Some(first) = previous
-            && !template.should_answer(text.trim_end_matches(['?', '？']))
+            && !should_answer(text.trim_end_matches(['?', '？']))
             && !["我们先", "我来", "换个话题", "let's ", "we will ", "i will "]
                 .iter().any(|s| key.starts_with(s))
         {
@@ -1122,7 +1124,7 @@ pub(crate) fn queue_auto_answer(
             let space = if prefix.ends_with(|c: char| c.is_ascii_alphanumeric()) { " " } else { "" };
             question = format!("{prefix}{space}{text}");
         }
-        if !template.should_answer(&question) {
+        if !should_answer(&question) {
             return false;
         }
     } else if !should_auto_answer(text) {
@@ -2265,6 +2267,52 @@ mod tests {
             assert_eq!(request.settings_prompt.contains("Answer language: "), language.is_some());
             assert!(request.settings_prompt.contains(expected));
         }
+    }
+
+    #[tokio::test]
+    async fn automatic_request_includes_recent_transcript_only_when_opted_in() {
+        let state = AppState::new(Settings {
+            model_mode: ModelMode::Local,
+            local_llm_model: "test".into(),
+            auto_answer: false,
+            auto_answer_source: AutoAnswerSource::All,
+            ..Settings::default()
+        });
+        let mut g = state.inner.lock().await;
+        let mut session = crate::state::SessionRecord::new(ModelMode::Local);
+        let sid = session.session_id.clone();
+        for i in 0..20 {
+            session.segments.push(TranscriptSegment {
+                segment_id: format!("s{i}"),
+                channel: "system_audio".into(),
+                text: format!("Line {i}"),
+                timestamp: Utc::now(),
+            });
+        }
+        let stop = Arc::new(AtomicBool::new(false));
+        g.mic_stop_flags.insert("system_audio".into(), stop.clone());
+        g.current_session = Some(session);
+        g.session_phase = SessionPhase::Active;
+        let ctx = AutoAnswerContext {
+            expected_session_id: sid.clone(),
+            channel: "system_audio".into(),
+            stop_flag: stop,
+        };
+
+        g.set_meeting_automatic_answers(&sid, true, false).unwrap();
+        let ReserveResult::Reserved(without_tx) = try_reserve_request_locked(
+            &mut g, "What is the plan?", false, Some(&ctx), None, Instant::now(),
+        ) else { panic!("expected automatic request without transcript") };
+        assert!(without_tx.context_text.is_empty());
+
+        g.ai_status = AiRequestStatus::Completed;
+        g.set_meeting_automatic_answers(&sid, true, true).unwrap();
+        let ReserveResult::Reserved(with_tx) = try_reserve_request_locked(
+            &mut g, "How is the rollout?", false, Some(&ctx), None, Instant::now() + AUTO_ANSWER_COOLDOWN,
+        ) else { panic!("expected automatic request with transcript") };
+        assert!(!with_tx.context_text.contains("Line 1\n"));
+        assert!(with_tx.context_text.contains("Line 2"));
+        assert!(with_tx.context_text.contains("Line 19"));
     }
 
     #[test]

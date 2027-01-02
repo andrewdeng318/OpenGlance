@@ -142,8 +142,11 @@ async fn build_snapshot(app: &AppHandle, state: &Arc<AppState>) -> AppSnapshot {
     let llm_destination = context::current_llm_destination(&guard.settings);
     let mut local = guard.settings.clone();
     local.model_mode = state::ModelMode::Local;
+    let session_open = matches!(guard.session_phase, SessionPhase::Active | SessionPhase::Paused);
     AppSnapshot {
-        answer_language: guard.answer_language.filter(|_| matches!(guard.session_phase, SessionPhase::Active | SessionPhase::Paused)),
+        answer_language: guard.answer_language.filter(|_| session_open),
+        automatic_answers: session_open && guard.automatic_answers_enabled(),
+        automatic_transcript: session_open && guard.automatic_transcript,
         local_speech: guard.live().model_mode != ModelMode::Cloud,
         speaker_mode: guard.current_session.as_ref().is_some_and(|s|s.live_speakers.enabled),
         speaker_helper_available: platform::speakers::available(),
@@ -451,6 +454,8 @@ async fn start_session_internal(app: &AppHandle, state: &Arc<AppState>, request:
         guard.session_phase = SessionPhase::Active;
         guard.current_session = Some(rec);
         guard.answer_language = None;
+        guard.meeting_auto_answer = None;
+        guard.automatic_transcript = false;
         guard.recording_clock = state::RecordingClock::default();
         guard.recording_clock.resume();
         guard.archive_status = ArchiveStatus::Unsaved;
@@ -620,6 +625,9 @@ async fn end_session_internal(
                 guard.pending_snapshot = None;
                 guard.snapshot_blobs.clear();
                 guard.meeting_settings = None;
+                guard.answer_language = None;
+                guard.meeting_auto_answer = None;
+                guard.automatic_transcript = false;
                 guard.vocabulary = Default::default();
                 guard.session_phase = SessionPhase::Ended;
                 navigate_after_save = true;
@@ -637,6 +645,9 @@ async fn end_session_internal(
             guard.snapshot_blobs.clear();
             guard.archive_outcome = None;
             guard.meeting_settings = None;
+            guard.answer_language = None;
+            guard.meeting_auto_answer = None;
+            guard.automatic_transcript = false;
             guard.vocabulary = Default::default();
             guard.session_phase = SessionPhase::Idle;
             None
@@ -650,6 +661,9 @@ async fn end_session_internal(
         guard.pending_snapshot = None;
         guard.snapshot_blobs.clear();
         guard.meeting_settings = None;
+        guard.answer_language = None;
+        guard.meeting_auto_answer = None;
+        guard.automatic_transcript = false;
         guard.vocabulary = Default::default();
         guard.session_phase = SessionPhase::Idle;
         drop(guard);
@@ -1027,6 +1041,21 @@ async fn set_meeting_answer_language(
 ) -> Result<(), String> {
     require_overlay_window(&window)?;
     state.inner.lock().await.set_meeting_answer_language(&session_id, language)?;
+    broadcast_snapshot(&app, state.inner());
+    Ok(())
+}
+
+#[tauri::command]
+async fn set_meeting_automatic_answers(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: State<'_, Arc<AppState>>,
+    session_id: String,
+    enabled: bool,
+    include_transcript: bool,
+) -> Result<(), String> {
+    require_overlay_window(&window)?;
+    state.inner.lock().await.set_meeting_automatic_answers(&session_id, enabled, include_transcript)?;
     broadcast_snapshot(&app, state.inner());
     Ok(())
 }
@@ -1705,6 +1734,7 @@ pub fn run() {
             set_main_window_mode,
             start_session,
             set_meeting_answer_language,
+            set_meeting_automatic_answers,
             choose_meeting,
             calls::answer_call_reminder,
             platform::calendar::calendar_events,

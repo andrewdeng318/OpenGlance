@@ -43,6 +43,28 @@ impl RuntimeInner {
         self.answer_language = language;
         Ok(())
     }
+    pub fn automatic_answers_enabled(&self) -> bool {
+        self.meeting_auto_answer.unwrap_or(self.live().auto_answer)
+    }
+
+    pub fn set_meeting_automatic_answers(
+        &mut self, session_id: &str, enabled: bool, include_transcript: bool,
+    ) -> Result<(), String> {
+        if !matches!(self.session_phase, SessionPhase::Active | SessionPhase::Paused)
+            || self.current_session.as_ref().map(|s| s.session_id.as_str()) != Some(session_id)
+            || self.template().is_some_and(|t| t.manual)
+        {
+            return Err("The meeting no longer accepts automatic answers.".into());
+        }
+        self.meeting_auto_answer = Some(enabled);
+        self.automatic_transcript = enabled && include_transcript;
+        self.clear_automatic();
+        if !enabled && self.active_is_auto {
+            if let Some(cancel) = &self.active_cancel { cancel.cancel(); }
+        }
+        Ok(())
+    }
+
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -98,15 +120,18 @@ impl Template {
         !self.manual && self.source != AutoAnswerSource::Microphone
     }
     pub fn should_answer(&self, text: &str) -> bool {
+        self.should_answer_with(text, self.trigger)
+    }
+    pub fn should_answer_with(&self, text: &str, trigger: Trigger) -> bool {
         let phrase = text.trim().to_lowercase();
         let line = phrase.trim_end_matches(['.', '。', '!', '！']);
         if self.manual
-            || self.trigger == Trigger::Manual
+            || trigger == Trigger::Manual
             || line.ends_with([',', '，', '、', ':', '：'])
         {
             return false;
         }
-        if self.trigger == Trigger::Response {
+        if trigger == Trigger::Response {
             let n = line.chars().filter(|c| c.is_alphanumeric()).count();
             return !line.ends_with(['?', '？'])
                 && (n >= 10 && line.contains(|c: char| !c.is_ascii())
@@ -115,7 +140,7 @@ impl Template {
         if ai::should_auto_answer(line) {
             return true;
         }
-        if self.trigger == Trigger::Client {
+        if trigger == Trigger::Client {
             return [
                 "承诺",
                 "交付",
@@ -607,5 +632,70 @@ mod tests {
                 .mounted
                 .is_none()
         );
+    }
+
+    #[tokio::test]
+    async fn session_automatic_answers_toggle_without_mutating_template_or_manual_requests() {
+        let defaults = settings();
+        let mut req = interview();
+        req.template.id = "team".into();
+        req.template.source = AutoAnswerSource::All;
+        req.template.trigger = Trigger::Manual;
+        req.audio_source = Some(AutoAnswerSource::All);
+        req.automatic_answers = Some(false);
+        let plan = req.prepare(&defaults, &[]).unwrap();
+        assert!(!plan.settings.auto_answer);
+        assert_eq!(plan.template.trigger, Trigger::Manual);
+
+        let state = AppState::new(defaults);
+        let mut g = state.inner.lock().await;
+        let mut session = SessionRecord::new(ModelMode::Local);
+        let sid = session.session_id.clone();
+        session.template = Some(plan.template);
+        g.meeting_settings = Some(plan.settings);
+        g.current_session = Some(session);
+
+        assert!(g.set_meeting_automatic_answers(&sid, true, false).is_err());
+        g.session_phase = SessionPhase::Active;
+        assert!(g.set_meeting_automatic_answers("stale", true, false).is_err());
+        assert!(!g.automatic_answers_enabled());
+
+        let flag = Arc::new(AtomicBool::new(false));
+        g.mic_stop_flags.insert("system_audio".into(), flag.clone());
+        let seg = TranscriptSegment {
+            segment_id: "1".into(),
+            timestamp: chrono::Utc::now(),
+            channel: "system_audio".into(),
+            text: "How does caching work?".into(),
+        };
+        assert!(!ai::queue_auto_answer(&mut g, &seg, &sid, flag.clone()));
+
+        g.set_meeting_automatic_answers(&sid, true, true).unwrap();
+        assert!(g.automatic_answers_enabled() && g.automatic_transcript);
+        assert!(!g.settings.auto_answer);
+        assert!(ai::queue_auto_answer(&mut g, &seg, &sid, flag.clone()));
+        assert!(g.pending_auto.is_some());
+
+        // Pausing clears pending candidates while preserving the session toggle.
+        g.clear_automatic();
+        g.session_phase = SessionPhase::Paused;
+        assert!(g.pending_auto.is_none());
+        assert!(g.automatic_answers_enabled() && g.automatic_transcript);
+
+        let manual_cancel = Arc::new(CancelHandle::new());
+        g.active_cancel = Some(manual_cancel.clone());
+        g.active_is_auto = false;
+        g.set_meeting_automatic_answers(&sid, false, true).unwrap();
+        assert!(!g.automatic_answers_enabled() && !g.automatic_transcript);
+        assert!(!manual_cancel.is_cancelled());
+
+        let auto_cancel = Arc::new(CancelHandle::new());
+        g.active_cancel = Some(auto_cancel.clone());
+        g.active_is_auto = true;
+        g.set_meeting_automatic_answers(&sid, false, false).unwrap();
+        assert!(auto_cancel.is_cancelled());
+
+        g.current_session.as_mut().unwrap().template.as_mut().unwrap().manual = true;
+        assert!(g.set_meeting_automatic_answers(&sid, true, false).is_err());
     }
 }

@@ -597,6 +597,8 @@ pub struct ShortcutRegistration {
 #[serde(rename_all = "camelCase")]
 pub struct AppSnapshot {
     pub answer_language: Option<crate::meeting::AnswerLanguage>,
+    pub automatic_answers: bool,
+    pub automatic_transcript: bool,
     pub local_speech: bool,
     pub speaker_mode: bool,
     pub speaker_helper_available: bool,
@@ -777,6 +779,8 @@ pub struct RuntimeInner {
     pub vocabulary: crate::series::vocabulary::Rules,
     pub meeting_settings: Option<Settings>,
     pub answer_language: Option<crate::meeting::AnswerLanguage>,
+    pub meeting_auto_answer: Option<bool>,
+    pub automatic_transcript: bool,
     pub settings: Settings,
     pub recording_clock: RecordingClock,
     pub playback: Option<crate::playback::Capture>,
@@ -899,6 +903,8 @@ impl AppState {
                 vocabulary: Default::default(),
                 meeting_settings: None,
                 answer_language: None,
+                meeting_auto_answer: None,
+                automatic_transcript: false,
                 settings,
                 recording_clock: RecordingClock::default(),
                 playback: None,
